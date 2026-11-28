@@ -18,6 +18,8 @@ import os
 import subprocess
 import sys
 
+from workspace_nav import workspace_nav
+
 # вывод в консоли (Windows cp1251 не знает → и ×)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -93,16 +95,13 @@ TEMPLATE = """<!DOCTYPE html>
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/bold/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__">
 </head>
-<body data-profile="__ID__" data-section="__SECTION__">
+<body class="otp-shell" data-profile="__ID__" data-section="__SECTION__">
   <div class="bg-stage"></div>
   <div class="bg-grid"></div>
-  <header class="nav p-nav">
-    <div class="wrap p-nav-inner">
-      <a class="nav-logo" href="__HOME__" title="На главную (Бонусы)"><span class="dot"><i class="ph-fill ph-robot" style="color:#03141a"></i></span>Мои результаты</a>
-      <nav class="sec-nav">__SECNAV__</nav>
-    </div>
-  </header>
-  <main class="wrap" id="root" style="padding-top:104px;min-height:80vh"></main>
+__SECNAV__
+  <main class="wrap op-profile-content" id="workspace-content" tabindex="-1">
+    <div id="root"></div>
+  </main>
   <footer class="footer">
     <div class="wrap footer-inner">
       <div>
@@ -164,12 +163,12 @@ BOARD_IDS = {"frolov"}
 
 
 def secnav_html(rel, active, secs=None):
-    out = []
-    for key, label, icon, title in (secs or SECTIONS):
+    links = []
+    for key, label, icon, _ in (secs or SECTIONS):
         href = (rel or "./") if key == "bonus" else rel + key + "/"
-        cls = "sec-chip" + (" is-now" if key == active else "")
-        out.append(f'<a class="{cls}" href="{href}" title="{label} · {title}"><i class="ph-bold {icon}"></i><span>{label}</span></a>')
-    return "".join(out)
+        links.append((label, icon, href, key == active))
+    current = next(label for label, _, _, is_current in links if is_current)
+    return workspace_nav(rel or "./", "Мои результаты", "Личные разделы", current, links)
 
 
 def main():

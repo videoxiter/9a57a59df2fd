@@ -2,6 +2,18 @@
 (function () {
   "use strict";
   const D = window.OTP_DATA || window.OTP_EMP || null;
+  const sectionMenu = document.querySelector(".op-nav-mobile");
+  if (sectionMenu) {
+    const trigger = sectionMenu.querySelector("summary");
+    sectionMenu.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !sectionMenu.open) return;
+      sectionMenu.open = false;
+      trigger.focus();
+    });
+    document.addEventListener("click", (event) => {
+      if (sectionMenu.open && !sectionMenu.contains(event.target)) sectionMenu.open = false;
+    });
+  }
 
   /* ---------- Lenis smooth scroll (Apple-подобный) ---------- */
   let lenis = null;

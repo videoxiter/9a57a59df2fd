@@ -15,6 +15,8 @@ import re
 import subprocess
 import sys
 
+from workspace_nav import workspace_nav
+
 # вывод в консоли (Windows cp1251 не знает →)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -49,7 +51,7 @@ except Exception:
 PAGES = [
     # Оперативная главная (план 24.11.2026): команда + уведомления + форма занесения.
     # Полный журнал часов — отдельной страницей «Журнал» (ссылка с главной).
-    ("", "Моя команда", "team", ["home", "hr-sec", "hours-form"]),
+    ("", "Моя команда", "users-three", ["home", "hr-sec", "hours-form"]),
     ("hours", "Журнал", "clock-counter-clockwise", ["hours"]),
     ("dynamics", "Динамика", "chart-line", ["top", "best", "rating", "dynamics"]),
     ("people", "Специалисты", "users-three", ["team"]),
@@ -150,7 +152,7 @@ def build_pages():
         depth = 0 if path == "" else 1
         # дашборд живёт в своём каталоге: до /assets — один уровень вверх, из подстраниц — два
         prefix = "../" if depth == 0 else "../../"
-        body = [head, '<body data-page="%s">' % (path or "home"), '<div class="bg-stage"></div>', '<div class="bg-grid"></div>']
+        body = [head, '<body class="otp-shell" data-page="%s">' % (path or "home"), '<div class="bg-stage"></div>', '<div class="bg-grid"></div>']
         # шапка с разделами
         nav = []
         for p, label, ic, _ in PAGES:
@@ -162,29 +164,17 @@ def build_pages():
                 href = "../" + p + "/"
             else:
                 href = p + "/"
-            cls = "nav-chip" + (" is-now" if p == path else "")
-            nav.append(f'<a class="{cls}" href="{href}"><i class="ph-bold ph-{ic}"></i> {NAV_LABEL[p]}</a>')
-        if not path:
-            body.append(f'''  <header class="nav dash-nav op-nav">
-    <div class="wrap nav-inner">
-      <a class="nav-logo" href="index.html"><span class="dot"><i class="ph-bold ph-pulse" aria-hidden="true"></i></span> ОТП</a>
-      <nav class="nav-links dash-links op-nav-desktop" aria-label="Разделы руководителя">{"".join(nav)}</nav>
-      <details class="op-nav-mobile">
-        <summary>Разделы</summary>
-        <nav class="nav-links dash-links" aria-label="Разделы руководителя">{"".join(nav)}</nav>
-      </details>
-    </div>
-  </header>''')
-        else:
-            body.append(f'''  <header class="nav dash-nav">
-    <div class="wrap nav-inner">
-      <a class="nav-logo" href="{"index.html" if depth == 0 else "../index.html"}"><span class="dot"><i class="ph-fill ph-robot" style="color:#03141a"></i></span> Моя команда ОТП</a>
-      <nav class="nav-links dash-links">{"".join(nav)}</nav>
-    </div>
-  </header>''')
+            nav.append((NAV_LABEL[p], "ph-" + ic, href, p == path))
+        home = "../index.html" if depth else "index.html"
+        body.append(workspace_nav(home, "ОТП", "Разделы руководителя", NAV_LABEL[path], nav))
+        layout = "op-content" if depth else ""
+        body.append(f'  <main id="workspace-content" class="{layout}" tabindex="-1">')
+        if depth:
+            body.append(f'    <div class="wrap op-page-head"><h1>{NAV_LABEL[path]}</h1></div>')
         for sid in ids:
             if sid in sections:
                 body.append(sections[sid])
+        body.append("  </main>")
         body.append("  " + footer)
         # скрипты: сначала библиотеки (без них графики и анимации не работают),
         # затем собственные модули

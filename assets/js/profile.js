@@ -783,7 +783,10 @@ function robotMenuHtml() {
     const starLose = (RULES.stars || []).filter((x) => x.kind === "loss").map((x) => `<div class="rule-tile"><span class="rule-ic">${x.icon}</span><div><div class="rule-t">${x.title}</div><div class="rule-d">${x.text}</div></div></div>`).join("");
     const bonusRules = (D.bonusRules || []).map((b) => `<div class="bk-bonus"><div class="bk-b-h"><span class="bk-b-ic">${b.icon}</span><b>${b.title}</b></div><div class="bk-b-t">${b.text}</div>${b.example ? `<div class="bk-b-e">${b.example}</div>` : ""}</div>`).join("");
     const award = (a) => `<div class="bk-award"><span class="bk-a-ic">${otp.awardArt(a, SITE_ROOT)}</span><div><div class="bk-a-t">${a.title}</div><div class="bk-a-d">${a.desc}</div>${a.motiv ? `<div class="bk-a-m">${a.motiv}</div>` : ""}</div></div>`;
-    const cat = (id) => award(awardsCatalog.find((a) => a.id === id));
+    const cat = (id) => {
+      const entry = awardsCatalog.find((a) => a.id === id);
+      return entry ? award(entry) : "";
+    };
     const autoAwards = ["legend", "pro", "growing", "starter"].map(cat).join("");
     const metricAwards = ["top", "perfect", "quality", "learning", "initiative", "engagement", "discipline"].map(cat).join("");
     const manualAwards = ["breakthrough", "stability", "hero", "changer", "seller", "budget", "ai_leader"].map(cat).join("");
