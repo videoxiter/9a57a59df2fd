@@ -19,31 +19,47 @@
 <body data-page="home">
 <div class="bg-stage"></div>
 <div class="bg-grid"></div>
-  <header class="nav dash-nav">
+  <header class="nav dash-nav op-nav">
     <div class="wrap nav-inner">
-      <a class="nav-logo" href="index.html"><span class="dot"><i class="ph-fill ph-robot" style="color:#03141a"></i></span> Моя команда ОТП</a>
-      <nav class="nav-links dash-links"><a class="nav-chip is-now" href="./"><i class="ph-bold ph-team"></i> Моя команда</a><a class="nav-chip" href="hours/"><i class="ph-bold ph-clock-counter-clockwise"></i> Журнал</a><a class="nav-chip" href="dynamics/"><i class="ph-bold ph-chart-line"></i> Динамика</a><a class="nav-chip" href="people/"><i class="ph-bold ph-users-three"></i> Специалисты</a><a class="nav-chip" href="duties/"><i class="ph-bold ph-calendar-check"></i> График отдела</a><a class="nav-chip" href="development/"><i class="ph-bold ph-rocket-launch"></i> Развитие</a><a class="nav-chip" href="settings/"><i class="ph-bold ph-sliders"></i> Настройки</a><a class="nav-chip" href="staff/"><i class="ph-bold ph-identification-card"></i> Админка</a><a class="nav-chip" href="schedule/"><i class="ph-bold ph-calendar-plus"></i> График на месяц</a></nav>
+      <a class="nav-logo" href="index.html"><span class="dot"><i class="ph-bold ph-pulse" aria-hidden="true"></i></span> ОТП</a>
+      <nav class="nav-links dash-links op-nav-desktop" aria-label="Разделы руководителя"><a class="nav-chip is-now" href="./"><i class="ph-bold ph-team"></i> Моя команда</a><a class="nav-chip" href="hours/"><i class="ph-bold ph-clock-counter-clockwise"></i> Журнал</a><a class="nav-chip" href="dynamics/"><i class="ph-bold ph-chart-line"></i> Динамика</a><a class="nav-chip" href="people/"><i class="ph-bold ph-users-three"></i> Специалисты</a><a class="nav-chip" href="duties/"><i class="ph-bold ph-calendar-check"></i> График отдела</a><a class="nav-chip" href="development/"><i class="ph-bold ph-rocket-launch"></i> Развитие</a><a class="nav-chip" href="settings/"><i class="ph-bold ph-sliders"></i> Настройки</a><a class="nav-chip" href="staff/"><i class="ph-bold ph-identification-card"></i> Админка</a><a class="nav-chip" href="schedule/"><i class="ph-bold ph-calendar-plus"></i> График на месяц</a></nav>
+      <details class="op-nav-mobile">
+        <summary>Разделы</summary>
+        <nav class="nav-links dash-links" aria-label="Разделы руководителя"><a class="nav-chip is-now" href="./"><i class="ph-bold ph-team"></i> Моя команда</a><a class="nav-chip" href="hours/"><i class="ph-bold ph-clock-counter-clockwise"></i> Журнал</a><a class="nav-chip" href="dynamics/"><i class="ph-bold ph-chart-line"></i> Динамика</a><a class="nav-chip" href="people/"><i class="ph-bold ph-users-three"></i> Специалисты</a><a class="nav-chip" href="duties/"><i class="ph-bold ph-calendar-check"></i> График отдела</a><a class="nav-chip" href="development/"><i class="ph-bold ph-rocket-launch"></i> Развитие</a><a class="nav-chip" href="settings/"><i class="ph-bold ph-sliders"></i> Настройки</a><a class="nav-chip" href="staff/"><i class="ph-bold ph-identification-card"></i> Админка</a><a class="nav-chip" href="schedule/"><i class="ph-bold ph-calendar-plus"></i> График на месяц</a></nav>
+      </details>
     </div>
   </header>
 <section class="section op-home" id="home">
-    <div class="wrap op-grid">
-      <div class="op-main">
+    <div class="wrap op-workspace">
         <div class="op-head">
-          <h2>Моя команда</h2>
+          <div>
+            <h1>Моя команда</h1>
           <span class="op-date" id="op-date"></span>
+          </div>
+          <div id="op-board-status" role="status"></div>
+        </div>
+        <div class="op-overview">
+          <div><h2>Обстановка на смене</h2><p>Текущие статусы сотрудников</p></div>
+          <dl class="op-overview-counts" aria-label="Сводка статусов">
+            <div><dt>Работают</dt><dd data-op-count="work">—</dd></div>
+            <div><dt>На паузе</dt><dd data-op-count="pause">—</dd></div>
+            <div><dt>Не начали</dt><dd data-op-count="idle">—</dd></div>
+          </dl>
         </div>
         <div class="op-actions">
-          <button class="btn btn-primary" data-op="leave"><i class="ph-bold ph-door-open"></i> Увольнительная</button>
-          <button class="btn btn-ghost" data-op="dayoff"><i class="ph-bold ph-calendar-minus"></i> Отгул</button>
-          <button class="btn btn-ghost" data-op="overtime"><i class="ph-bold ph-plus-circle"></i> Начислить переработку</button>
-          <button class="btn btn-ghost" data-op="sync" title="Забрать актуальный график из Confluence и опубликовать на сайте"><i class="ph-bold ph-arrows-clockwise"></i> Синхронизировать график</button>
+          <button type="button" class="btn btn-ghost" data-op="leave"><i class="ph-bold ph-door-open" aria-hidden="true"></i> Увольнительная</button>
+          <button type="button" class="btn btn-ghost" data-op="dayoff"><i class="ph-bold ph-calendar-minus" aria-hidden="true"></i> Отгул</button>
+          <button type="button" class="btn btn-ghost" data-op="overtime"><i class="ph-bold ph-plus-circle" aria-hidden="true"></i> Начислить переработку</button>
+          <button type="button" class="btn btn-ghost" data-op="sync" title="Забрать актуальный график из Confluence и опубликовать на сайте"><i class="ph-bold ph-arrows-clockwise" aria-hidden="true"></i> Синхронизировать график</button>
         </div>
         <div class="op-sync-state" id="op-sync-state"></div>
-        <div class="now-board" id="now-board"></div>
-      </div>
-      <aside class="op-side">
-        <div id="home-side"></div>
-      </aside>
+        <div class="op-grid">
+          <section class="op-main" aria-labelledby="op-board-title">
+            <h2 id="op-board-title">Сейчас на смене</h2>
+            <div class="now-board" id="now-board"></div>
+          </section>
+          <div class="op-side" id="home-side"></div>
+        </div>
     </div>
     <!-- Модальные формы занесения: увольнительная, отгул, переработка -->
     <div class="op-modal" id="op-modal" hidden>

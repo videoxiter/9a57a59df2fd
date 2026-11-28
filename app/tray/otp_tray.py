@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import ssl
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
@@ -28,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -498,6 +500,31 @@ def content_diff(old, new) -> list:
     if old.get("stars") != new.get("stars") or old.get("rank") != new.get("rank"):
         out.append("уровень и место")
     return out
+
+
+def personal_awards(payload: dict, slug: str):
+    """Из авторизованного ответа берём только награды текущей роли."""
+    if slug == "admin":
+        boss = payload.get("bossAwards") if isinstance(payload, dict) else None
+        if not isinstance(boss, dict):
+            return None
+        praises = boss.get("praise") or []
+        return [("praise", "Похвала от ИТ Директора", len(praises))] if praises else []
+    emp = payload.get("employee") if isinstance(payload, dict) else None
+    if not isinstance(emp, dict) or not slug or slug not in (emp.get("slug"), emp.get("id")):
+        return None
+    earned = []
+    for award in emp.get("awards") or []:
+        if not isinstance(award, dict):
+            continue
+        award_id = award.get("id")
+        if award_id in ("znak1", "znak2", "znak3", "praise") or award.get("image"):
+            continue
+        earned.append((award_id, award.get("title") or "Награда", award.get("count") or 1))
+    praises = emp.get("praise") or []
+    if praises:
+        earned.append(("praise", "Похвала от ИТ Директора", len(praises)))
+    return earned
 
 
 # ---------------------------------------------------------------------- API ---
@@ -975,14 +1002,15 @@ class App:
         """Главное окно: статус смены, действия, лента событий с сайта."""
         import tkinter as tk
 
-        BG, CARD, CARD2 = "#0b1119", "#111a24", "#0e1620"
-        TEXT, MUTED, ACCENT, LINE = "#e8edf5", "#9fb0c5", "#22d3ee", "#1e2b3a"
-        DIM, RED = "#1b2735", "#f87171"
+        BG, CARD, CARD2 = "#f4f6ef", "#ffffff", "#e7eee7"
+        TEXT, MUTED, ACCENT, LINE = "#142920", "#4d5c53", "#155d48", "#d8e2d9"
+        DIM, RED = "#e1eee5", "#8e392b"
+        ACCENT_ACTIVE, DISABLED = "#104a39", "#5f655f"
 
         root = tk.Tk()
         root.title("ОТП — учёт рабочего времени")
-        root.geometry("620x740")
-        root.minsize(580, 700)
+        root.geometry("560x690")
+        root.minsize(530, 650)
         root.configure(bg=BG)
         try:
             root.iconphoto(True, tk.PhotoImage(file=str(icons_dir() / "tray-work-32.png")))
@@ -995,23 +1023,24 @@ class App:
                  font=("Segoe UI", 20, "bold")).pack(side="left")
         tk.Label(head, text="учёт рабочего времени", bg=BG, fg=MUTED,
                  font=("Segoe UI", 10)).pack(side="left", padx=(10, 0), pady=(8, 0))
-        tk.Label(head, text="версия " + VERSION, bg=BG, fg="#5b6b80",
+        tk.Label(head, text="версия " + VERSION, bg=BG, fg=MUTED,
                  font=("Segoe UI", 9)).pack(side="right", pady=(8, 0))
         if not self.cfg.get("whatsnewSeen"):
             tk.Button(head, text="Что нового", command=self._open_whatsnew,
-                      relief="flat", bd=0, bg="#0d2330", fg=ACCENT, cursor="hand2",
+                      relief="flat", bd=0, bg=DIM, fg=ACCENT, cursor="hand2",
                       font=("Segoe UI", 9, "bold"), padx=10, pady=3).pack(side="right", padx=(0, 10))
 
-        poll_card = tk.Frame(root, bg="#3a0d12", highlightbackground="#ef4444", highlightthickness=2)
+        poll_bg, poll_text = "#fff1d9", "#774211"
+        poll_card = tk.Frame(root, bg=poll_bg, highlightbackground="#dab17c", highlightthickness=1)
         poll_var = tk.StringVar(value="")
-        poll_row = tk.Frame(poll_card, bg="#3a0d12")
+        poll_row = tk.Frame(poll_card, bg=poll_bg)
         poll_row.pack(fill="x", padx=16, pady=10)
-        tk.Label(poll_row, text="📝", bg="#3a0d12", fg="#fecaca",
+        tk.Label(poll_row, text="📝", bg=poll_bg, fg=poll_text,
                  font=("Segoe UI", 14)).pack(side="left", padx=(0, 8))
-        tk.Label(poll_row, textvariable=poll_var, bg="#3a0d12", fg="#fecaca",
+        tk.Label(poll_row, textvariable=poll_var, bg=poll_bg, fg=poll_text,
                  font=("Segoe UI", 10, "bold"), justify="left", wraplength=370).pack(side="left", anchor="w")
         tk.Button(poll_row, text="Заполнить", command=lambda: webbrowser.open(self.poll_url()),
-                  relief="flat", bd=0, bg=ACCENT, fg="#06131a", cursor="hand2",
+                  relief="flat", bd=0, bg=ACCENT, fg=CARD, cursor="hand2",
                   font=("Segoe UI", 9, "bold"), padx=12, pady=5).pack(side="right")
 
         def refresh_poll_banner():
@@ -1050,11 +1079,11 @@ class App:
                  font=("Segoe UI", 9)).pack(side="right")
 
         timer_var = tk.StringVar(value="00:00:00")
-        tk.Label(card, textvariable=timer_var, bg=CARD, fg=ACCENT,
-                 font=("Segoe UI", 40, "bold")).pack(pady=(4, 0))
+        tk.Label(card, textvariable=timer_var, bg=CARD, fg=TEXT,
+                 font=("Consolas", 42, "bold")).pack(anchor="w", padx=18, pady=(4, 0))
         meta_var = tk.StringVar(value="")
         tk.Label(card, textvariable=meta_var, bg=CARD, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(pady=(0, 10))
+                 font=("Segoe UI", 9)).pack(anchor="w", padx=20, pady=(0, 10))
         bar = tk.Canvas(card, height=6, bg=CARD2, highlightthickness=0, bd=0)
         bar.pack(fill="x", padx=20, pady=(0, 18))
         bar_id = bar.create_rectangle(0, 0, 0, 6, fill=ACCENT, outline="")
@@ -1066,19 +1095,15 @@ class App:
 
         buttons = {}
 
-        def chip(parent, glyph, label, key, cmd, primary=False):
+        def chip(parent, glyph, label, key, cmd):
             b = tk.Button(parent, text=glyph + "  " + label, command=cmd, relief="flat", bd=0,
                           anchor="w", justify="left", padx=14, pady=11, cursor="hand2",
-                          bg=ACCENT if primary else CARD,
-                          fg="#06131a" if primary else TEXT,
-                          activebackground="#67e8f9" if primary else DIM,
-                          activeforeground="#06131a" if primary else TEXT,
-                          disabledforeground="#4b5b6b",
-                          font=("Segoe UI", 10, "bold" if primary else "normal"))
-            buttons[key] = (b, primary)
+                          bg=CARD, fg=TEXT, activebackground=DIM, activeforeground=TEXT,
+                          disabledforeground=DISABLED, font=("Segoe UI", 10))
+            buttons[key] = b
             return b
 
-        chip(grid, "▶", "Начать смену", "start", lambda: self.act("start"), True).grid(
+        chip(grid, "▶", "Начать смену", "start", lambda: self.act("start")).grid(
             row=0, column=0, sticky="ew", padx=(0, 6), pady=(0, 8))
         chip(grid, "■", "Завершить смену", "stop", lambda: self.act("stop")).grid(
             row=0, column=1, sticky="ew", padx=(6, 0), pady=(0, 8))
@@ -1090,7 +1115,7 @@ class App:
             row=2, column=0, sticky="ew", padx=(0, 6), pady=(0, 8))
         chip(grid, "🚶", "Временное отсутствие", "absence", lambda: self.act("absence")).grid(
             row=2, column=1, sticky="ew", padx=(6, 0), pady=(0, 8))
-        chip(grid, "↩", "Вернуться с перерыва", "return", lambda: self.act("return"), True).grid(
+        chip(grid, "↩", "Вернуться с перерыва", "return", lambda: self.act("return")).grid(
             row=3, column=0, columnspan=2, sticky="ew", pady=(0, 10))
 
         news = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightthickness=1)
@@ -1111,16 +1136,16 @@ class App:
                 w.destroy()
             if not items:
                 tk.Label(feed_box, text="Пока нет новостей: опросы, бонусы и изменения графика появятся здесь.",
-                         bg=CARD, fg="#6b7c90", font=("Segoe UI", 9), wraplength=520,
+                         bg=CARD, fg=MUTED, font=("Segoe UI", 9), wraplength=430,
                          justify="left").pack(anchor="w")
                 return
             for it in items:
                 row = tk.Frame(feed_box, bg=CARD)
                 row.pack(fill="x", pady=2)
-                tk.Label(row, text=str(it.get("t", ""))[:5], bg=CARD, fg="#6b7c90",
+                tk.Label(row, text=str(it.get("t", ""))[:5], bg=CARD, fg=MUTED,
                          font=("Segoe UI", 9)).pack(side="left", padx=(0, 10))
                 tk.Label(row, text=str(it.get("text", "")), bg=CARD, fg=TEXT,
-                         font=("Segoe UI", 9), wraplength=470, justify="left").pack(side="left", anchor="w")
+                         font=("Segoe UI", 9), wraplength=390, justify="left").pack(side="left", anchor="w")
 
         foot = tk.Frame(root, bg=BG)
         foot.pack(fill="x", padx=24, pady=(0, 18))
@@ -1133,6 +1158,7 @@ class App:
             return b
 
         link("Моя страница", lambda: webbrowser.open(self.page_url())).pack(side="left")
+        link("Награды", lambda: self.awards_window(root)).pack(side="left")
         link("Справка", self.help_window).pack(side="left")
         link("Обновления", lambda: threading.Thread(target=self.check_updates_manual, daemon=True).start()).pack(side="left")
         link("История версий", self.changelog_window).pack(side="left")
@@ -1145,7 +1171,7 @@ class App:
                 state_var.set(st.get("label") or "—")
                 timer_var.set(hms(st.get("sec") or 0))
                 hint_var.set(("подтвердите: " + self.pending["label"]) if self.pending else "МСК")
-                colour = {"work": ACCENT, "pause": "#facc15", "absence": "#38bdf8",
+                colour = {"work": ACCENT, "pause": poll_text, "absence": "#295477",
                           "off": "#94a3b8", "offline": RED}.get(kind, ACCENT)
                 dot.itemconfig(dot_id, fill=colour)
                 bar.itemconfig(bar_id, fill=colour)
@@ -1158,19 +1184,23 @@ class App:
                 meta_var.set("норма %d:%02d · отработано %s" % (norm_s // 3600, (norm_s % 3600) // 60, hms(sec)))
                 if "return" in buttons:
                     try:
-                        buttons["return"][0].configure(text="↩  " + self.return_text())
+                        buttons["return"].configure(text="↩  " + self.return_text())
                     except Exception:
                         pass
-                for key, (btn, primary) in buttons.items():
+                availability = {"start": self.can_start(), "stop": self.can_finish(), "return": self.can_return()}
+                availability.update({key: self.can_slot(key) for key in ("tech1", "tech2", "lunch", "absence")})
+                primary_order = ("return", "start", "tech1", "tech2", "lunch") if kind == "work" else ("return", "start")
+                primary_key = next((key for key in primary_order if availability[key]), None)
+                for key, btn in buttons.items():
                     # ВАЖНО: вызываем методы — ссылка на метод всегда истинна,
                     # из-за этого кнопки «горели» в неподходящий момент
-                    ok = {"start": self.can_start, "stop": self.can_finish,
-                          "return": self.can_return}.get(key)
-                    ok = bool(ok()) if ok else bool(self.can_slot(key))
+                    ok = bool(availability[key])
+                    primary = ok and key == primary_key
                     btn.configure(state="normal" if ok else "disabled",
-                                  bg=(ACCENT if ok else "#0f1d28") if primary else CARD,
-                                  fg="#06131a" if (primary and ok) else ("#7f93a8" if primary else TEXT),
-                                  disabledforeground="#4b5b6b")
+                                  bg=ACCENT if primary else CARD if ok else CARD2,
+                                  fg=CARD if primary else RED if key == "stop" else TEXT,
+                                  activebackground=ACCENT_ACTIVE if primary else DIM,
+                                  activeforeground=CARD if primary else TEXT)
                 render_feed()
                 refresh_poll_banner()
             except Exception:
@@ -1205,6 +1235,124 @@ class App:
         finally:
             self._win_alive = False
             self._win_root = None
+
+    def awards_window(self, parent):
+        """Личная галерея с сетевой загрузкой вне потока Tk."""
+        import tkinter as tk
+        from tkinter import ttk
+
+        previous = getattr(self, "_awards_root", None)
+        if previous is not None and previous.winfo_exists():
+            previous.lift()
+            return
+        slug, token = self.api.slug, self.api.token
+        session = (slug, token)
+        cached = getattr(self, "_awards_cache", None)
+        if cached is not None and cached[0] != session:
+            self._awards_cache = cached = None
+        bg, text, muted = "#f4f6ef", "#142920", "#4d5c53"
+        win = self._awards_root = tk.Toplevel(parent)
+        win.title("ОТП — мои награды")
+        win.geometry("480x420")
+        win.minsize(430, 320)
+        win.configure(bg=bg)
+        win.transient(parent)
+        win.bind("<Escape>", lambda event: win.destroy())
+
+        tk.Label(win, text="Мои награды", bg=bg, fg=text,
+                 font=("Segoe UI", 20, "bold")).pack(anchor="w", padx=20, pady=(16, 2))
+        status = tk.StringVar(value="Загружаем из личного профиля…")
+        tk.Label(win, textvariable=status, bg=bg, fg=muted, wraplength=380,
+                 justify="left", font=("Segoe UI", 10)).pack(anchor="w", padx=20, pady=(0, 10))
+        if not slug or not token:
+            status.set("Войдите в приложение, чтобы открыть личные награды.")
+            return
+
+        url = (SITE_BASE + "1bceb335668c/dynamics/#my-awards" if slug == "admin"
+               else self.page_url().removesuffix("start/") + "awards/")
+        tk.Button(win, text="Подробности на сайте", command=lambda: webbrowser.open(url),
+                  bg="#e1eee5", fg="#155d48", relief="flat", padx=10,
+                  pady=6).pack(side="bottom", anchor="w", padx=20, pady=(8, 16))
+
+        result = queue.SimpleQueue()
+
+        def fetch():
+            try:
+                profile_key = "__data" if slug == "admin" else slug
+                res = self.api.rpc("otp_profile_get", {"p_token": token, "p_slug": profile_key})
+                awards = personal_awards(res.get("payload"), slug) if res and res.get("ok") else None
+                result.put((awards, False))
+            except urllib.error.HTTPError:
+                result.put((None, False))
+            except OSError:
+                result.put((cached[1] if cached is not None else None, True))
+            except Exception:
+                result.put((None, False))
+
+        def show(awards, offline):
+            if awards is None:
+                status.set("Не удалось загрузить награды. Проверьте вход и подключение, затем откройте окно снова.")
+                return
+            stamp = "Нет связи. Последний загруженный список. " if offline else ""
+            if not awards:
+                status.set(stamp + "Полученные цифровые награды появятся здесь.")
+                return
+            status.set(stamp + "Полученные цифровые награды")
+            panel = tk.Frame(win, bg=bg)
+            panel.pack(fill="both", expand=True, padx=20)
+            ttk.Style(win).configure("Awards.Treeview", rowheight=46)
+            table = ttk.Treeview(panel, columns=("count",), show="tree headings", style="Awards.Treeview")
+            table.heading("#0", text="Награда", anchor="w")
+            table.heading("count", text="Кол-во")
+            table.column("#0", width=280, minwidth=240, anchor="w")
+            table.column("count", width=70, minwidth=66, stretch=False, anchor="center")
+            scroll = ttk.Scrollbar(panel, orient="vertical", command=table.yview)
+            table.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            table.pack(side="left", fill="both", expand=True)
+            table.award_images = []
+            art_dir = icons_dir() / "awards"
+            for award_id, title, count in awards:
+                image = None
+                if isinstance(award_id, str) and award_id.isascii() and award_id.replace("_", "").isalpha():
+                    filename = art_dir / (award_id + ".png")
+                    try:
+                        image = tk.PhotoImage(master=win, data=filename.read_bytes(), format="png").subsample(2)
+                        table.award_images.append(image)
+                    except (OSError, tk.TclError):
+                        pass
+                item = {"image": image} if image is not None else {}
+                table.insert("", "end", text=title, values=(count,), **item)
+
+        pending = True
+        callback = None
+
+        def tick():
+            nonlocal pending, callback
+            callback = None
+            if (self.api.slug, self.api.token) != session:
+                self._awards_cache = None
+                win.destroy()
+                return
+            if pending:
+                try:
+                    awards, offline = result.get_nowait()
+                except queue.Empty:
+                    pass
+                else:
+                    pending = False
+                    if not offline:
+                        self._awards_cache = (session, awards) if awards is not None else None
+                    show(awards, offline)
+            callback = win.after(100 if pending else 500, tick)
+
+        def cancel_tick(event):
+            if event.widget is win and callback is not None:
+                win.after_cancel(callback)
+
+        win.bind("<Destroy>", cancel_tick, add="+")
+        threading.Thread(target=fetch, daemon=True).start()
+        tick()
 
     def update_icon(self):
         if not self.icon:

@@ -21,7 +21,7 @@
     return parts.length > 1 ? "/" + parts[0] + "/" : "/";
   })();
   /* Корень дашборда (страницы «Моя команда», «Журнал», …) — для ссылок из JS. */
-  const DASH_BASE = location.pathname.replace(/\/(dynamics|people|duties|development|settings|staff|hours)\/.*$/, "/");
+  const DASH_BASE = location.pathname.replace(/\/(dynamics|people|duties|development|settings|staff|hours|schedule)\/.*$/, "/").replace(/index\.html$/, "");
 
   const bySurname = (fio) => (D.employees || []).find((e) => (e.fullName || "").split(" ")[0] === String(fio).split(" ")[0]) || null;
   const MKEYS = ["quality", "learnability", "initiative", "engagement", "discipline"];
@@ -397,7 +397,7 @@
   const ranked = D.employees.filter((e) => e.status === "active" && e.avg != null)
     .sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1));
   const leader = ranked[0];
-  const lastBonus = D.employees.reduce((s, e) => s + (e.history[e.history.length - 1].bonus || 0), 0);
+  const lastBonus = D.employees.reduce((s, e) => s + (e.history?.at(-1)?.bonus || 0), 0);
 
   /* ---------- шапка / подвал ---------- */
   if ($("#meta-count")) $("#meta-count").textContent = ACTIVE.length;   // без уволенных
@@ -431,7 +431,7 @@
       const v = leader.current ? leader.current[k] : "—";
       return `<span class="bc-m"><i class="ph-bold ${m.icon || "ph-chart-bar"}"></i><b>${v}</b><i>${m.label.split(" ")[0]}</i></span>`;
     }).join("");
-    const awards = (leader.awards || []).slice(0, 2).map((a) => `<span class="bc-award" style="--ac:${a.color}">${a.glyph || ""} ${a.title}</span>`).join("");
+    const awards = (leader.awards || []).slice(0, 2).map((a) => `<span class="bc-award" style="--ac:${a.color}">${otp.awardArt(a, SITE_ROOT)} ${a.title}</span>`).join("");
     bestCard.innerHTML = `
       <div class="bc-left">
         <span class="bc-crown">🏆 Лучший результат месяца</span>
@@ -533,7 +533,7 @@
           <div class="my-award-body"><b>${a.degree} степень</b><span>${esc(String(a.title || "").replace(/^Признание:\s*/, ""))}</span></div>
         </div>`).join("")}
         ${(boss.praise || []).map((p) => `<div class="my-award praise">
-          <span class="my-award-glyph">${p.glyph || "🏅"}</span>
+          <span class="my-award-glyph">${otp.awardArt({ id: "praise", glyph: p.glyph || "🏅" }, SITE_ROOT)}</span>
           <div class="my-award-body"><b>${esc(p.month || "")}</b><span>${esc(p.title || "Похвала от ИТ Директора")} — за что: ${esc(p.reason || "")}</span></div>
         </div>`).join("")}
       </div>`;
@@ -642,20 +642,27 @@
      renderNowBoard(), иначе первый же рендер падал на TDZ (let __nowSyncOk)
      и плашки «Сейчас на смене» появлялись только со второго тика (60 с). */
   let __nowSyncOk = null;
+  let nowLastSync = "";
   /* P2.2: активный фильтр списка сотрудников по статусу (null — все). */
   let nowFilter = null;
   /* План 24.11.2026: поиск по таблице команды на оперативной главной. */
   let nowSearch = "";
+  const mskClock = () => new Date(Date.now() + 3 * 3600 * 1000);
   /* Сообщение, которое покажем после перезагрузки списка в «Админке». */
   let __staffMsg = "";
   /* Пароли, заданные в этом сеансе страницы: из базы их не показать (только хеш),
      но «Текст доступа» должен содержать именно заданный пароль. */
   const __sessionPass = new Map();
-  function nowSyncSet(ok) { __nowSyncOk = ok; }
+  function nowSyncSet(ok) {
+    __nowSyncOk = ok;
+    if (ok) nowLastSync = new Date().toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" });
+    const status = $("#op-board-status");
+    if (status) status.innerHTML = nowSync();
+  }
   function nowSync() {
     if (__nowSyncOk === null) return `<span class="now-chip s">… соединение</span>`;
-    if (__nowSyncOk) return `<span class="now-chip s ok" title="Данные подтягиваются из облака автоматически"><i class="ph-bold ph-check-circle"></i> синхр. ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</span>`;
-    return `<span class="now-chip s warn" title="Не удалось опросить данные (интернет или прокси). Статусы сотрудников на их экранах не зависят от этого."><i class="ph-bold ph-wifi-high-signal-slash"></i> офлайн</span>`;
+    if (__nowSyncOk) return `<span class="now-chip s ok"><i class="ph-bold ph-check-circle" aria-hidden="true"></i> Обновлено ${nowLastSync} МСК</span>`;
+    return `<span class="now-chip s warn"><i class="ph-bold ph-wifi-slash" aria-hidden="true"></i> Нет связи${nowLastSync ? " · данные на " + nowLastSync + " МСК" : ""}</span>`;
   }
 
   otp.reveal(document);
@@ -708,22 +715,27 @@
   async function renderNowBoard() {
     const box = $("#now-board");
     if (!box) return;
+    const homeStatus = $("#op-board-status");
     if (!box.dataset.loaded) {
-      box.innerHTML = `<div class="now-head"><h3><i class="ph-bold ph-broadcast"></i> Сейчас на смене</h3>${nowSync()}</div>
+      if (homeStatus) homeStatus.innerHTML = nowSync();
+      box.innerHTML = `${homeStatus ? "" : `<div class="now-head"><h3><i class="ph-bold ph-broadcast"></i> Сейчас на смене</h3>${nowSync()}</div>`}
         <div class="skl-grid">${Array.from({ length: 6 }).map(() => `<div class="skl-card"><div class="skl"></div><div class="skl"></div></div>`).join("")}</div>`;
     }
     const c = D.hrRules && D.hrRules.cloud;
     if (!c || !c.url) return;
     // данные доступны только после входа (прокси проверяет токен)
     if (!window.OTP_AUTH || !window.OTP_AUTH.token("admin")) return;
-    const dt = new Date();
-    const day = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    const dt = mskClock();
+    const day = dt.toISOString().slice(0, 10);
     let rows = [];
     try {
       rows = await window.OTP_AUTH.api("admin", `otp_time_events?select=*&day=eq.${day}&order=at.asc`, "GET");
-      if (!Array.isArray(rows)) rows = [];
-    } catch (e) { nowSyncSet(false); return; }   // сеть/прокси недоступны — показываем offline-бейдж
-    if (!Array.isArray(rows)) { nowSyncSet(false); return; }
+    } catch (e) { rows = null; }
+    if (!Array.isArray(rows)) {
+      nowSyncSet(false);
+      if (!box.dataset.loaded) box.innerHTML = '<p class="op-empty">Не удалось загрузить статусы. Повторим при следующем обновлении.</p>';
+      return;
+    }
 
     const byEmp = new Map();
     for (const e of rows) {
@@ -733,7 +745,7 @@
     }
     /* Отпуска (из графика) и согласованные заявки (отгул, увольнительная) — чтобы
        вместо «не начинал» было видно, почему человека нет на смене. */
-    const year = String(dt.getFullYear());
+    const year = String(dt.getUTCFullYear());
     const vacAll = (D.schedule && D.schedule.vacations && D.schedule.vacations[year]) || {};
     const vacOf = (fio) => {
       const list = vacAll[fio] || [];
@@ -745,7 +757,7 @@
       if (!Array.isArray(reqs)) reqs = [];
     } catch (e) { reqs = []; }
     const reqOf = (slug) => reqs.filter((r) => r.empSlug === slug || r.slug === slug);
-    const nowMin = dt.getHours() * 60 + dt.getMinutes();
+    const nowMin = dt.getUTCHours() * 60 + dt.getUTCMinutes();
     const hhmmToMin = (s) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(s || "")); return m ? +m[1] * 60 + +m[2] : null; };
     const escNow = (s) => String(s == null ? "" : s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
     const hms = (s) => [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((x) => String(x).padStart(2, "0")).join(":");
@@ -796,12 +808,12 @@
       const iso = day.slice(0, 7);
       const m = D.schedule && D.schedule.months && D.schedule.months[iso];
       if (!m || !m.shifts) return 0;
-      const sh = m.shifts[fioOf(e.id)] && m.shifts[fioOf(e.id)][String(dt.getDate())];
+      const sh = m.shifts[fioOf(e.id)] && m.shifts[fioOf(e.id)][String(dt.getUTCDate())];
       if (!sh) return 0;
       const mm = /^(\d{1,2}):(\d{2})\s*[–-]\s*(\d{1,2}):(\d{2})/.exec(String(sh.time || ""));
       if (!mm) return 0;
-      const s = new Date(day + "T" + mm[1].padStart(2, "0") + ":" + mm[2] + ":00").getTime();
-      const en = new Date(day + "T" + mm[3].padStart(2, "0") + ":" + mm[4] + ":00").getTime();
+      const s = Date.parse(day + "T" + mm[1].padStart(2, "0") + ":" + mm[2] + ":00+03:00");
+      const en = Date.parse(day + "T" + mm[3].padStart(2, "0") + ":" + mm[4] + ":00+03:00");
       if (!(en > s)) return 0;
       return Math.max(0, Math.min(100, Math.round(((Date.now() - s) / (en - s)) * 100)));
     };
@@ -843,7 +855,7 @@
     try {
       const rows2 = await window.OTP_AUTH.api("admin", `otp_requests?select=*&type=eq.leave&status=eq.approved&date=eq.${day}`, "GET");
       if (Array.isArray(rows2)) {
-        const base = new Date(day + "T00:00:00").getTime();
+        const base = Date.parse(day + "T00:00:00+03:00");
         const minsOf = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || "")); return m ? +m[1] * 60 + +m[2] : null; };
         leaveNow = (Array.isArray(rows2) ? rows2 : []).map((l) => {
           const a = minsOf(l.from), b = minsOf(l.to);
@@ -878,31 +890,38 @@
       return byF && byS;
     });
     const opLink = (x, sec) => SITE_ROOT + "team/" + (x.emp.slug || x.emp.id) + "/" + (sec || "");
+    const lineDate = new Date(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+    const linesByEmployee = new Map(homeStatus ? list.map(({ emp }) => [
+      emp.id, linesOf(emp.fullName, lineDate).filter((line) => line.current).map((line) => line.id).join(", "),
+    ]) : []);
     const rowsHtml = (l) => filterList(l).map((x) => `<div class="op-tr k-${x.st.kind}" data-ns="${escNow(x.emp.id)}" role="row">
       <a class="op-name" href="${opLink(x)}" title="Открыть профиль">${escNow(x.emp.fullName)} <i class="ph-bold ph-arrow-up-right" aria-hidden="true"></i></a>
+      ${homeStatus ? `<span class="op-line">${escNow(linesByEmployee.get(x.emp.id) || "—")}</span>` : ""}
       <span class="op-st"><i class="ph-bold ${x.st.icon}" aria-hidden="true"></i> ${escNow(x.st.label)}</span>
       <span class="op-since">${x.st.since ? hm(x.st.since) : "—"}</span>
       <span class="op-time${x.st.kind === "idle" ? " is-idle" : ""}">${x.st.kind === "idle" ? "—" : hms(x.st.sec)}</span>
       <a class="op-go" href="${opLink(x, "start/")}" title="«Стартовая»: смена, перерывы, отсутствие">Стартовая</a>
     </div>`).join("") || '<p class="muted op-empty">Никого не найдено — измени фильтр или поиск.</p>';
     const tableHtml = (l) => `<div class="op-table" role="table" aria-label="Сотрудники">
-      <div class="op-tr op-th" role="row"><span>ФИО</span><span>Статус</span><span>С</span><span>Таймер</span><span>Учёт</span></div>
+      <div class="op-tr op-th" role="row"><span>ФИО</span>${homeStatus ? '<span class="op-line">Линия</span>' : ""}<span class="op-th-state">Статус</span><span class="op-th-since">С</span><span>Таймер</span><span>Учёт</span></div>
       ${rowsHtml(l)}
     </div>`;
     const repaintTable = () => {
       const tbl = box.querySelector(".op-table");
       if (tbl) tbl.outerHTML = tableHtml(window.__nowList || []);
     };
+    const cnt = (k) => list.filter((x) => x.st.kind === k).length;
+    document.querySelectorAll("[data-op-count]").forEach((item) => {
+      item.textContent = cnt(item.dataset.opCount);
+    });
+    nowSyncSet(true);
     if (!list.length) {
-      nowSyncSet(false);
       box.dataset.loaded = "1";
       box.innerHTML = `<p class="muted">Сегодня событий пока нет — никто не нажимал кнопки.</p>`;
       renderHomeSide({ late, absNow, leaveNow, list });
       return;
     }
-    nowSyncSet(true);
     box.dataset.loaded = "1";
-    const cnt = (k) => list.filter((x) => x.st.kind === k).length;
     window.__nowList = list;
     box.innerHTML = `
       <div class="op-tools">
@@ -913,7 +932,7 @@
           <button class="op-chip${nowFilter === "pause" ? " is-on" : ""}" data-f="pause">На паузе <b>${cnt("pause")}</b></button>
           <button class="op-chip${nowFilter === "idle" ? " is-on" : ""}" data-f="idle">Не начали <b>${cnt("idle")}</b></button>
         </span>
-        ${nowSync()}
+        ${homeStatus ? "" : nowSync()}
       </div>
       ${tableHtml(list)}`;
     renderHomeSide({ late, absNow, leaveNow, list });
@@ -980,8 +999,7 @@
     const box = $("#home-side");
     if (!box) return;
     if (!window.OTP_AUTH || !window.OTP_AUTH.token("admin")) { box.innerHTML = ""; return; }
-    const dt = new Date();
-    const day = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    const day = mskClock().toISOString().slice(0, 10);
     const monthStart = day.slice(0, 8) + "01";
     let pending = [], monthReqs = [];
     try {
@@ -1008,14 +1026,14 @@
     const overRows = monthReqs.filter((r) => r.type === "overtime" || r.type === "adjust");
     const overTotal = overRows.reduce((s, r) => s + hrs(r), 0);
     box.innerHTML = `
-      <section class="op-block">
+      <section class="op-block op-attention">
         <h3>Требуют внимания</h3>
         ${attn.length ? attn.map((a) => `<div class="op-alert k-${a.cls}"><i class="ph-bold ${a.icon}" aria-hidden="true"></i><span>${esc(a.text)}</span></div>`).join("") : '<p class="muted op-empty">Отклонений нет.</p>'}
         <div class="op-sub">Заявки к решению${pending.length ? ` <b>${pending.length}</b>` : ""}</div>
         ${pending.length ? notes(pending.slice(0, 4)) : '<p class="muted op-empty">Заявок к решению нет.</p>'}
         ${pending.length > 4 ? '<a class="op-more" href="#hr-sec">Все заявки →</a>' : ""}
       </section>
-      <section class="op-block">
+      <section class="op-block op-month">
         <h3>В этом месяце</h3>
         <div class="op-sub">Увольнительные и отгулы <b>${leaveRows.length}</b></div>
         ${leaveRows.length ? notes(leaveRows.slice(0, 3)) : '<p class="muted op-empty">Пока нет.</p>'}
@@ -1030,7 +1048,7 @@
     const dateEl = $("#op-date");
     if (dateEl) {
       const d = new Date();
-      dateEl.textContent = `${d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" })} · обновлено ${d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })} МСК`;
+      dateEl.textContent = d.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", day: "numeric", month: "long", weekday: "long" });
     }
 
     const modal = $("#op-modal"), form = $("#op-form"), titleEl = $("#op-modal-title"), errEl = $("#op-form-err");
@@ -1042,11 +1060,12 @@
       dayoff: [["date", "Дата отгула", "date", true], ["date2", "Дата выходной смены", "date", true], ["reason", "Комментарий", "textarea", false]],
       overtime: [["date", "Дата работы", "date", true], ["hours", "Часы", "number", true], ["reason", "Какие задачи выполнялись", "textarea", true]],
     };
-    const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const todayIso = () => mskClock().toISOString().slice(0, 10);
     const parseHM = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || "")); return m ? +m[1] * 60 + +m[2] : null; };
     const hm = (min) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
     let curType = null;
     let busy = false;
+    let opener = null;
 
     const empOptions = () => (D.employees || []).filter((e) => e.status !== "left")
       .map((e) => `<option value="${escAttr(e.slug || e.id)}">${escAttr(e.fullName)}</option>`).join("");
@@ -1123,7 +1142,8 @@
       return "";
     }
 
-    function open(type) {
+    function open(type, trigger) {
+      opener = trigger;
       curType = type;
       titleEl.innerHTML = `<i class="ph-bold ${ICON[type]}" aria-hidden="true"></i> ${LABEL[type]}`;
       errEl.textContent = "";
@@ -1148,7 +1168,12 @@
       const first = form.querySelector("select");
       if (first) first.focus();
     }
-    function close() { modal.hidden = true; curType = null; }
+    function close() {
+      modal.hidden = true;
+      curType = null;
+      opener?.focus();
+      opener = null;
+    }
 
     /* --- синхронизация графика с Confluence (кнопка на главной) ---
        Кнопка только пишет запрос в otp_sync_flags; сам график забирает локальный
@@ -1199,12 +1224,20 @@
     document.querySelectorAll(".op-actions [data-op]").forEach((b) => b.addEventListener("click", () => {
       const op = b.getAttribute("data-op");
       if (op === "sync") { requestSync(); return; }
-      open(op);
+      open(op, b);
     }));
     const x = $("#op-modal-x");
     if (x) x.addEventListener("click", close);
     modal.addEventListener("click", (e) => { if (e.target === modal) close(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !modal.hidden) close(); });
+    modal.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") close();
+      if (e.key !== "Tab") return;
+      const controls = [...modal.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])")];
+      const edge = e.shiftKey ? controls[0] : controls.at(-1);
+      if (document.activeElement !== edge) return;
+      e.preventDefault();
+      (e.shiftKey ? controls.at(-1) : controls[0]).focus();
+    });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();

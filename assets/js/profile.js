@@ -74,7 +74,7 @@
     }
     const tipAwards = document.getElementById("tip-awards");
     if (tipAwards) {
-      const list = (cur.awards || []).map((a) => `<div class="tip-award"><b><span class="tip-g">${a.glyph || ""}</span>${a.title}</b><i>${a.desc}</i></div>`).join("");
+      const list = (cur.awards || []).map((a) => `<div class="tip-award"><b><span class="tip-g">${otp.awardArt(a, SITE_ROOT)}</span>${a.title}</b><i>${a.desc}</i></div>`).join("");
       tipAwards.innerHTML = `<div class="tip-h">Награды за ${cur.month}: ${(cur.awards || []).length}</div>${list || '<p class="tip-empty">В этом месяце наград нет — ближайшие условия: держи метрики 10/10 и рост среднего KPI.</p>'}`;
     }
     const tipAvg = document.getElementById("tip-avg");
@@ -87,7 +87,7 @@
     }
     const tipAll = document.getElementById("tip-all");
     if (tipAll) {
-      const list = empAwards.slice(0, 8).map((a) => `<div class="tip-award"><b><span class="tip-g">${a.glyph || ""}</span>${a.title}${a.count > 1 ? " ×" + a.count : ""}</b><i>${(a.months || []).join(", ")}</i></div>`).join("");
+      const list = empAwards.slice(0, 8).map((a) => `<div class="tip-award"><b><span class="tip-g">${otp.awardArt(a, SITE_ROOT)}</span>${a.title}${a.count > 1 ? " ×" + a.count : ""}</b><i>${(a.months || []).join(", ")}</i></div>`).join("");
       tipAll.innerHTML = `<div class="tip-h">Накоплено наград: ${totalAwardsCount} (уникальных ${empAwards.length} из ${awardsCatalog.length})</div>${list}${empAwards.length > 8 ? `<p class="tip-note">и ещё ${empAwards.length - 8} — все на странице «Награды»</p>` : ""}`;
     }
   }
@@ -124,7 +124,7 @@
   function tLinks(text) { return tickets(text).map((t) => `<a href="https://jira.centrofinans.ru/browse/${t}" target="_blank" rel="noopener">${t}</a>`).join(" "); }
 
   const awardTile = (a, extra = "", ttl = "") =>
-    `<div class="award-tile${a.id === "perfect" ? " star-medal" : ""}${a.byBoss ? " from-boss" : ""}"${ttl ? ` title="${ttl}"` : ""}><span class="medal" style="--ac:${a.color}"><span class="medal-glyph">${a.glyph || ""}</span></span><div class="a-t">${a.title}${extra}${a.byBoss ? '<span class="boss-tag"><i class="ph-bold ph-user-circle"></i> от руководителя</span>' : ""}</div><div class="a-r">${a.desc}</div></div>`;
+    `<div class="award-tile${a.id === "perfect" ? " star-medal" : ""}${a.byBoss ? " from-boss" : ""}"${ttl ? ` title="${ttl}"` : ""}><span class="medal" style="--ac:${a.color}"><span class="medal-glyph">${otp.awardArt(a, SITE_ROOT)}</span></span><div class="a-t">${a.title}${extra}${a.byBoss ? '<span class="boss-tag"><i class="ph-bold ph-user-circle"></i> от руководителя</span>' : ""}</div><div class="a-r">${a.desc}</div></div>`;
 
   const metricLabel = (k) => (D.metrics[k] || {}).label || k;
   const metricColor = (k) => (D.metrics[k] || {}).color || "#22d3ee";
@@ -408,11 +408,10 @@ function robotMenuHtml() {
   function sectionAwards() {
     const cur = history[selected] || {};
     const mAwards = cur.awards || [];
-    const glyphs = empAwards.map((a) => a.glyph || "").join(" ");
     /** Карточка награды: медальон + название, условие, мотивация, когда получена. */
     const medalBox = (g, got) => g.image
       ? `<span class="medal img-medal${got ? "" : " dim"}"><img src="${imgUrl(g.image)}" alt="${escHtml(g.title)}" loading="lazy"></span>`
-      : `<span class="medal" style="--ac:${got ? g.color : "#3a4250"}"><span class="medal-glyph">${g.glyph || ""}</span></span>`;
+      : `<span class="medal" style="--ac:${got ? g.color : "#3a4250"}"><span class="medal-glyph">${otp.awardArt(g, SITE_ROOT)}</span></span>`;
     const bookCard = (g, got, months) => `<div class="award-tile book${got ? " earned" : " locked"}${g.id === "perfect" ? " star-medal" : ""}">
         ${medalBox(g, got)}
         <div class="a-body">
@@ -447,7 +446,7 @@ function robotMenuHtml() {
         </div>
         <div class="rec-list">
           ${praises.map((x) => `<div class="rec-card" style="--rc:${x.color || "#f59e0b"}">
-            <span class="rec-medal">${x.glyph || "🏅"}</span>
+            <span class="rec-medal">${otp.awardArt({ id: "praise", glyph: x.glyph || "🏅" }, SITE_ROOT)}</span>
             <div class="rec-body">
               <div class="rec-degree">${escHtml(x.month || "")}</div>
               <div class="rec-title">${escHtml(x.title || "Похвала от ИТ Директора")}</div>
@@ -487,7 +486,7 @@ function robotMenuHtml() {
           <div class="ac-uniq">уникальных: <b>${empAwards.length}</b> из ${awardsCatalog.length}</div>
         </div>
         <div class="ac-top">
-          ${empAwards.slice().sort((a, b) => (b.count || 1) - (a.count || 1)).slice(0, 5).map((a) => `<div class="ac-row"><span class="ac-g">${a.glyph || ""}</span><span class="ac-n">${a.title}</span><span class="ac-c">×${a.count || 1}</span></div>`).join("") || '<span class="muted">Пока ни одной — всё впереди!</span>'}
+          ${empAwards.slice().sort((a, b) => (b.count || 1) - (a.count || 1)).slice(0, 5).map((a) => `<div class="ac-row"><span class="ac-g">${otp.awardArt(a, SITE_ROOT)}</span><span class="ac-n">${a.title}</span><span class="ac-c">×${a.count || 1}</span></div>`).join("") || '<span class="muted">Пока ни одной — всё впереди!</span>'}
           <div class="ac-hint">подробнее — карточками ниже: условие, мотивация и месяц получения</div>
         </div>
       </div>
@@ -523,7 +522,7 @@ function robotMenuHtml() {
   const SITE_ROOT = (() => {
     const parts = location.pathname.split("/").filter(Boolean);
     const t = parts.indexOf("team");
-    if (t > 0) return "/" + parts.slice(0, t).join("/") + "/";
+    if (t >= 0) return t ? "/" + parts.slice(0, t).join("/") + "/" : "/";
     return parts.length > 1 ? "/" + parts[0] + "/" : "/";
   })();
   const imgUrl = (rel) => SITE_ROOT + String(rel || "").replace(/^\/+/, "");
@@ -783,7 +782,7 @@ function robotMenuHtml() {
     const starGain = (RULES.stars || []).filter((x) => x.kind === "gain").map((x) => `<div class="rule-tile"><span class="rule-ic">${x.icon}</span><div><div class="rule-t">${x.title}</div><div class="rule-d">${x.text}</div></div></div>`).join("");
     const starLose = (RULES.stars || []).filter((x) => x.kind === "loss").map((x) => `<div class="rule-tile"><span class="rule-ic">${x.icon}</span><div><div class="rule-t">${x.title}</div><div class="rule-d">${x.text}</div></div></div>`).join("");
     const bonusRules = (D.bonusRules || []).map((b) => `<div class="bk-bonus"><div class="bk-b-h"><span class="bk-b-ic">${b.icon}</span><b>${b.title}</b></div><div class="bk-b-t">${b.text}</div>${b.example ? `<div class="bk-b-e">${b.example}</div>` : ""}</div>`).join("");
-    const award = (a) => `<div class="bk-award"><span class="bk-a-ic">${a.glyph || ""}</span><div><div class="bk-a-t">${a.title}</div><div class="bk-a-d">${a.desc}</div>${a.motiv ? `<div class="bk-a-m">${a.motiv}</div>` : ""}</div></div>`;
+    const award = (a) => `<div class="bk-award"><span class="bk-a-ic">${otp.awardArt(a, SITE_ROOT)}</span><div><div class="bk-a-t">${a.title}</div><div class="bk-a-d">${a.desc}</div>${a.motiv ? `<div class="bk-a-m">${a.motiv}</div>` : ""}</div></div>`;
     const cat = (id) => award(awardsCatalog.find((a) => a.id === id));
     const autoAwards = ["legend", "pro", "growing", "starter"].map(cat).join("");
     const metricAwards = ["top", "perfect", "quality", "learning", "initiative", "engagement", "discipline"].map(cat).join("");

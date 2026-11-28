@@ -24,18 +24,25 @@
 
 ## Windows
 
-1. Готовый файл: `dist\OtpTray.exe` — можно просто запустить двойным кликом.
+1. Готовый файл: `dist\OtpTray\OtpTray.exe` — запусти его из папки сборки вместе с каталогом `_internal`.
 2. Автозапуск при входе в систему:
    ```
    powershell -ExecutionPolicy Bypass -File install_autostart_windows.ps1
    ```
 3. Пересобрать из исходников (если меняли код):
    ```
-   .venv\Scripts\pyinstaller.exe --noconfirm --onefile --noconsole --name OtpTray ^
+   .venv\Scripts\pyinstaller.exe --noconfirm --onedir --noconsole --name OtpTray ^
      --icon app\assets\app.ico --add-data "app\tray\icons;icons" ^
      --distpath app\tray\dist --workpath app\tray\build app\tray\otp_tray.py
    ```
 4. Удалить автозапуск: `Unregister-ScheduledTask -TaskName 'OTP Tray' -Confirm:$false`.
+
+Установщик собирается из папочной сборки через `ISCC.exe app\tray\installer\OTP-Tray-Setup.iss`.
+Для изолированной установки размести установщик в пилотной папке и передай `/PILOT=1`.
+Приложение установится в соседнюю папку `OtpTray-pilot`. Режим пропускает закрытие
+рабочего трея, запись автозапуска, создание ярлыков и запуск после копирования.
+Для проверки вручную запускай пилотный EXE с отдельным `APPDATA`, чтобы не использовать
+рабочий профиль приложения.
 
 ## macOS
 

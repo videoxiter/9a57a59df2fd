@@ -164,7 +164,19 @@ def build_pages():
                 href = p + "/"
             cls = "nav-chip" + (" is-now" if p == path else "")
             nav.append(f'<a class="{cls}" href="{href}"><i class="ph-bold ph-{ic}"></i> {NAV_LABEL[p]}</a>')
-        body.append(f'''  <header class="nav dash-nav">
+        if not path:
+            body.append(f'''  <header class="nav dash-nav op-nav">
+    <div class="wrap nav-inner">
+      <a class="nav-logo" href="index.html"><span class="dot"><i class="ph-bold ph-pulse" aria-hidden="true"></i></span> ОТП</a>
+      <nav class="nav-links dash-links op-nav-desktop" aria-label="Разделы руководителя">{"".join(nav)}</nav>
+      <details class="op-nav-mobile">
+        <summary>Разделы</summary>
+        <nav class="nav-links dash-links" aria-label="Разделы руководителя">{"".join(nav)}</nav>
+      </details>
+    </div>
+  </header>''')
+        else:
+            body.append(f'''  <header class="nav dash-nav">
     <div class="wrap nav-inner">
       <a class="nav-logo" href="{"index.html" if depth == 0 else "../index.html"}"><span class="dot"><i class="ph-fill ph-robot" style="color:#03141a"></i></span> Моя команда ОТП</a>
       <nav class="nav-links dash-links">{"".join(nav)}</nav>

@@ -123,6 +123,15 @@
 
   /* ---------- хелперы ---------- */
   window.otp = window.otp || {};
+  otp.awardArt = (award, siteRoot) => {
+    const id = award.id;
+    const glyph = String(award.glyph || "").replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+    if (!id || award.image || !/^[a-z][a-z_]*$/.test(id)) return glyph;
+    return `<span class="award-art" aria-hidden="true"><span>${glyph}</span><img src="${siteRoot}assets/img/awards/digital/${id}.svg" alt="" width="144" height="144"></span>`;
+  };
+  document.addEventListener("load", (event) => {
+    if (event.target.matches?.(".award-art > img")) event.target.classList.add("ready");
+  }, true);
   const MKEYS = ["quality", "learnability", "initiative", "engagement", "discipline"];
   otp.MKEYS = MKEYS;
   otp.css = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();

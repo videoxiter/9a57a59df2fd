@@ -5,7 +5,7 @@
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "2.4.0"
+#define AppVersion "2.5.0"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"
 
@@ -14,7 +14,7 @@ AppId={{8E2B6C11-7A4D-4F5E-9B33-0B9C1E7A2D51}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={autopf}\OtpTray
+DefaultDirName={code:DefaultInstallDir}
 DefaultGroupName=ОТП
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -31,6 +31,8 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
+Uninstallable=not IsPilotMode
+CreateUninstallRegKey=not IsPilotMode
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
@@ -47,23 +49,44 @@ Source: "..\dist\OtpTray\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 Source: "..\README-СОТРУДНИК.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\ОТП"; Filename: "{app}\{#AppExe}"
-Name: "{group}\Инструкция (Markdown)"; Filename: "{app}\README-СОТРУДНИК.md"
-Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: autostart
-Name: "{userdesktop}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{group}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsPilotMode
+Name: "{group}\Инструкция (Markdown)"; Filename: "{app}\README-СОТРУДНИК.md"; Check: not IsPilotMode
+Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: autostart; Check: not IsPilotMode
+Name: "{userdesktop}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsPilotMode
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
+    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart; Check: not IsPilotMode
 
 [Run]
 ; запуск через cmd start: процесс отвязывается от установщика и не гаснет
 ; после его завершения (прямой запуск иногда не переживал выход установщика)
-Filename: "{cmd}"; Parameters: "/c start """" ""{app}\{#AppExe}"""; WorkingDir: "{app}"; Flags: nowait
+Filename: "{cmd}"; Parameters: "/c start """" ""{app}\{#AppExe}"""; WorkingDir: "{app}"; Flags: nowait; Check: not IsPilotMode
 
 [Code]
 var
   ResultCode: Integer;
+
+function IsPilotMode: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/PILOT=1') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function DefaultInstallDir(Param: String): String;
+begin
+  if IsPilotMode then
+    Result := ExpandConstant('{src}\OtpTray-pilot')
+  else
+    Result := ExpandConstant('{autopf}\OtpTray');
+end;
 
 { Перед копированием файлов закрываем запущенное приложение.
   Оно трей-ное: у него нет окна, и стандартное «закройте приложение» не срабатывает
@@ -71,6 +94,12 @@ var
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  if IsPilotMode then
+  begin
+    if CompareText(WizardDirValue, DefaultInstallDir('')) <> 0 then
+      Result := 'Пилотная установка использует папку OtpTray-pilot рядом с установщиком.';
+    Exit;
+  end;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(800);
