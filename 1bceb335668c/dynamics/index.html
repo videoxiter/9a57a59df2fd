@@ -13,65 +13,37 @@
   <link rel="stylesheet" href="../../assets/vendor/phosphor/fill/style.css">
   <link rel="stylesheet" href="../../assets/vendor/phosphor/bold/style.css">
 
-  <link rel="stylesheet" href="../../assets/css/main.css?v=e83411a8">
+  <link rel="stylesheet" href="../../assets/css/main.css?v=b3a8c9bb">
 </head>
 
-<body data-page="dynamics">
+<body class="otp-shell" data-page="dynamics">
 <div class="bg-stage"></div>
 <div class="bg-grid"></div>
-  <header class="nav dash-nav">
+  <a class="op-skip" href="#workspace-content">К содержанию</a>
+  <header class="nav op-nav">
     <div class="wrap nav-inner">
-      <a class="nav-logo" href="../index.html"><span class="dot"><i class="ph-fill ph-robot" style="color:#03141a"></i></span> Моя команда ОТП</a>
-      <nav class="nav-links dash-links"><a class="nav-chip" href="../index.html"><i class="ph-bold ph-team"></i> Моя команда</a><a class="nav-chip" href="../hours/"><i class="ph-bold ph-clock-counter-clockwise"></i> Журнал</a><a class="nav-chip is-now" href="./"><i class="ph-bold ph-chart-line"></i> Динамика</a><a class="nav-chip" href="../people/"><i class="ph-bold ph-users-three"></i> Специалисты</a><a class="nav-chip" href="../duties/"><i class="ph-bold ph-calendar-check"></i> График отдела</a><a class="nav-chip" href="../development/"><i class="ph-bold ph-rocket-launch"></i> Развитие</a><a class="nav-chip" href="../settings/"><i class="ph-bold ph-sliders"></i> Настройки</a><a class="nav-chip" href="../staff/"><i class="ph-bold ph-identification-card"></i> Админка</a><a class="nav-chip" href="../schedule/"><i class="ph-bold ph-calendar-plus"></i> График на месяц</a></nav>
+      <a class="nav-logo" href="../index.html"><span class="dot"><i class="ph-bold ph-pulse" aria-hidden="true"></i></span> ОТП</a>
+      <nav class="nav-links dash-links op-nav-desktop" aria-label="Разделы руководителя"><a class="nav-chip" href="../index.html"><i class="ph-bold ph-users-three" aria-hidden="true"></i> Моя команда</a><a class="nav-chip" href="../hours/"><i class="ph-bold ph-clock-counter-clockwise" aria-hidden="true"></i> Журнал</a><a class="nav-chip is-now" href="./" aria-current="page"><i class="ph-bold ph-chart-line" aria-hidden="true"></i> Динамика</a><a class="nav-chip" href="../people/"><i class="ph-bold ph-users-three" aria-hidden="true"></i> Специалисты</a><a class="nav-chip" href="../duties/"><i class="ph-bold ph-calendar-check" aria-hidden="true"></i> График отдела</a><a class="nav-chip" href="../development/"><i class="ph-bold ph-rocket-launch" aria-hidden="true"></i> Развитие</a><a class="nav-chip" href="../settings/"><i class="ph-bold ph-sliders" aria-hidden="true"></i> Настройки</a><a class="nav-chip" href="../staff/"><i class="ph-bold ph-identification-card" aria-hidden="true"></i> Админка</a><a class="nav-chip" href="../schedule/"><i class="ph-bold ph-calendar-plus" aria-hidden="true"></i> График на месяц</a></nav>
+      <details class="op-nav-mobile">
+        <summary>Динамика <span class="op-nav-chevron" aria-hidden="true">⌄</span></summary>
+        <nav class="nav-links dash-links" aria-label="Разделы руководителя"><a class="nav-chip" href="../index.html"><i class="ph-bold ph-users-three" aria-hidden="true"></i> Моя команда</a><a class="nav-chip" href="../hours/"><i class="ph-bold ph-clock-counter-clockwise" aria-hidden="true"></i> Журнал</a><a class="nav-chip is-now" href="./" aria-current="page"><i class="ph-bold ph-chart-line" aria-hidden="true"></i> Динамика</a><a class="nav-chip" href="../people/"><i class="ph-bold ph-users-three" aria-hidden="true"></i> Специалисты</a><a class="nav-chip" href="../duties/"><i class="ph-bold ph-calendar-check" aria-hidden="true"></i> График отдела</a><a class="nav-chip" href="../development/"><i class="ph-bold ph-rocket-launch" aria-hidden="true"></i> Развитие</a><a class="nav-chip" href="../settings/"><i class="ph-bold ph-sliders" aria-hidden="true"></i> Настройки</a><a class="nav-chip" href="../staff/"><i class="ph-bold ph-identification-card" aria-hidden="true"></i> Админка</a><a class="nav-chip" href="../schedule/"><i class="ph-bold ph-calendar-plus" aria-hidden="true"></i> График на месяц</a></nav>
+      </details>
     </div>
   </header>
-<section class="hero" id="top">
-    <div class="wrap hero-grid">
-      <div data-reveal>
-        <span class="kicker">Отдел технической поддержки</span>
-        <h1>Моя команда<br><span class="grad-text">ОТП</span></h1>
-        <p class="sub">Интерактивная аналитика эффективности: KPI, динамика по месяцам и персональные страницы роста для каждого специалиста.</p>
-        <div class="meta-row">
-          <span class="badge"><i class="ph ph-users-three"></i><span id="meta-count">…</span> специалистов</span>
-          <span class="badge"><i class="ph ph-calendar-blank"></i><span id="meta-month">…</span></span>
-        </div>
-        <div class="hero-stats">
-          <div class="hstat"><div class="v" id="stat-avg">—</div><div class="l">средний KPI команды</div></div>
-          <div class="hstat"><div class="v" id="stat-top">—</div><div class="l">лидер рейтинга</div></div>
-          <div class="hstat"><div class="v" id="stat-bonus">—</div><div class="l">бонусы за месяц</div></div>
-        </div>
-        <div id="adapt-strip" class="adapt-strip"></div>
+  <main id="workspace-content" class="op-content" tabindex="-1">
+    <div class="wrap op-page-head"><h1>Динамика</h1></div>
+<section class="section op-kpis" id="top" aria-label="Итоги команды за месяц">
+    <div class="wrap">
+      <div class="meta-row">
+        <span class="badge"><i class="ph ph-users-three" aria-hidden="true"></i>Специалисты <span id="meta-count">…</span></span>
+        <span class="badge"><i class="ph ph-calendar-blank" aria-hidden="true"></i><span id="meta-month">…</span></span>
       </div>
-
-      <div class="hero-visual" data-parallax="0.08">
-        <div class="robot-wrap">
-          <div class="robot-ring"></div>
-          <svg viewBox="0 0 240 264" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Робот-аналитик ОТП">
-            <defs>
-              <linearGradient id="rb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b2735"/><stop offset="1" stop-color="#0e141d"/></linearGradient>
-              <linearGradient id="rb2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#0e7490"/></linearGradient>
-              <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#08121a"/><stop offset="1" stop-color="#0d1b26"/></linearGradient>
-              <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#a5f3fc"/><stop offset=".5" stop-color="#22d3ee"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></radialGradient>
-            </defs>
-            <line x1="120" y1="24" x2="120" y2="52" stroke="#33465a" stroke-width="4" stroke-linecap="round"/>
-            <circle cx="120" cy="20" r="13" fill="url(#glow)"/><circle cx="120" cy="20" r="5.5" fill="#67e8f9"/>
-            <rect x="58" y="50" width="124" height="92" rx="28" fill="url(#rb)" stroke="#2a3543" stroke-width="1.5"/>
-            <circle cx="97" cy="90" r="16" fill="url(#glow)"/><circle cx="97" cy="90" r="7" fill="#e0faff"/>
-            <circle cx="143" cy="90" r="16" fill="url(#glow)"/><circle cx="143" cy="90" r="7" fill="#e0faff"/>
-            <rect x="104" y="118" width="32" height="6" rx="3" fill="#22d3ee" opacity=".85"/>
-            <rect x="106" y="140" width="28" height="14" rx="4" fill="#0b1118"/>
-            <rect x="46" y="152" width="148" height="82" rx="22" fill="url(#rb)" stroke="#2a3543" stroke-width="1.5"/>
-            <rect x="82" y="168" width="76" height="44" rx="12" fill="url(#screen)" stroke="#1f2733"/>
-            <polyline points="90,193 105,193 111,181 120,203 128,185 134,193 150,193" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="60" cy="168" r="3" fill="#34d399"/><circle cx="72" cy="168" r="3" fill="#22d3ee"/><circle cx="84" cy="168" r="3" fill="#22d3ee" opacity=".5"/>
-            <rect x="20" y="160" width="24" height="58" rx="12" fill="url(#rb)" stroke="#2a3543" stroke-width="1.5"/>
-            <rect x="196" y="160" width="24" height="58" rx="12" fill="url(#rb)" stroke="#2a3543" stroke-width="1.5"/>
-            <circle cx="32" cy="226" r="10" fill="url(#rb2)"/><circle cx="208" cy="226" r="10" fill="url(#rb2)"/>
-            <rect x="78" y="236" width="38" height="16" rx="8" fill="url(#rb)" stroke="#2a3543" stroke-width="1.5"/>
-            <rect x="124" y="236" width="38" height="16" rx="8" fill="url(#rb)" stroke="#2a3543" stroke-width="1.5"/>
-          </svg>
-        </div>
+      <div class="hero-stats">
+        <div class="hstat"><div class="v" id="stat-avg">—</div><div class="l">средний KPI команды</div></div>
+        <div class="hstat"><div class="v" id="stat-top">—</div><div class="l">лидер рейтинга</div></div>
+        <div class="hstat"><div class="v" id="stat-bonus">—</div><div class="l">бонусы за месяц</div></div>
       </div>
+      <div id="adapt-strip" class="adapt-strip"></div>
     </div>
   </section>
 <!-- ===== КТО ЛУЧШЕ ===== -->
@@ -88,7 +60,6 @@
 <section class="section" id="rating">
     <div class="wrap">
       <div class="section-head" data-reveal>
-        <span class="kicker">Leaderboard</span>
         <h2>Рейтинг по среднему KPI</h2>
         <p>Позиция строится по среднему из пяти метрик за текущий месяц. Стрелка — тренд за год.</p>
       </div>
@@ -129,6 +100,7 @@
       </div>
     </div>
   </section>
+  </main>
   <footer class="footer">
     <div class="wrap footer-inner">
       <div>
@@ -138,14 +110,14 @@
       <div style="font-family:var(--font-mono);font-size:.78rem">обновлено: <span id="foot-updated">…</span></div>
     </div>
   </footer>
-  <script src="../../assets/vendor/gsap.min.js?v=e83411a8"></script>
-  <script src="../../assets/vendor/ScrollTrigger.min.js?v=e83411a8"></script>
-  <script src="../../assets/vendor/lenis.min.js?v=e83411a8"></script>
-  <script src="../../assets/vendor/chart.umd.min.js?v=e83411a8"></script>
-  <script src="../../assets/js/themes.js?v=e83411a8"></script>
-  <script src="../../assets/js/cloud-config.js?v=e83411a8"></script>
-  <script src="../../assets/js/auth.js?v=e83411a8"></script>
-  <script>window.OTP_BOOT = {"prefix": "../../", "v": "e83411a8"};</script>
-  <script src="../../assets/js/boot-dashboard.js?v=e83411a8"></script>
+  <script src="../../assets/vendor/gsap.min.js?v=b3a8c9bb"></script>
+  <script src="../../assets/vendor/ScrollTrigger.min.js?v=b3a8c9bb"></script>
+  <script src="../../assets/vendor/lenis.min.js?v=b3a8c9bb"></script>
+  <script src="../../assets/vendor/chart.umd.min.js?v=b3a8c9bb"></script>
+  <script src="../../assets/js/themes.js?v=b3a8c9bb"></script>
+  <script src="../../assets/js/cloud-config.js?v=b3a8c9bb"></script>
+  <script src="../../assets/js/auth.js?v=b3a8c9bb"></script>
+  <script>window.OTP_BOOT = {"prefix": "../../", "v": "b3a8c9bb"};</script>
+  <script src="../../assets/js/boot-dashboard.js?v=b3a8c9bb"></script>
 </body>
 </html>
