@@ -50,6 +50,22 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
   );
   assert.equal(isoContext, "2026-11-20", "22:00 UTC — уже следующий день в Москве");
 
+  /* Один статус графика для обоих экранов и старых записей агента. */
+  const shared = fs.readFileSync("assets/js/common.js", "utf8");
+  const syncContext = { otp: {} };
+  vm.runInNewContext(shared.slice(shared.indexOf("  otp.scheduleSyncText ="), shared.indexOf("  otp.awardArt =")), syncContext);
+  const showSync = syncContext.otp.scheduleSyncText;
+  const done_at = "2026-11-29T07:53:00Z";
+  const generated = "2026-11-27T10:07";
+  const result = showSync(generated, { done_at, ok: false, message: "fetch_confluence.py: Traceback | WinError 10060 | ����" });
+  assert.match(result, /27\.11\.2026, 10:07 МСК.*Confluence не ответил вовремя.*29\.11\.2026, 10:53 МСК/);
+  assert.doesNotMatch(result, /Traceback|WinError|�|Обновлён/);
+  assert.match(showSync(generated, { done_at, ok: false, message: "confluence_timeout" }), /Confluence не ответил вовремя/);
+  assert.match(showSync(generated, { done_at, ok: false, message: "unknown traceback" }), /Обновить график не удалось/);
+  assert.match(showSync(generated, { done_at, ok: true }), /Обновлён/);
+  assert.match(showSync(generated, { done_at, requested_at: "2026-11-29T08:00:00Z", ok: false }), /ожидает агента/);
+  assert.equal(showSync("2026-11-27", null), "График от 27.11.2026");
+
   /* 3. Оперативная доска в main.js: таблица, фильтр, поиск, правая колонка. */
   const must = [
     ["таблица команды", /class="op-table"/],

@@ -38,9 +38,10 @@ def log(*a):
 def run(script, *args):
     cmd = [PY, os.path.join(ROOT, "scripts", script)] + list(args)
     log("→", os.path.basename(script), *args)
-    # вывод перехватываем: при падении в задачу попадёт причина, а не «exit status 1»
+    # Подпроцессы Python выводят UTF-8 даже в планировщике Windows.
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env=env)
     if proc.stdout:
         for line in proc.stdout.strip().splitlines()[-6:]:
             log("   " + line)
@@ -217,6 +218,15 @@ def sync(tag):
     return "готово"
 
 
+def sync_failure_code(error):
+    detail = str(error).lower()
+    if detail.startswith("fetch_confluence.py:") and any(
+        marker in detail for marker in ("10060", "timed out", "timeouterror")
+    ):
+        return "confluence_timeout"
+    return "sync_failed"
+
+
 def main():
     global args
     ap = argparse.ArgumentParser()
@@ -241,7 +251,7 @@ def main():
             msg = sync("по кнопке")
             write_flag(True, msg, requested_at=req)
         except Exception as e:
-            write_flag(False, str(e), requested_at=req)
+            write_flag(False, sync_failure_code(e), requested_at=req)
             log("ошибка:", e)
             return 1
         return 0
@@ -254,7 +264,7 @@ def main():
         write_flag(True, msg)
         return 0
     except Exception as e:
-        write_flag(False, str(e))
+        write_flag(False, sync_failure_code(e))
         log("ошибка:", e)
         return 1
 

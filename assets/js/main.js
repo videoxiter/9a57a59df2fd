@@ -1179,23 +1179,7 @@
        Кнопка только пишет запрос в otp_sync_flags; сам график забирает локальный
        агент из Confluence (интранет): scripts/sync_schedule.py --if-requested. */
     const cloudCfg = () => (D.hrRules && D.hrRules.cloud) || null;
-    function syncStateText(f) {
-      /* «график от» показывает дату и время, когда Confluence отдал график
-         (старые schedule.json содержат только дату — их тоже понимаем). */
-      const g = (D.schedule && D.schedule.generated) || "";
-      let gen = "—";
-      if (g) {
-        const s = String(g);
-        const d = new Date(s.length <= 10 ? s + "T00:00:00" : s);
-        if (isNaN(d.getTime())) gen = s;
-        else gen = s.includes("T")
-          ? d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
-          : d.toLocaleDateString("ru-RU");
-      }
-      if (!f || !f.done_at) return `график от ${gen}`;
-      const t = new Date(f.done_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-      return `график от ${gen} · синхронизирован ${t}` + (f.ok === false ? ` (ошибка: ${f.message || ""})` : "");
-    }
+    const syncStateText = (flag) => otp.scheduleSyncText(D.schedule?.generated, flag);
     async function renderSyncState() {
       const el = $("#op-sync-state");
       if (!el) return;
@@ -1215,7 +1199,7 @@
         requested_at: new Date().toISOString(),
         requested_by: window.OTP_ACTOR || "Руководитель",
       }).then(() => {
-        el.textContent = "Синхронизация запрошена — ПК заберёт график из Confluence в течение пары минут.";
+        el.textContent = "Запрос на обновление отправлен. Ожидаем ответа агента.";
         setTimeout(renderSyncState, 90000);
       }).catch(() => { el.textContent = "Не удалось запросить синхронизацию — проверь связь."; });
     }

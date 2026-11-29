@@ -135,6 +135,32 @@
 
   /* ---------- хелперы ---------- */
   window.otp = window.otp || {};
+  otp.scheduleSyncText = (generated, flag) => {
+    const fmt = (value, dateOnly = false) => {
+      if (!value) return "";
+      const iso = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?$/.test(value)
+        ? (dateOnly ? value + "T00:00:00" : value) + "+03:00" : value;
+      const date = new Date(iso);
+      if (!Number.isFinite(date.getTime())) return "";
+      const options = { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric" };
+      return dateOnly ? date.toLocaleDateString("ru-RU", options)
+        : date.toLocaleString("ru-RU", { ...options, hour: "2-digit", minute: "2-digit" }) + " МСК";
+    };
+    const snapshot = fmt(generated, /^\d{4}-\d{2}-\d{2}$/.test(generated));
+    const base = snapshot ? "График от " + snapshot : "Дата графика неизвестна";
+    const done = fmt(flag?.done_at);
+    if (Date.parse(flag?.requested_at) > (Date.parse(flag?.done_at) || 0)) {
+      return base + " · Запрос на обновление ожидает агента";
+    }
+    if (!done) return base;
+    if (flag.ok === false) {
+      const timeout = flag.message === "confluence_timeout" ||
+        (/fetch_confluence\.py/i.test(flag.message || "") && /10060|timed out|TimeoutError/i.test(flag.message || ""));
+      const message = timeout ? "Confluence не ответил вовремя" : "Обновить график не удалось";
+      return base + " · " + message + " · Попытка " + done;
+    }
+    return flag.ok === true ? base + " · Обновлён " + done : base;
+  };
   otp.awardArt = (award, siteRoot) => {
     const id = award.id;
     const glyph = String(award.glyph || "").replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);

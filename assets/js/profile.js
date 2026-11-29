@@ -2350,22 +2350,7 @@ function robotMenuHtml() {
   function initStartSync() {
     const el = document.getElementById("st-sync");
     if (!el || !emp.canManage) return;
-    const fmtGen = () => {
-      const g = (D.schedule && D.schedule.generated) || "";
-      if (!g) return "—";
-      const s = String(g);
-      const d = new Date(s.length <= 10 ? s + "T00:00:00" : s);
-      if (isNaN(d.getTime())) return s;
-      return s.includes("T")
-        ? d.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
-        : d.toLocaleDateString("ru-RU");
-    };
-    const label = (f) => {
-      const gen = fmtGen();
-      if (!f || !f.done_at) return `График от ${gen}. Синхронизация ещё не запускалась отсюда.`;
-      const t = new Date(f.done_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-      return `График от ${gen} · синхронизирован ${t}` + (f.ok === false ? ` (ошибка: ${f.message || ""})` : "");
-    };
+    const label = (flag) => otp.scheduleSyncText(D.schedule?.generated, flag);
     const go = async () => {
       const b = document.getElementById("st-sync-go");
       const t = el.querySelector(".st-sync-t");
@@ -2376,7 +2361,7 @@ function robotMenuHtml() {
           method: "PATCH",
           body: { requested_at: new Date().toISOString(), requested_by: emp.fullName },
         });
-        if (t) t.textContent = "Синхронизация запрошена — ПК заберёт график из Confluence в течение пары минут.";
+        if (t) t.textContent = "Запрос на обновление отправлен. Ожидаем ответа агента.";
         setTimeout(load, 90000);
       } catch (e) {
         if (t) t.textContent = "Не удалось запросить синхронизацию: нет прав или связи.";
@@ -2386,7 +2371,7 @@ function robotMenuHtml() {
     const paint = (f) => {
       el.hidden = false;
       el.innerHTML = `<div class="st-sync-h"><i class="ph-bold ph-arrows-clockwise"></i> График смен из Confluence</div>
-        <div class="st-sync-t">${escHtml(label(f))}</div>
+        <div class="st-sync-t" role="status">${escHtml(label(f))}</div>
         <button class="btn btn-ghost" id="st-sync-go" type="button"><i class="ph-bold ph-arrows-clockwise"></i> Синхронизировать</button>`;
       const b = document.getElementById("st-sync-go");
       if (b) b.addEventListener("click", go);
