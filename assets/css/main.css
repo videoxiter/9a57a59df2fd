@@ -2955,6 +2955,15 @@ html.auth-lock body > :not(.auth-gate):not(script):not(style) { display: none !i
 .sch-calendar-legend .sch-event { margin-left: 12px; vertical-align: baseline; }
 .sch-calendar-legend .sch-event:first-child { margin-left: 0; }
 .sch-who.is-assigned { border-color: var(--accent, #22d3ee); }
+.sch-assignment-table td { padding: 0; vertical-align: top; }
+.sch-line-cell { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 55px; min-height: 34px;
+  padding: 4px; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.sch-line-cell span { padding: 2px 3px; margin-bottom: 2px; background: rgba(34,211,238,.1); border-radius: 3px; white-space: nowrap; }
+.sch-line-cell:hover, .sch-line-cell:focus-visible { background: rgba(34,211,238,.18); outline: 2px solid var(--accent, #22d3ee); outline-offset: -2px; }
+.sch-line-summary { min-width: 750px; width: 100%; }
+.sch-line-summary caption { text-align: left; font-size: 1rem; font-weight: 700; padding: 16px 0 8px; }
+.sch-line-summary td { text-align: left; white-space: normal; min-width: 145px; vertical-align: top; line-height: 1.5; }
+.sch-line-summary td div + div { margin-top: 6px; }
 .poll-question { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 14px 0; font-size: .85rem; }
 .poll-question caption { text-align: left; font-weight: 700; padding: 6px 0; }
 .poll-question th, .poll-question td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }

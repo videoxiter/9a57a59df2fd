@@ -97,6 +97,8 @@ def main():
     row = 2
     cell = sch.get("cell") or {}
     for slug, dmap in cell.items():
+        if str(slug).startswith("__"):
+            continue
         emp = by_slug.get(str(slug))
         fio = (emp or {}).get("fullName") or (emp or {}).get("fio") or str(slug)
         ws.cell(row=row, column=1, value=fio).border = border

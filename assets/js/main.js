@@ -1429,6 +1429,7 @@
     { line: "L2.1", need: 2, who: ["melnikov", "pestovsky", "eliseev", "yuryev"], shift: "2" },
     { line: "L2.3", need: 1, who: ["melnikov", "eliseev"], shift: "2" },
     { line: "L2.4", need: 1, who: ["pospelova", "melnikov"], shift: "2" },
+    { line: "L3", need: 0, who: ["frolov", "bolgov"], shift: "2" },
     { line: "ночной", need: 1, who: ["zavyalov"], shift: "1" },
     /* 3-я смена (L1.2): минимум 1, лучше 2 — из тех, кто указал недели в опросе */
     { line: "L1.2 (3-я смена)", need: 1, who: null, shift: "3" },
@@ -1588,6 +1589,16 @@
         <span class="sch-event sch-event-anniversary" aria-hidden="true">◆</span> Годовщина работы
       </div>
       <div class="sch-wrap" id="sch-wrap"></div>
+      <h4>Линии сотрудников</h4>
+      <div class="sch-toolbar" id="sch-line-tools">
+        ${SCH_LINES.map((line) => `<button type="button" class="sch-sym sch-line-tool" data-line="${escNow(line.line)}"
+          aria-pressed="false">${escNow(line.line)}</button>`).join("")}
+        <button type="button" class="sch-sym sch-line-tool" data-line="" aria-pressed="false">Очистить линии</button>
+      </div>
+      <p class="staff-hint">Выберите линию и нажмите на ячейку сотрудника. Поле «Заполнение» действует и здесь.
+        Повторное нажатие снимает выбранную линию.</p>
+      <div class="sch-wrap" id="sch-line-calendar"></div>
+      <div class="sch-wrap" id="sch-line-summary"></div>
       <div class="sch-lines" id="sch-lines"></div>
       <div class="sch-vac" id="sch-vac"></div>`;
     app.appendChild(box);
@@ -1596,6 +1607,7 @@
     let cell = {};            // slug -> { day: symbol }
     let symbol = "2";
     let fillPeriod = "day";
+    let selectedLine = SCH_LINES[0].line;
     let linesWeek = "day";      // «этот день» | «все недели» | 1..6
     let report = [];
     let occasions = {};
@@ -1603,7 +1615,12 @@
     /* отмена/повтор: до 10 состояний таблицы */
     const undoStack = [];
     const redoStack = [];
-    const snap = () => JSON.stringify(cell);
+    const snap = () => JSON.stringify({ cell, needs: SCH_LINE_NEED });
+    const restore = (snapshot) => {
+      const state = JSON.parse(snapshot);
+      cell = state.cell;
+      SCH_LINE_NEED = state.needs;
+    };
     const pushUndo = () => {
       undoStack.push(snap());
       if (undoStack.length > 10) undoStack.shift();
@@ -1612,14 +1629,14 @@
     const undo = () => {
       if (!undoStack.length) { setMsg("Отменять нечего"); return; }
       redoStack.push(snap());
-      cell = JSON.parse(undoStack.pop());
+      restore(undoStack.pop());
       render();
       setMsg("Отменил последнее изменение");
     };
     const redo = () => {
       if (!redoStack.length) { setMsg("Повторять нечего"); return; }
       undoStack.push(snap());
-      cell = JSON.parse(redoStack.pop());
+      restore(redoStack.pop());
       render();
       setMsg("Повторил изменение");
     };
@@ -1695,7 +1712,9 @@
         pushUndo();
         const selected = weeks.find((w) => String(w.monday) === fillPeriod);
         const dates = selected ? selected.days : [Number(td.dataset.day)];
+        const changed = dates.filter((day) => get(td.dataset.slug, day) !== symbol);
         for (const day of dates) put(td.dataset.slug, day, symbol);
+        for (const day of changed) resetDayAssignments(day, td.dataset.slug);
         render();
         if (selected) setMsg(`Заполнены будни ${dates[0]}–${dates[dates.length - 1]} для ${fio(td.dataset.slug)}. Изменение можно отменить.`);
       }));
@@ -1706,8 +1725,130 @@
           : "";
       }
       renderLines();
+      renderLineCalendar(head);
       renderVacs();
     };
+
+    const lineDay = (day) => {
+      const info = schMonthDays(month).find((x) => x.d === Number(day));
+      return info && info.wd >= 1 && info.wd <= 5 && !info.holiday && !info.noShifts && flagOf(day) !== "holiday";
+    };
+    const computedAssignments = (day) => {
+      const result = Object.fromEntries(SCH_LINES.map((line) => [line.line, []]));
+      if (!lineDay(day)) return result;
+      const needs = (line) => schNeedFor(line.line, month, day, line.need);
+      const who = (line) => schWhoFor(line.line, month, day);
+      const daily = schDayLines(emps, (e) => get(e.slug, day), needs, who);
+      for (const line of SCH_LINES) {
+        result[line.line] = line.shift === "2" ? daily.get(line.line).map((e) => e.slug)
+          : emps.filter((e) => get(e.slug, day) === line.shift && (line.shift !== "3" || schCanThird(e))).map((e) => e.slug);
+      }
+      result.L3 = emps.filter((e) => schInLine(["frolov", "bolgov"], e) && get(e.slug, day) === "2"
+        && !result.L0.includes(e.slug)).map((e) => e.slug);
+      return result;
+    };
+    const assignments = (day) => {
+      if (!lineDay(day)) return Object.fromEntries(SCH_LINES.map((line) => [line.line, []]));
+      const saved = cell.__assignments?.[day];
+      if (!saved) return computedAssignments(day);
+      return Object.fromEntries(SCH_LINES.map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
+        const e = bySlug.get(slug);
+        return e && get(slug, day) === line.shift && (line.shift !== "3" || schCanThird(e));
+      })]));
+    };
+    const resetDayAssignments = (day, slug) => {
+      const computed = computedAssignments(day);
+      const next = slug && cell.__assignments?.[day] ? assignments(day) : computed;
+      if (slug && cell.__assignments?.[day]) {
+        for (const line of SCH_LINES) {
+          next[line.line] = next[line.line].filter((id) => id !== slug);
+          if (computed[line.line].includes(slug)) next[line.line].push(slug);
+        }
+      }
+      cell.__assignments = cell.__assignments || {};
+      cell.__assignments[day] = next;
+    };
+    const materializeAssignments = () => {
+      cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
+    };
+    const editLine = (slug, dates, lineName) => {
+      if (!dates.length) { setMsg("В выбранном периоде нет рабочих дней с линиями."); return; }
+      const line = SCH_LINES.find((item) => item.line === lineName);
+      const e = bySlug.get(slug);
+      const removing = line && dates.every((day) => assignments(day)[lineName].includes(slug));
+      if (line && !removing) {
+        for (const day of dates) {
+          const incompatible = line.line === "L1.1" ? "L2.1" : line.line === "L2.1" ? "L1.1" : null;
+          const allowed = line.shift === "3" ? schCanThird(e)
+            : line.shift === "1" || schInLine(line.who, e) || schInLine(schWhoFor(line.line, month, day), e);
+          if (!lineDay(day) || get(slug, day) !== line.shift || !allowed) {
+            setMsg(`${day}-е: для ${fio(slug)} линия ${lineName} не соответствует смене или допуску.`);
+            return;
+          }
+          if (incompatible && assignments(day)[incompatible].includes(slug)) {
+            setMsg(`${day}-е: L1.1 и L2.1 нельзя совмещать. Сначала снимите ${incompatible}.`);
+            return;
+          }
+          const pestovsky = emps.find((person) => schInLine(["pestovsky"], person) && get(person.slug, day) === "2");
+          if (lineName === "L2.2" && pestovsky && pestovsky !== e) {
+            setMsg(`${day}-е: L2.2 закреплена за Пестовским, пока он в смене.`);
+            return;
+          }
+        }
+      }
+      pushUndo();
+      cell.__assignments = cell.__assignments || {};
+      for (const day of dates) {
+        const next = assignments(day);
+        if (!line) {
+          for (const key of Object.keys(next)) next[key] = next[key].filter((id) => id !== slug);
+        } else {
+          next[lineName] = next[lineName].filter((id) => id !== slug);
+          if (!removing) next[lineName].push(slug);
+        }
+        cell.__assignments[day] = next;
+      }
+      render();
+      setMsg(`Линии для ${fio(slug)} изменены. Не забудьте сохранить график.`);
+    };
+    function renderLineCalendar(head) {
+      const days = schMonthDays(month);
+      const tools = box.querySelector("#sch-line-tools");
+      tools.querySelectorAll(".sch-line-tool").forEach((button) => {
+        const active = button.dataset.line === selectedLine;
+        button.classList.toggle("is-on", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      const daily = new Map(days.map((day) => [day.d, assignments(day.d)]));
+      const rows = emps.map((e) => `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${days.map((day) => {
+        const names = SCH_LINES.filter((line) => daily.get(day.d)[line.line].includes(e.slug)).map((line) => line.line);
+        return `<td><button type="button" class="sch-line-cell" data-slug="${escNow(e.slug)}" data-day="${day.d}"
+          aria-label="${escNow(fio(e.slug))}, ${day.d}: ${escNow(names.join(", ") || "линии не назначены")}">${names.map((name) =>
+            `<span>${escNow(name)}</span>`).join("") || "—"}</button></td>`;
+      }).join("")}</tr>`).join("");
+      const host = box.querySelector("#sch-line-calendar");
+      host.innerHTML = `<table class="sch-table sch-assignment-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
+        </tr></thead><tbody>${rows}</tbody></table>`;
+      host.querySelectorAll(".sch-line-cell").forEach((button) => button.addEventListener("click", () => {
+        const week = schWorkingWeeks(month).find((w) => String(w.monday) === fillPeriod);
+        editLine(button.dataset.slug, week ? week.days.filter(lineDay) : [Number(button.dataset.day)], selectedLine);
+      }));
+      const weeks = schWorkingWeeks(month);
+      const date = (day) => String(day).padStart(2, "0") + "." + month.slice(5);
+      box.querySelector("#sch-line-summary").innerHTML = `<table class="sch-table sch-line-summary">
+        <caption>Линии по рабочим неделям</caption><thead><tr><th scope="col">Линия</th>${weeks.map((week) =>
+          `<th scope="col">${date(week.days[0])}–${date(week.days[week.days.length - 1])}</th>`).join("")}</tr></thead>
+        <tbody>${SCH_LINES.map((line) => `<tr><th scope="row">${escNow(line.line)}</th>${weeks.map((week) => {
+          const groups = new Map();
+          for (const day of week.days.filter(lineDay)) {
+            const names = daily.get(day)[line.line].map(fio).sort().join(", ") || "—";
+            if (!groups.has(names)) groups.set(names, []);
+            groups.get(names).push(day);
+          }
+          return `<td>${Array.from(groups, ([names, dates]) => `<div>${escNow(names)}${groups.size > 1
+            ? ` <span class="staff-hint">(${dates.join(", ")})</span>` : ""}</div>`).join("") || "—"}</td>`;
+        }).join("")}</tr>`).join("")}</tbody></table>`;
+    }
 
     /* отпуска месяца с ВрИО: кто замещает */
     function renderVacs() {
@@ -1731,28 +1872,19 @@
       if (!hostL) return;
       const day = Number(linesDay) || 1;
       const dayKey = schDateKey(month, day);
-      const needFor = (line) => linesWeek === "all"
-        ? Number(SCH_LINE_NEED.all?.[line.line]?.need ?? (typeof SCH_LINE_NEED.all?.[line.line] === "number"
-          ? SCH_LINE_NEED.all[line.line] : line.need))
-        : schNeedFor(line.line, month, day, line.need, linesWeek);
-      const whoFor = (line) => linesWeek === "all" ? SCH_LINE_NEED.all?.[line.line]?.who
-        : schWhoFor(line.line, month, day, linesWeek);
-      const assignments = schDayLines(emps, (e) => get(e.slug, day), needFor, whoFor);
+      const assigned = assignments(day);
       const rows = SCH_LINES.map((line) => {
         const allMode = linesWeek === "all";
         const allRule = (SCH_LINE_NEED.all || {})[line.line];
         const allObj = (allRule && typeof allRule === "object") ? allRule : (allRule != null ? { need: Number(allRule) } : {});
-        const forced = allMode ? (Array.isArray(allObj.who) ? allObj.who : null)
-                               : schWhoFor(line.line, month, day, linesWeek);
-        const on = line.shift === "2" ? assignments.get(line.line) : emps.filter((e) =>
-          get(e.slug, day) === line.shift && (line.shift !== "3" || schCanThird(e)));
+        const on = (assigned[line.line] || []).map((slug) => bySlug.get(slug)).filter(Boolean);
         const pool = line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
         const need = allMode
           ? (allObj.need != null ? Number(allObj.need) : Number(line.need))
           : schNeedFor(line.line, month, day, line.need, linesWeek);
         const ok = on.length >= need;
         const chips = pool.map((e) => {
-          const active = (forced || []).includes(e.slug);
+          const active = on.includes(e);
           const assigned = on.includes(e);
           return `<button type="button" class="sch-who${active ? " is-on" : ""}${assigned ? " is-assigned" : ""}"
                     data-line="${escNow(line.line)}" data-slug="${escNow(e.slug)}"
@@ -1763,7 +1895,7 @@
           <span class="${ok ? "sch-ok" : "sch-bad"}">${on.length} из ${need}</span>
           <label class="sch-need-wrap" title="Сколько человек нужно на линии в этот день">
             <input class="sch-need" type="number" min="0" max="9" step="1"
-                   data-line="${escNow(line.line)}" data-scope="${dayKey}"
+                   data-line="${escNow(line.line)}" data-scope="${linesWeek === "all" ? "all" : linesWeek === "day" ? dayKey : "week:" + linesWeek}"
                    value="${need}" aria-label="Норма ${escNow(line.line)}">
           </label>
           <span class="sch-who-list">${chips || '<span class="staff-hint">нет списка</span>'}</span>
@@ -1788,6 +1920,7 @@
           const line = inpN.dataset.line;
           const scope = inpN.dataset.scope;
           const val = Math.max(0, Math.min(9, Number(inpN.value) || 0));
+          pushUndo();
           schSetRule(line, scope, { need: val });
           render();
           setMsg(`Норма ${line} (${schScopeName(scope)}): ${val}. Не забудь «Сохранить черновик»`);
@@ -1797,12 +1930,10 @@
         btn.addEventListener("click", () => {
           const line = btn.dataset.line;
           const slug = btn.dataset.slug;
-          const scope = linesWeek === "all" ? "all" : (linesWeek === "day" ? dayKey : "week:" + linesWeek);
-          const cur = schWhoFor(line, month, day, linesWeek) || [];
-          const next = cur.includes(slug) ? cur.filter((x) => x !== slug) : cur.concat([slug]);
-          schSetRule(line, scope, { who: next });
-          render();
-          setMsg(`Состав ${line} (${schScopeName(scope)}): ${next.length ? next.map((x) => fio(x)).join(", ") : "по графику"}`);
+          const dates = schMonthDays(month).filter((date) => lineDay(date.d) &&
+            (linesWeek === "all" || (linesWeek === "day" ? date.d === day : schWeekOf(month, date.d) === Number(linesWeek))))
+            .map((date) => date.d);
+          editLine(slug, dates, line);
         });
       });
     }
@@ -1828,11 +1959,9 @@
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
         if (weekend) continue;   // в выходные нормы линий не действуют
         const needFor = (line) => schNeedFor(line.line, month, day.d, line.need);
-        const whoFor = (line) => schWhoFor(line.line, month, day.d);
-        const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor);
+        const dayLines = assignments(day.d);
         for (const line of SCH_LINES) {
-          const have = line.shift === "2" ? dayLines.get(line.line).length
-            : emps.filter((e) => get(e.slug, day.d) === line.shift && (line.shift !== "3" || schCanThird(e))).length;
+          const have = dayLines[line.line].length;
           const need = needFor(line);
           if (have < need) bad.push(`${day.d}-е: ${line.line} — ${have} из ${need}`);
         }
@@ -2057,14 +2186,22 @@
           }
         }
       }
+      materializeAssignments();
       render();
-      setMsg("График собран. Чтобы сохранить результат, нажмите «Сохранить черновик».");
+      setMsg("Смены и линии собраны. Чтобы сохранить результат, нажмите «Сохранить черновик».");
     };
 
     box.querySelectorAll(".sch-sym").forEach((btn) => btn.addEventListener("click", () => {
+      if (!btn.hasAttribute("data-sym")) return;
       symbol = btn.getAttribute("data-sym");
-      box.querySelectorAll(".sch-sym").forEach((b) => b.classList.toggle("is-on", b === btn));
+      box.querySelectorAll(".sch-sym[data-sym]").forEach((b) => b.classList.toggle("is-on", b === btn));
     }));
+    box.querySelector("#sch-line-tools").addEventListener("click", (event) => {
+      const button = event.target.closest(".sch-line-tool");
+      if (!button) return;
+      selectedLine = button.dataset.line;
+      render();
+    });
     const onLoad = async () => {
       const selected = box.querySelector("#sch-month").value || nextMonth;
       const [res, nextVacations, nextFlags] = await Promise.all([
@@ -2116,6 +2253,7 @@
       if (!day) return;
       await A.flagSet(month, day, kind);
       flags = await flagsFor(month);
+      resetDayAssignments(day);
       render();
       setMsg(kind ? `Отметка для ${day}-го: ${kind === "short" ? "укороченный день" : "смен нет"}` : `Отметка для ${day}-го снята`);
     };
@@ -2123,7 +2261,10 @@
       const b = box.querySelector("#" + id);
       if (b) b.addEventListener("click", () => setFlag(kind));
     });
-    const packLines = (payload) => Object.assign({}, payload, { __lines: SCH_LINE_NEED });
+    const packLines = (payload) => {
+      materializeAssignments();
+      return Object.assign({}, payload, { __lines: SCH_LINE_NEED });
+    };
     const validThird = () => {
       const invalid = emps.find((e) => !schCanThird(e) && Object.values(cell[e.slug] || {}).includes("3"));
       if (invalid) setMsg(`${fio(invalid.slug)} не допущен к L1.2. Исправьте его 3-и смены перед сохранением.`);

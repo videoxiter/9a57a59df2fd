@@ -15,6 +15,8 @@ import subprocess
 import sys
 import urllib.request
 
+from schedule_lines import published_lines
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
 MARK = "window.OTP_DATA = "
@@ -81,6 +83,8 @@ def main():
     }
     changed = 0
     for slug, days in (sch.get("cell") or {}).items():
+        if str(slug).startswith("__"):
+            continue
         emp = by_slug.get(str(slug))
         if not emp:
             print("  пропуск: нет сотрудника", slug)
@@ -109,6 +113,8 @@ def main():
     if not changed:
         return 0
 
+    if "__assignments" in (sch.get("cell") or {}):
+        month["lines"] = published_lines(args.month, sch["cell"], payload.get("employees") or [])
     save_data(head, payload)
     for script in ("generate_pages.py", "generate_dashboard.py"):
         print("→", script)

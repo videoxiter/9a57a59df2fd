@@ -17,6 +17,8 @@ import os
 import sys
 import urllib.request
 
+from schedule_lines import weekly_lines
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
 MARK = "window.OTP_DATA = "
@@ -58,6 +60,8 @@ def build_html(month, cell, employees):
     head = "".join(f"<th>{d}</th>" for d in range(1, days + 1))
     rows = []
     for slug, dmap in (cell or {}).items():
+        if str(slug).startswith("__"):
+            continue
         emp = by_slug.get(str(slug)) or {}
         fio = emp.get("fullName") or str(slug)
         tds = "".join(f"<td>{html.escape(str((dmap or {}).get(str(d)) or ''))}</td>" for d in range(1, days + 1))
@@ -66,6 +70,15 @@ def build_html(month, cell, employees):
     body = (f"<h2>{html.escape(title)}</h2>"
             f"<p>Сформировано в системе ОТП. Символы соответствуют легенде графиков.</p>"
             f"<table><tbody><tr><th>ФИО</th>{head}</tr>{''.join(rows)}</tbody></table>")
+    if "__assignments" in cell:
+        labels, line_rows = weekly_lines(month, cell, employees)
+        line_head = "".join(f"<th>{html.escape(label)}</th>" for label in labels)
+        line_body = "".join(
+            "<tr><th>" + html.escape(line) + "</th>" + "".join(
+                "<td>" + "<br/>".join(html.escape(value) for value in column) + "</td>"
+                for column in columns) + "</tr>"
+            for line, columns in line_rows)
+        body += f"<h3>Линии по рабочим неделям</h3><table><tbody><tr><th>Линия</th>{line_head}</tr>{line_body}</tbody></table>"
     return title, body
 
 

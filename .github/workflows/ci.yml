@@ -25,6 +25,9 @@ jobs:
       - name: Автосборка графика и пожелания
         run: node scripts/test-schedule-editor.js
 
+      - name: Публикация назначений линий
+        run: python scripts/test_schedule_lines.py
+
       - name: Данные data.js — валидный JSON (если файл есть локально)
         run: |
           if [ ! -f assets/js/data.js ]; then

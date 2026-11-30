@@ -1,0 +1,66 @@
+"""Проверки сохранения назначений при публикации сайта и Confluence."""
+import copy
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+import publish_confluence_schedule
+import publish_schedule
+from schedule_lines import published_lines, weekly_lines
+
+
+class ScheduleLinesTest(unittest.TestCase):
+    def setUp(self):
+        self.employees = [
+            {"id": "one", "slug": "one-page", "fullName": "Первый <тест>"},
+            {"id": "two", "slug": "two-page", "fullName": "Второй"},
+        ]
+        self.cell = {
+            "one": {"1": "2", "2": "2", "3": "2", "4": "2"},
+            "two": {"1": "2", "2": "2", "3": "2", "4": "2"},
+            "__lines": {"all": {"L2.2": 1}},
+            "__assignments": {
+                "1": {"L2.2": ["one"], "L2.1": ["one", "two"]},
+                "2": {"L2.2": ["two"]},
+                "3": {"L2.2": ["two"]},
+                "4": {"L2.2": ["two"]},
+            },
+        }
+
+    def test_personal_schedule_preserves_exact_days_and_overlapping_lines(self):
+        lines = published_lines("2026-12", self.cell, self.employees)
+        self.assertEqual(lines["L2.2"]["labels"][0], "01.12 - 01.12")
+        self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
+        self.assertEqual(lines["L2.1"]["weeks"][0], ["Второй", "Первый <тест>"])
+
+    def test_week_summary_explains_changes_inside_week(self):
+        labels, rows = weekly_lines("2026-12", self.cell, self.employees)
+        self.assertEqual(labels[0], "01.12–04.12")
+        self.assertEqual(dict(rows)["L2.2"][0], ["Первый <тест> (1)", "Второй (2, 3, 4)"])
+
+    def test_confluence_skips_metadata_and_escapes_names(self):
+        _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
+        self.assertNotIn("__assignments", body)
+        self.assertNotIn("__lines", body)
+        self.assertIn("Линии по рабочим неделям", body)
+        self.assertIn("Первый &lt;тест&gt; (1)", body)
+
+    def test_publish_entry_point_updates_lines_without_external_writes(self):
+        payload = {"employees": copy.deepcopy(self.employees)}
+        schedule = {"schedule": {"cell": self.cell, "version": 1}}
+        with (
+            patch.object(publish_schedule, "rpc", return_value=schedule),
+            patch.object(publish_schedule, "load_data", return_value=("", payload)),
+            patch.object(publish_schedule, "save_data") as save,
+            patch.object(publish_schedule.subprocess, "run"),
+            patch("builtins.open", return_value=io.StringIO(json.dumps({"legend": {}}))),
+            patch("sys.argv", ["publish_schedule.py", "--month", "2026-12", "--no-push"]),
+        ):
+            self.assertEqual(publish_schedule.main(), 0)
+        lines = save.call_args.args[1]["schedule"]["months"]["2026-12"]["lines"]
+        self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
+
+
+if __name__ == "__main__":
+    unittest.main()

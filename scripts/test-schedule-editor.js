@@ -28,15 +28,20 @@ function element() {
   };
 }
 
-async function setup({ answers = [], previous = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [] } = {}) {
+async function setup({ answers = [], previous = null, currentCell = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [] } = {}) {
   const ids = new Map();
   const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
+  const testLineCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
+  const symbolButtons = ["2", "3", "В"].map((symbol) => Object.assign(element(), {
+    getAttribute: () => symbol, hasAttribute: () => true, classList: { toggle() {} },
+  }));
   const select = (id) => {
     if (!ids.has(id)) ids.set(id, Object.assign(element(), { querySelector: select }));
     return ids.get(id);
   };
   select("#sp-answers").hidden = true;
   select("#sch-wrap").querySelectorAll = (selector) => selector === ".sch-cell" ? [testCell] : [];
+  select("#sch-line-calendar").querySelectorAll = (selector) => selector === ".sch-line-cell" ? [testLineCell] : [];
   const host = Object.assign(element(), { appendChild() {}, insertAdjacentHTML() {} });
   ids.set("#schedule-app", host);
   let saved, summary;
@@ -50,7 +55,8 @@ async function setup({ answers = [], previous = null, previousMonth = "2026-11",
   const auth = {
     token: () => "test-admin",
     staffList: async () => [],
-    scheduleGet: async (month) => ({ ok: true, schedule: month === previousMonth && previous ? { cell: previous } : null }),
+    scheduleGet: async (month) => ({ ok: true, schedule: month === previousMonth && previous ? { cell: previous }
+      : month === "2026-12" && currentCell ? { cell: currentCell } : null }),
     scheduleSave: async (_month, cell) => { saved = cell; return { ok: true }; },
     pollSummary: async (id) => { summary = id; return { ok: true, list: answers, missing }; },
     vacationsGet: async () => ({ ok: true, list: vacations }),
@@ -61,7 +67,8 @@ async function setup({ answers = [], previous = null, previousMonth = "2026-11",
   };
   const doc = {
     getElementById: (id) => select("#" + id),
-    createElement: () => Object.assign(element(), { querySelector: select }),
+    createElement: () => Object.assign(element(), { querySelector: select,
+      querySelectorAll: (selector) => selector.startsWith(".sch-sym") ? symbolButtons : [] }),
   };
   class TestDate extends Date {
     constructor(...args) { super(...(args.length ? args : [2026, 10, 30])); }
@@ -75,7 +82,9 @@ async function setup({ answers = [], previous = null, previousMonth = "2026-11",
   select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
   const auto = async () => { await click("sch-auto"); await click("sch-save"); return saved; };
-  return { auto, click, select, testCell, saved: () => saved, summary: () => summary, ...exposed };
+  return { auto, click, select, testCell, testLineCell, chooseSymbol: (value) =>
+    symbolButtons.find((button) => button.getAttribute() === value).listeners.click(),
+    saved: () => saved, summary: () => summary, ...exposed };
 }
 
 const answer = (slug, answers) => ({ emp_slug: slug, fio: slug, answers });
@@ -84,7 +93,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
 
 (async () => {
   const dated = [5, 6, 12, 13, 19];
-  const { auto, click, select, summary, schDayLines, schTotals, schWorkingWeeks, schCanThird, testCell, saved } = await setup({
+  const { auto, click, select, summary, schDayLines, schTotals, schWorkingWeeks, schCanThird, testCell, testLineCell, saved } = await setup({
     previous: { "profile-frolov": { 30: "3" }, pospelova: { 30: "3" }, yakovlev: { 30: "3" },
       eliseev: { 30: "3" }, zavyalov: { 30: "1" } },
     answers: [
@@ -102,6 +111,13 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     missing: ["Не ответил"],
   });
   const plan = await auto();
+  assert.equal(plan.__assignments["1"]["L1.2 (3-я смена)"][0], "profile-eliseev");
+  assert.equal(plan.__assignments["28"]["L1.2 (3-я смена)"][0], "profile-vtorygin");
+  assert.equal(plan.__assignments["1"]["L2.2"][0], "profile-pestovsky");
+  assert.ok(plan.__assignments["1"]["L2.1"].includes("profile-pestovsky"));
+  assert.ok(Object.values(plan.__assignments["5"]).every((names) => names.length === 0));
+  assert.match(select("#sch-line-calendar").html, /Линии|L2.2/);
+  assert.match(select("#sch-line-summary").html, /Линии по рабочим неделям/);
   assert.equal(at(plan, "frolov", 1), "2");
   assert.ok(!["1", "3"].includes(at(plan, "frolov", 4)));
   for (const day of [1,2,3,4]) assert.equal(at(plan, "eliseev", day), "3");
@@ -188,6 +204,32 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await click("sch-undo");
   await click("sch-save");
   assert.equal(JSON.stringify(saved()), JSON.stringify(plan));
+  select("#sch-line-tools").listeners.click({ target: { closest: () => ({ dataset: { line: "L1.1" } }) } });
+  for (const day of [7,8,9,10,11]) assert.ok(plan.__assignments[day]["L1.1"].includes("profile-agarov"));
+  testLineCell.listeners.click();
+  await click("sch-save");
+  for (const day of [7,8,9,10,11]) assert.ok(!saved().__assignments[day]["L1.1"].includes("profile-agarov"));
+  assert.equal(saved().__assignments["7"]["L2.2"][0], "profile-pestovsky");
+  await click("sch-undo");
+  await click("sch-save");
+  assert.equal(JSON.stringify(saved()), JSON.stringify(plan));
+  await click("sch-redo");
+  await click("sch-save");
+  assert.ok(!saved().__assignments["8"]["L1.1"].includes("profile-agarov"));
+  const roundTrip = await setup({ currentCell: JSON.parse(JSON.stringify(saved())) });
+  await roundTrip.click("sch-load");
+  await roundTrip.click("sch-save");
+  assert.equal(JSON.stringify(roundTrip.saved()), JSON.stringify(saved()));
+  roundTrip.testCell.listeners.click();
+  await roundTrip.click("sch-save");
+  assert.equal(JSON.stringify(roundTrip.saved()), JSON.stringify(saved()));
+  const beforeShiftChange = JSON.stringify(roundTrip.saved().__assignments["8"]["L2.2"]);
+  roundTrip.chooseSymbol("3");
+  roundTrip.testCell.listeners.click();
+  await roundTrip.click("sch-save");
+  assert.ok(roundTrip.saved().__assignments["8"]["L1.2 (3-я смена)"].includes("profile-agarov"));
+  assert.ok(!roundTrip.saved().__assignments["8"]["L1.1"].includes("profile-agarov"));
+  assert.equal(JSON.stringify(roundTrip.saved().__assignments["8"]["L2.2"]), beforeShiftChange);
 
   const forced = await setup({
     imported: { "2026-11": { shifts: { "Сотрудник frolov": { 30: { sym: "3" } } } } },
@@ -226,5 +268,23 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   const emptyThird = await noAllowed.auto();
   assert.ok(Object.values(emptyThird).every((row) => !Object.values(row).includes("3")));
   assert.match(noAllowed.select("#sch-report").html, /нет доступного сотрудника на 3-ю смену/);
+  const conflict = await setup({});
+  await conflict.auto();
+  conflict.testLineCell.dataset = { slug: "profile-yuryev", day: "1" };
+  const pickLine = (name) => conflict.select("#sch-line-tools").listeners.click({
+    target: { closest: () => ({ dataset: { line: name } }) },
+  });
+  pickLine("L2.1");
+  conflict.testLineCell.listeners.click();
+  pickLine("L1.1");
+  conflict.testLineCell.listeners.click();
+  await conflict.click("sch-save");
+  assert.ok(conflict.saved().__assignments["1"]["L1.1"].includes("profile-yuryev"));
+  const beforeConflict = JSON.stringify(conflict.saved());
+  pickLine("L2.1");
+  conflict.testLineCell.listeners.click();
+  assert.match(conflict.select("#sch-msg").textContent, /L1.1 и L2.1 нельзя совмещать/);
+  await conflict.click("sch-save");
+  assert.equal(JSON.stringify(conflict.saved()), beforeConflict);
   console.log("Автосборка, декабрьские смены, замены, пожелания и отметки календаря проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
