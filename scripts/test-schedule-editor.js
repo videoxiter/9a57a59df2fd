@@ -4,6 +4,15 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const source = fs.readFileSync("assets/js/main.js", "utf8");
+const calendarContext = { window: {} };
+vm.runInNewContext(fs.readFileSync("assets/js/calendar.js", "utf8"), calendarContext);
+const calendar = calendarContext.window.OTP_CALENDAR;
+const occasions = [{ name: "Тест <script>", birthday: "12-02", started: "2025-12-02" }];
+assert.equal(calendar.events(new Date(2026, 11, 2), occasions).length, 2);
+assert.ok(calendar.html(new Date(2026, 11, 2), occasions).includes("&lt;script&gt;"));
+assert.ok(calendar.html(new Date(2026, 11, 2), occasions).includes("1 год"));
+assert.ok(calendar.html(new Date(2026, 0, 1), []).includes("Новый год"));
+assert.equal(calendar.html(new Date(2026, 10, 30), []), "");
 const start = source.indexOf("  const escNow = (s)", source.indexOf("/* ---------------- v22:"));
 const end = source.indexOf("  async function initStaffPage()", start);
 
@@ -21,11 +30,13 @@ function element() {
 
 async function setup({ answers = [], previous = null, imported = {}, vacations = [], flags = [], occasions = {}, missing = [] } = {}) {
   const ids = new Map();
+  const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
   const select = (id) => {
     if (!ids.has(id)) ids.set(id, Object.assign(element(), { querySelector: select }));
     return ids.get(id);
   };
   select("#sp-answers").hidden = true;
+  select("#sch-wrap").querySelectorAll = (selector) => selector === ".sch-cell" ? [testCell] : [];
   const host = Object.assign(element(), { appendChild() {}, insertAdjacentHTML() {} });
   ids.set("#schedule-app", host);
   let saved, summary;
@@ -60,10 +71,10 @@ async function setup({ answers = [], previous = null, imported = {}, vacations =
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
-    + "\ninitSchedulePage().then(() => ({ schDayLines }));", context);
+    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks }));", context);
   const click = async (id) => select("#" + id).listeners.click();
   const auto = async () => { await click("sch-auto"); await click("sch-save"); return saved; };
-  return { auto, click, select, summary: () => summary, ...exposed };
+  return { auto, click, select, testCell, saved: () => saved, summary: () => summary, ...exposed };
 }
 
 const answer = (slug, answers) => ({ emp_slug: slug, fio: slug, answers });
@@ -72,7 +83,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
 
 (async () => {
   const dated = [5, 6, 12, 13, 19];
-  const { auto, click, select, summary, schDayLines } = await setup({
+  const { auto, click, select, summary, schDayLines, schTotals, schWorkingWeeks, testCell, saved } = await setup({
     previous: { "profile-frolov": { 30: "3" }, zavyalov: { 30: "1" } },
     answers: [
       answer("pestovsky", { off_dates: [2] }),
@@ -87,8 +98,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     missing: ["Не ответил"],
   });
   const plan = await auto();
-  assert.equal(at(plan, "frolov", 1), "3");
-  assert.equal(at(plan, "frolov", 4), "3");
+  assert.equal(at(plan, "frolov", 1), "2");
+  assert.ok(!["1", "3"].includes(at(plan, "frolov", 4)));
   assert.equal(at(plan, "pestovsky", 2), "X");
   assert.equal(at(plan, "pestovsky", 3), "О");
   assert.equal(at(plan, "yuryev", 2), "2");
@@ -100,6 +111,11 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(plan, "another", 31), "III");
   assert.equal(dated.filter((d) => ["I", "II"].includes(at(plan, "bolgov", d))).length, 5);
   assert.ok(Object.values(plan["profile-zavyalov"]).every((v) => ["В", "1", "I"].includes(v)));
+  for (const slug of ["frolov", "bolgov"]) {
+    assert.ok(Object.values(plan["profile-" + slug]).every((v) => !["1", "3", "Т"].includes(v)));
+  }
+  assert.ok(Object.values(plan).every((row) => Object.values(row).every((v) => v !== "Т")));
+  assert.match(select("#sch-wrap").html, /Всего<\/th><th scope="col">Будни<\/th>/);
   for (const d of [5, 6, 12, 13, 19, 20, 26, 27, 31]) {
     assert.equal(shiftsOn(plan, d, "I"), 1, `05:00, ${d}`);
     assert.equal(shiftsOn(plan, d, "II"), 1, `08:00, ${d}`);
@@ -133,13 +149,28 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.ok(lines.get("L2.1").some((e) => e.slug === "pestovsky"));
   assert.ok(lines.get("L1.1").every((e) => !lines.get("L2.1").includes(e)));
   assert.equal(resolveLines(roster.slice(1)).get("L2.2")[0].slug, "yuryev");
+  const counts = schTotals(["1", "2", "3", "I", "II", "III", "2Р", "3Р", "В", "Т"]);
+  assert.equal(counts.total, 8);
+  assert.equal(counts.weekday, 3);
+  assert.equal(counts.weekend, 5);
+  assert.equal(schWorkingWeeks("2026-12")[0].days.join(","), "1,2,3,4");
+  assert.equal(schWorkingWeeks("2026-12").slice(-1)[0].days.join(","), "28,29,30,31");
+  const oldWeekend = at(plan, "agarov", 12);
+  select("#sch-fill-period").listeners.change({ target: { value: "7" } });
+  testCell.listeners.click();
+  await click("sch-save");
+  for (const day of [7,8,9,10,11]) assert.equal(at(saved(), "agarov", day), "2");
+  assert.equal(at(saved(), "agarov", 12), oldWeekend);
+  await click("sch-undo");
+  await click("sch-save");
+  assert.equal(JSON.stringify(saved()), JSON.stringify(plan));
 
   const forced = await setup({
     imported: { "2026-11": { shifts: { "Сотрудник frolov": { 30: { sym: "3" } } } } },
     answers: [answer("zavyalov", { off_dates: [28] })],
   });
   const fallback = await forced.auto();
-  assert.equal(at(fallback, "frolov", 1), "3");
+  assert.equal(at(fallback, "frolov", 1), "2");
   assert.equal(at(fallback, "zavyalov", 28), "X");
   assert.equal(shiftsOn(fallback, 28, "1"), 1);
   assert.equal(shiftsOn(fallback, 28, "3"), 1);

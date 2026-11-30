@@ -1401,6 +1401,22 @@
   };
   const SCH_SHIFT_CODES = new Set(["1", "2", "3", "I", "II", "III", "2Р", "3Р"]);
   const schWeekendTime = (answer, day) => answer.weekend_times?.[day] || answer.weekend_time || "05:00";
+  function schTotals(symbols) {
+    const weekend = symbols.filter((s) => ["I", "II", "III", "2Р", "3Р"].includes(s)).length;
+    const weekday = symbols.filter((s) => ["1", "2", "3"].includes(s)).length;
+    return { total: weekday + weekend, weekday, weekend };
+  }
+  function schWorkingWeeks(month) {
+    const weeks = [];
+    for (const day of schMonthDays(month)) {
+      if (day.wd === 0 || day.wd === 6) continue;
+      const monday = day.d - (day.wd - 1);
+      let week = weeks.find((w) => w.monday === monday);
+      if (!week) { week = { monday, days: [] }; weeks.push(week); }
+      week.days.push(day.d);
+    }
+    return weeks;
+  }
   /* нормы линий и допустимые сотрудники (по правилам руководителя) */
   const SCH_LINES = [
     { line: "L0", need: 1, who: ["frolov", "bolgov"], shift: "2" },
@@ -1501,7 +1517,6 @@
     else SCH_LINE_NEED[scope][line] = obj;
   }
 
-  const SCH_TANIA = ["bolgov", "melnikov", "eliseev"];
   const SCH_FIXED_HOLIDAYS = ["01-01", "01-02", "01-07", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04", "12-31"];
   const SCH_NO_SHIFTS = ["01-01", "01-02", "03-08"];
 
@@ -1539,6 +1554,7 @@
         <label>День для отметки<input id="sch-flag-day" type="number" min="1" max="31" value="1"></label>
       </div>
       <div class="sch-toolbar">
+        <label>Заполнение <select id="sch-fill-period" aria-label="Период заполнения"></select></label>
         ${SCH_SYMBOLS.map((s, i) => `<button type="button" class="sch-sym${i === 0 ? " is-on" : ""}" data-sym="${s}">${s}</button>`).join("")}
         <span class="staff-hint">выберите символ и нажимайте по ячейкам</span>
       </div>
@@ -1571,6 +1587,7 @@
     let month = nextMonth;
     let cell = {};            // slug -> { day: symbol }
     let symbol = "2";
+    let fillPeriod = "day";
     let linesWeek = "day";      // «этот день» | «все недели» | 1..6
     let report = [];
     let occasions = {};
@@ -1612,6 +1629,12 @@
 
     const render = () => {
       const days = schMonthDays(month);
+      const weeks = schWorkingWeeks(month);
+      const periodSelect = box.querySelector("#sch-fill-period");
+      if (fillPeriod !== "day" && !weeks.some((w) => String(w.monday) === fillPeriod)) fillPeriod = "day";
+      periodSelect.innerHTML = '<option value="day">Один день</option>' + weeks.map((w) =>
+        `<option value="${w.monday}">Будни ${w.days[0]}–${w.days[w.days.length - 1]}.${month.slice(5)}</option>`).join("");
+      periodSelect.value = fillPeriod;
       const year = Number(month.slice(0, 4));
       const events = new Map(emps.map((e) => {
         const info = occasions[e.slug] || occasions[e.alias] || {};
@@ -1648,17 +1671,21 @@
             data-day="${x.d}" title="${escNow(title)}">${escNow(v)}${markers.map((event) =>
               `<span class="sch-event sch-event-${event.kind}" aria-label="${escNow(event.title)}">${event.kind === "birthday" ? "●" : "◆"}</span>`).join("")}</td>`;
         }).join("");
-        const shifts = days.filter((x) => SCH_SHIFT_CODES.has(get(e.slug, x.d))).length;
-        return `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${cells}<td class="sch-total">${shifts}</td></tr>`;
+        const totals = schTotals(days.map((x) => get(e.slug, x.d)));
+        return `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${cells}
+          <td class="sch-total">${totals.total}</td><td class="sch-total">${totals.weekday}</td><td class="sch-total">${totals.weekend}</td></tr>`;
       }).join("");
       const wrap = box.querySelector("#sch-wrap");
       if (wrap) wrap.innerHTML = `<table class="sch-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
-        <th scope="col">см.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+        <th scope="col">Всего</th><th scope="col">Будни</th><th scope="col">Вых.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
       box.querySelector("#sch-calendar-legend").hidden = !Object.keys(occasions).length;
       wrap.querySelectorAll(".sch-cell").forEach((td) => td.addEventListener("click", () => {
         pushUndo();
-        put(td.dataset.slug, Number(td.dataset.day), symbol === "" ? "" : symbol);
+        const selected = weeks.find((w) => String(w.monday) === fillPeriod);
+        const dates = selected ? selected.days : [Number(td.dataset.day)];
+        for (const day of dates) put(td.dataset.slug, day, symbol);
         render();
+        if (selected) setMsg(`Заполнены будни ${dates[0]}–${dates[dates.length - 1]} для ${fio(td.dataset.slug)}. Изменение можно отменить.`);
       }));
       const rep = box.querySelector("#sch-report");
       if (rep) {
@@ -1841,6 +1868,7 @@
       const weekMax = 5;
       const increment = (map, slug) => map.set(slug, (map.get(slug) || 0) + 1);
       const nightOnly = (e) => schInLine(["zavyalov"], e);
+      const dayOnly = (e) => schInLine(["frolov", "bolgov"], e);
       const recordShift = (e, shift) => {
         increment(shiftHistory, `${e.slug}:${shift}`);
         if (SCH_KIND[shift] === "week" || shift === "2Р" || shift === "3Р") increment(weekendUsed, e.slug);
@@ -1882,7 +1910,6 @@
         (shiftHistory.get(`${a.slug}:${shift}`) || 0) - (shiftHistory.get(`${b.slug}:${shift}`) || 0)
         || (weekendUsed.get(a.slug) || 0) - (weekendUsed.get(b.slug) || 0) || byLoad(a, b);
       const hasRoom = (e) => (consec.get(e.slug) || 0) < 6;
-      const taniaQ = SCH_TANIA.slice();
       const l0Q = ["frolov", "bolgov"];
 
       for (const day of days) {
@@ -1920,8 +1947,8 @@
             }
           }
 
-          if (!dec31) {
-            const queue = day.wd === 6 ? taniaQ : l0Q;
+          if (!dec31 && day.wd === 0) {
+            const queue = l0Q;
             const index = queue.findIndex((slug) => emps.some((e) => schInLine([slug], e) && available(e)
               && (day.wd !== 6 || answer(e).tania !== false)));
             if (index !== -1) {
@@ -1936,12 +1963,12 @@
           const needFor = (line) => schNeedFor(line.line, selected, day.d, line.need);
           const whoFor = (line) => schWhoFor(line.line, selected, day.d);
           const weekStart = day.d - ((day.wd + 6) % 7);
-          const wantThird = (e) => !answer(e).third_none && ((transition && carried.get(e.slug) === "3")
+          const wantThird = (e) => !dayOnly(e) && !answer(e).third_none && ((transition && carried.get(e.slug) === "3")
             || (answer(e).third_weeks || []).map(Number).includes(weekStart));
           const line22 = SCH_LINES.find((line) => line.line === "L2.2");
           const line22Candidates = line22.who.map((key) => emps.find((e) => schInLine([key], e) && eligibleDay(e))).filter(Boolean);
           for (const e of line22Candidates.slice(0, needFor(line22))) assign(e, day, "2");
-          const firstCandidates = emps.filter(eligible).sort(byShift("1"));
+          const firstCandidates = emps.filter((e) => eligible(e) && !dayOnly(e)).sort(byShift("1"));
           const firstRegular = firstCandidates.find((e) => transition && carried.get(e.slug) === "1")
             || firstCandidates.find(nightOnly);
           const first = firstRegular || firstCandidates.find((e) => !wantThird(e)) || firstCandidates[0];
@@ -1959,7 +1986,7 @@
           }
           let thirdCount = emps.filter((e) => get(e.slug, day.d) === "3").length;
           if (thirdCount < 1) {
-            const candidates = emps.filter(eligibleDay).sort(byShift("3"));
+            const candidates = emps.filter((e) => eligibleDay(e) && !dayOnly(e)).sort(byShift("3"));
             const volunteer = candidates.find(wantThird);
             const third = volunteer || candidates[0];
             if (third) {
@@ -2031,6 +2058,10 @@
       return true;
     };
     const btnLoad = box.querySelector("#sch-load"); if (btnLoad) btnLoad.addEventListener("click", onLoad);
+    box.querySelector("#sch-fill-period").addEventListener("change", (event) => {
+      fillPeriod = event.target.value;
+      setMsg(fillPeriod === "day" ? "Нажмите на нужную ячейку." : "Нажмите на строку сотрудника в таблице — заполнится выбранный период будней.");
+    });
     const btnAuto = box.querySelector("#sch-auto");
     btnAuto.addEventListener("click", async () => {
       btnAuto.disabled = btnLoad.disabled = true;
@@ -2092,11 +2123,11 @@
     });
     const btnCsv = box.querySelector("#sch-csv"); if (btnCsv) btnCsv.addEventListener("click", () => {
       const days = schMonthDays(month);
-      const lines = [["ФИО", ...days.map((x) => String(x.d)), "смен"].join(";")];
+      const lines = [["ФИО", ...days.map((x) => String(x.d)), "Всего", "Будни", "Выходные"].join(";")];
       for (const e of emps) {
         const row = [fio(e.slug), ...days.map((x) => get(e.slug, x.d) || "")];
-        const shifts = days.filter((x) => SCH_SHIFT_CODES.has(get(e.slug, x.d))).length;
-        row.push(String(shifts));
+        const totals = schTotals(days.map((x) => get(e.slug, x.d)));
+        row.push(String(totals.total), String(totals.weekday), String(totals.weekend));
         lines.push(row.map((v) => String(v).replace(/;/g, ",")).join(";"));
       }
       const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });

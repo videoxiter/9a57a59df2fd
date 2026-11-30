@@ -93,7 +93,7 @@ TEMPLATE = """<!DOCTYPE html>
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/regular/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/fill/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/bold/style.css">
-  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__">
+  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=20261130">
 </head>
 <body class="otp-shell" data-profile="__ID__" data-section="__SECTION__">
   <div class="bg-stage"></div>
@@ -129,7 +129,7 @@ __SECNAV__
   <script src="__PREFIX__assets/js/auth.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=20261130"></script>
 </body>
 </html>
 """
@@ -179,6 +179,11 @@ def main():
     except Exception:
         pass
     data = load_data()
+    calendar_path = os.path.join(ROOT, "scripts", "employee_occasions.json")
+    calendar = []
+    if os.path.exists(calendar_path):
+        with open(calendar_path, encoding="utf-8") as source:
+            calendar = json.load(source)
     os.makedirs(TEAM_DIR, exist_ok=True)
     n = 0
     made = 0
@@ -192,6 +197,7 @@ def main():
         emp.pop("literature", None)
         emp.pop("resources", None)
         emp_data = {
+            "calendarOccasions": calendar,
             "meta": data["meta"],
             "metrics": data["metrics"],
             "awardsCatalog": data["awardsCatalog"],

@@ -865,7 +865,7 @@ function robotMenuHtml() {
 
 
   /* ================= РАЗДЕЛ: МОЙ ГРАФИК (смены, отпуска, часы) ================= */
-  const SCHED = (D && D.schedule) || null;
+  const SCHED = (D && D.schedule) || { months: {} };
   const ME_SLUG = emp.slug || emp.id;
   if (emp.canManage) window.OTP_ACTOR = emp.fullName;
   const ME_FIO = (SCHED && SCHED.fio) || emp.fullName;
@@ -877,9 +877,12 @@ function robotMenuHtml() {
   const addDays = (dt, n) => { const d = new Date(dt.getTime()); d.setDate(d.getDate() + n); return d; };
   const surname = (f) => String(f || "").split(" ")[0].toLowerCase().replace("ё", "е");
   const samePerson = (a, b) => !!a && !!b && surname(a) === surname(b);
+  const calendar = window.OTP_CALENDAR;
+  const calendarHtml = (date) => calendar.html(date, D.calendarOccasions);
 
-  const CUR_YEAR = new Date().getFullYear();
-  const GS = { period: "today", scope: "me", year: CUR_YEAR, day: new Date().getDate(), month: isoOf(new Date()), showPast: false };
+  const calendarToday = calendar.today();
+  const CUR_YEAR = calendarToday.getFullYear();
+  const GS = { period: "today", scope: "me", year: CUR_YEAR, day: calendarToday.getDate(), month: isoOf(calendarToday), showPast: false };
   /* порядок отделa: сначала по времени смены, затем по линии (L0 → L3) */
   const LINE_ORDER = ["L0", "L1.1", "L1.2", "L2.1", "L2.2", "L2.3", "L2.4", "L3"];
   const timeRank = (sh) => { const h = sh && sh.time ? parseInt(String(sh.time).slice(0, 2), 10) : NaN; return Number.isFinite(h) ? h : 9; };
@@ -1020,6 +1023,7 @@ function robotMenuHtml() {
     const kind = sh ? sh.kind : "none";
     return `<div class="gd-card k-${kind}${opts.mine ? " mine" : ""}">
       <div class="gd-head"><span class="gd-wd">${WD_SHORT[dt.getDay()]}</span><span class="gd-date">${dt.getDate()} ${MON_GEN[dt.getMonth()].slice(0, 3)}</span>${opts.mine ? '<span class="gd-me">моя смена</span>' : ""}</div>
+      ${calendarHtml(dt)}
       ${sh ? `<div class="gd-body">
           <div class="gd-shift"><span class="gs-sym k-${sh.kind}">${sh.sym}</span><span class="gd-shift-t">${sh.title}</span></div>
           ${sh.time ? `<div class="gd-time"><i class="ph ph-clock"></i> ${sh.time}</div>` : ""}
@@ -1036,7 +1040,7 @@ function robotMenuHtml() {
         <div class="dev-card"><div class="dev-ic"><i class="ph-bold ph-calendar-x"></i></div><h3>График не загружен</h3>
         <p>Данные берутся из Confluence скриптом <code>scripts/fetch_confluence.py</code>.</p></div></section>${robotMenuHtml()}`;
     }
-    const today = new Date();
+    const today = calendar.today();
     const periods = [
       ["today", "Сегодня", "ph-calendar-check"],
       ["tomorrow", "На завтра", "ph-calendar-plus"],
@@ -1106,7 +1110,7 @@ function robotMenuHtml() {
   function graphInit() {
     const panel = document.getElementById("gs-panel");
     if (!panel || !SCHED) return;
-    const today = new Date();
+    const today = calendar.today();
     const isoMonthOf = (period) => {
       if (period === "next") { const d = new Date(today.getFullYear(), today.getMonth() + 1, 1); return isoOf(d); }
       if (period === "prev") { const d = new Date(today.getFullYear(), today.getMonth() - 1, 1); return isoOf(d); }
@@ -1115,22 +1119,12 @@ function robotMenuHtml() {
 
     function renderPanel() {
       const iso = isoMonthOf(GS.period);
-      if (GS.period === "next" && !schedAvailable(iso)) {
-        panel.innerHTML = `<div class="gs-empty"><i class="ph-bold ph-calendar-x"></i><b>Не опубликовано</b>
-          <span>График на ${MON_GEN[new Date(today.getFullYear(), today.getMonth() + 1, 1).getMonth()]} ещё не опубликован в Confluence.</span></div>`;
-        return;
-      }
-      if (!schedAvailable(iso)) {
-        panel.innerHTML = `<div class="gs-empty"><i class="ph-bold ph-calendar-x"></i><b>Нет данных графика</b>
-          <span>В Confluence опубликован график за другой период — запусти обновление данных.</span></div>`;
-        return;
-      }
       if (GS.period === "today" || GS.period === "tomorrow") {
         const dt = GS.period === "tomorrow" ? addDays(today, 1) : today;
         const head = `<div class="gs-day-head"><b>${WD[dt.getDay()]}, ${dt.getDate()} ${MON_GEN[dt.getMonth()]}</b>
           <span>${GS.scope === "me" ? "твоя смена" : "кто на смене"}</span></div>`;
         if (GS.scope === "me") { panel.innerHTML = head + dayCard(dt, ME_FIO, { mine: true }); return; }
-        const M = SCHED.months[iso];
+        const M = SCHED.months[isoOf(dt)] || { shifts: {} };
         const working = [], offs = [];
         for (const [fio, days] of Object.entries(M.shifts || {})) {
           const sh = days[String(dt.getDate())];
@@ -1139,7 +1133,7 @@ function robotMenuHtml() {
         }
         const lineOf_ = (fio) => { const l = lineOn(fio, dt); return l ? `${l.id} · ${l.title}` : ""; };
         working.sort((a, b) => timeRank(a[1]) - timeRank(b[1]) || lineRank(lineOn(a[0], dt)) - lineRank(lineOn(b[0], dt)) || a[0].localeCompare(b[0]));
-        panel.innerHTML = head + `<div class="gs-team-day">
+        panel.innerHTML = head + calendarHtml(dt) + `<div class="gs-team-day">
           <div class="gs-team-col"><div class="gs-team-h"><i class="ph-bold ph-briefcase"></i> На смене — ${working.length}</div>
             ${working.map(([fio, sh]) => `<div class="gs-row${samePerson(fio, ME_FIO) ? " mine" : ""}">
               <span class="gs-sym k-${sh.kind}">${sh.sym}</span>
@@ -1167,7 +1161,8 @@ function robotMenuHtml() {
       const [y, m] = iso.split("-").map(Number);
       const first = new Date(y, m - 1, 1);
       const lastDay = new Date(y, m, 0).getDate();
-      const head = `<div class="gs-day-head"><b>${MON_GEN[m - 1]} ${y}</b><span>${GS.scope === "me" ? "твои смены" : "график отдела"}</span></div>`;
+      const head = `<div class="gs-day-head"><b>${MON_GEN[m - 1]} ${y}</b><span>${schedAvailable(iso)
+        ? (GS.scope === "me" ? "твои смены" : "график отдела") : "смены ещё не загружены"}</span></div>`;
       if (GS.scope === "me") {
         const pad = (first.getDay() + 6) % 7;
         let cells = "";
@@ -1181,6 +1176,7 @@ function robotMenuHtml() {
             <span class="gs-d">${d}</span>
             ${sh ? `<span class="gs-sym k-${sh.kind}">${sh.sym}</span><span class="gs-t">${(sh.time || "").slice(0, 5)}</span>` : ""}
             ${ln ? `<span class="gs-l">${ln.id}</span>` : ""}
+            ${calendarHtml(dt)}
           </div>`;
         }
         panel.innerHTML = head + `<div class="gs-cal-head">${["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((x) => `<span>${x}</span>`).join("")}</div>
@@ -1194,7 +1190,7 @@ function robotMenuHtml() {
         }));
         return;
       }
-      const M = SCHED.months[iso];
+      const M = SCHED.months[iso] || { shifts: {} };
       const firstWork = (fio) => {
         for (let d = 1; d <= lastDay; d++) { const sh = (M.shifts[fio] || {})[String(d)]; if (isWork(sh)) return { sh, dt: new Date(y, m - 1, d) }; }
         return { sh: null, dt: new Date(y, m - 1, 1) };
@@ -1210,7 +1206,10 @@ function robotMenuHtml() {
           return `<td class="gs-td${sh ? " k-" + sh.kind : ""}" title="${sh ? sh.title : ""}">${sh ? sh.sym : ""}</td>`;
         }).join("")}</tr>`).join("");
       panel.innerHTML = head + `<div class="gs-scroll"><table class="gs-table gs-month">
-        <thead><tr><th>Сотрудник</th>${Array.from({ length: lastDay }, (_, i) => `<th>${i + 1}</th>`).join("")}</tr></thead>
+        <thead><tr><th>Сотрудник</th>${Array.from({ length: lastDay }, (_, i) => {
+          const date = new Date(y, m - 1, i + 1);
+          return `<th>${WD_SHORT[date.getDay()]}<br>${i + 1}${calendarHtml(date)}</th>`;
+        }).join("")}</tr></thead>
         <tbody>${rows}</tbody></table></div>`;
 
       function weekTable(days) {
@@ -1221,7 +1220,7 @@ function robotMenuHtml() {
           const kb = days.map((dt) => shiftOn(b, dt)).find(isWork) || null;
           return timeRank(ka) - timeRank(kb) || lineRank(lineOn(a, days[0])) - lineRank(lineOn(b, days[0])) || a.localeCompare(b);
         });
-        return `<thead><tr><th>Сотрудник</th>${days.map((dt) => `<th>${WD_SHORT[dt.getDay()]}<br>${dt.getDate()}</th>`).join("")}</tr></thead>
+        return `<thead><tr><th>Сотрудник</th>${days.map((dt) => `<th>${WD_SHORT[dt.getDay()]}<br>${dt.getDate()}${calendarHtml(dt)}</th>`).join("")}</tr></thead>
           <tbody>${fios.map((fio) => `<tr class="${samePerson(fio, ME_FIO) ? "mine" : ""}">
             <td class="gs-fio-td">${fio}${samePerson(fio, ME_FIO) ? ' <span class="gs-you">ты</span>' : ""}</td>
             ${days.map((dt) => { const sh = shiftOn(fio, dt); return `<td class="gs-td${sh ? " k-" + sh.kind : ""}" title="${sh ? sh.title + (sh.time ? " · " + sh.time : "") : ""}">${sh ? sh.sym : ""}</td>`; }).join("")}
@@ -2317,6 +2316,7 @@ function robotMenuHtml() {
   }
   function sectionStart() {
     return `<section class="p-sec st-sec">
+      <div class="st-calendar" id="st-calendar" aria-live="polite" hidden></div>
       <div class="st-shift" id="st-shift"></div>
       <div class="st-top">
         <div class="st-status" id="st-status"><span class="st-si"><i class="ph-bold ph-hourglass"></i></span><span class="st-st-txt">Загрузка…</span></div>
@@ -2458,6 +2458,15 @@ function robotMenuHtml() {
   }
 
   function initStart() {
+    const updateCalendar = () => {
+      const host = document.getElementById("st-calendar");
+      if (!host) return;
+      const html = calendarHtml(calendar.today());
+      host.hidden = !html;
+      host.innerHTML = html ? "<h3>Сегодня</h3>" + html : "";
+    };
+    updateCalendar();
+    setInterval(updateCalendar, 60000);
     const box = document.getElementById("st-actions");
     const statusEl = document.getElementById("st-status");
     const timerEl = document.getElementById("st-timer");

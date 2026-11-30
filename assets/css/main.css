@@ -2962,6 +2962,14 @@ html.auth-lock body > :not(.auth-gate):not(script):not(style) { display: none !i
 .poll-question thead th { background: rgba(148,163,184,.12); }
 .poll-question tbody th { font-weight: 500; }
 .poll-question td { white-space: pre-wrap; }
+.calendar-events { margin: 6px 0; padding: 0; list-style: none; text-align: left; white-space: normal; }
+.calendar-events li { border-left: 3px solid #d69c39; padding: 3px 7px; margin: 3px 0; font-size: .78rem; overflow-wrap: anywhere; background: rgba(214,156,57,.12); }
+.calendar-events .calendar-event-birthday { border-color: #db74b8; background: rgba(219,116,184,.12); }
+.calendar-events .calendar-event-anniversary { border-color: #34b997; background: rgba(52,185,151,.12); }
+.gs-table .calendar-events { min-width: 130px; }
+.gs-cell .calendar-events { grid-column: 1 / -1; }
+.st-calendar { padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; }
+.st-calendar h3 { margin: 0 0 6px; font-size: 1rem; }
 .sch-report ul { margin: 4px 0 0 18px; color: #fbbf24; font-size: .78rem; }
 .sch-total { font-weight: bold; }
 .sch-lines { margin-top: 14px; }
