@@ -2423,8 +2423,12 @@
         return;
       }
 
-      const list = res.list || [];
-      const missing = res.missing || [];
+      const employeeOrder = new Map(emps.flatMap((e, index) =>
+        [e.slug, e.alias, e.fio, e.fullName].filter(Boolean).map((key) => [key, index])));
+      const rank = (slug, name) => employeeOrder.get(slug) ?? employeeOrder.get(name) ?? emps.length;
+      const list = (res.list || []).slice().sort((a, b) =>
+        rank(a.emp_slug, a.fio) - rank(b.emp_slug, b.fio) || String(a.fio || "").localeCompare(String(b.fio || ""), "ru"));
+      const missing = (res.missing || []).slice().sort((a, b) => rank("", a) - rank("", b) || a.localeCompare(b, "ru"));
       const [year, monthNumber] = m.split("-").map(Number);
       const lastDay = new Date(year, monthNumber, 0).getDate();
       const date = (day) => `${String(day).padStart(2, "0")}.${String(monthNumber).padStart(2, "0")}`;
