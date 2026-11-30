@@ -47,8 +47,8 @@ class ScheduleLinesTest(unittest.TestCase):
         self.assertIn("Первый <тест> (1)", dict(rows)["L1.2"][0])
         self.assertIn("Второй (1)", dict(rows)["L1.2 (3-я смена)"][0])
         _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
-        self.assertIn("<th>L1.2</th>", body)
-        self.assertIn("<th>L1.2 (3-я смена)</th>", body)
+        self.assertIn("<strong><u>L1.2</u></strong>", body)
+        self.assertIn("<strong><u>L1.2 (3-я смена)</u></strong>", body)
 
     def test_week_summary_explains_changes_inside_week(self):
         labels, rows = weekly_lines("2026-12", self.cell, self.employees)
@@ -76,7 +76,7 @@ class ScheduleLinesTest(unittest.TestCase):
         _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
         self.assertNotIn("__assignments", body)
         self.assertNotIn("__lines", body)
-        self.assertIn("Линии по рабочим неделям", body)
+        self.assertIn("РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ", body)
         self.assertIn("Первый &lt;тест&gt; (1)", body)
 
     def test_publish_entry_point_updates_lines_without_external_writes(self):

@@ -17,7 +17,9 @@ import test_tray_click as clicks
 def main():
     exe = Path(os.environ["OTP_TRAY_QA_EXE"]).resolve(strict=True)
     profile = Path(os.environ["OTP_TRAY_QA_PROFILE"]).resolve()
-    release = Path("G:/LMStudio/Codex/otp-release-2.7.0").resolve()
+    release = Path(os.environ.get("OTP_TRAY_QA_RELEASE", "G:/LMStudio/Codex/otp-release-2.7.0")).resolve()
+    if not release.is_relative_to(Path("G:/LMStudio/Codex").resolve()):
+        raise ValueError("Папка выпуска должна находиться в G:/LMStudio/Codex")
     if not exe.is_relative_to(release) or not profile.is_relative_to(release):
         raise ValueError("Используйте только изолированную сборку и профиль выпуска")
     today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
@@ -45,7 +47,7 @@ def main():
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "config.json").write_text(json.dumps({
         "slug": "qa-local", "token": "qa-local", "device": "qa-local", "autostart": False,
-        "lastVersion": "2.7.0", "hotkeysOff": True, "cloud": {"url": f"http://127.0.0.1:{server.server_port}", "key": "qa-local"},
+        "lastVersion": "2.8.0", "hotkeysOff": True, "cloud": {"url": f"http://127.0.0.1:{server.server_port}", "key": "qa-local"},
     }), encoding="utf-8")
     os.environ["APPDATA"] = str(profile)
     clicks.EXE = str(exe)

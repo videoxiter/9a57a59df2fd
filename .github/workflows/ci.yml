@@ -25,6 +25,11 @@ jobs:
       - name: Автосборка графика и пожелания
         run: node scripts/test-schedule-editor.js
 
+      - name: Публикация, этапы Confluence и уведомление приложения
+        run: |
+          node scripts/test-publication.js
+          python scripts/test_publication.py
+
       - name: Публикация назначений линий
         run: python scripts/test_schedule_lines.py
 

@@ -18,9 +18,12 @@ import sys
 import urllib.request
 
 from schedule_lines import weekly_lines
+from confluence_summary import update_summary
+from confluence_month import build_month, template_people
+from task_progress import report, fail
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(ROOT, "assets", "js", "data.js")
+DATA = os.path.join(os.environ.get("OTP_INPUT_ROOT", ROOT), "assets", "js", "data.js")
 MARK = "window.OTP_DATA = "
 MONTHS = ["", "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
           "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -34,7 +37,7 @@ spec.loader.exec_module(fc)
 
 
 def cloud():
-    return json.load(open(os.path.join(ROOT, "scripts", "cloud.json"), encoding="utf-8"))
+    return json.load(open(os.path.join(os.environ.get("OTP_INPUT_ROOT", ROOT), "scripts", "cloud.json"), encoding="utf-8"))
 
 
 def rpc(name, body):
@@ -48,38 +51,8 @@ def rpc(name, body):
         return json.loads(r.read().decode() or "null")
 
 
-def build_html(month, cell, employees):
-    year, mon = month.split("-")
-    days = 31 if mon in ("01", "03", "05", "07", "08", "10", "12") else 30
-    if mon == "02":
-        days = 29 if (int(year) % 4 == 0 and int(year) % 100 != 0) or int(year) % 400 == 0 else 28
-    by_slug = {}
-    for e in employees:
-        by_slug[str(e.get("id"))] = e
-        by_slug[str(e.get("slug"))] = e
-    head = "".join(f"<th>{d}</th>" for d in range(1, days + 1))
-    rows = []
-    for slug, dmap in (cell or {}).items():
-        if str(slug).startswith("__"):
-            continue
-        emp = by_slug.get(str(slug)) or {}
-        fio = emp.get("fullName") or str(slug)
-        tds = "".join(f"<td>{html.escape(str((dmap or {}).get(str(d)) or ''))}</td>" for d in range(1, days + 1))
-        rows.append(f"<tr><th>{html.escape(fio)}</th>{tds}</tr>")
-    title = f"График на {MONTHS[int(mon)]} {year}г."
-    body = (f"<h2>{html.escape(title)}</h2>"
-            f"<p>Сформировано в системе ОТП. Символы соответствуют легенде графиков.</p>"
-            f"<table><tbody><tr><th>ФИО</th>{head}</tr>{''.join(rows)}</tbody></table>")
-    if "__assignments" in cell:
-        labels, line_rows = weekly_lines(month, cell, employees)
-        line_head = "".join(f"<th>{html.escape(label)}</th>" for label in labels)
-        line_body = "".join(
-            "<tr><th>" + html.escape(line) + "</th>" + "".join(
-                "<td>" + "<br/>".join(html.escape(value) for value in column) + "</td>"
-                for column in columns) + "</tr>"
-            for line, columns in line_rows)
-        body += f"<h3>Линии по рабочим неделям</h3><table><tbody><tr><th>Линия</th>{line_head}</tr>{line_body}</tbody></table>"
-    return title, body
+def build_html(month, cell, employees, **options):
+    return build_month(month, cell, employees, **options)
 
 
 def main():
@@ -88,15 +61,20 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    report("load", 10, "Чтение опубликованного графика из базы")
     res = rpc("otp_schedule_public", {"p_month": args.month})
     sch = (res or {}).get("schedule")
     if not sch:
-        print("месяц", args.month, "не опубликован")
-        return 1
+        raise RuntimeError("Месяц не опубликован в базе. Сначала нажмите «Опубликовать».")
 
     raw = open(DATA, encoding="utf-8").read()
     payload = json.loads(raw[raw.index(MARK) + len(MARK):].strip().rstrip(";"))
-    title, body = build_html(args.month, sch.get("cell") or {}, payload.get("employees") or [])
+    client = fc.Client() if not args.dry_run else None
+    report("confluence_template", 20, "Чтение оформления месячного графика")
+    template = client.body("452755676") if client else ""
+    title, body = build_html(args.month, sch.get("cell") or {}, payload.get("employees") or [],
+                             template=template, user_name=client.user if client else None,
+                             schedule=payload.get("schedule"), legend=fc.LEGEND)
 
     if args.dry_run:
         out = os.path.join(ROOT, "downloads", f"confluence-{args.month}.html")
@@ -105,39 +83,47 @@ def main():
         print("dry-run: HTML собран →", out)
         return 0
 
-    client = fc.Client()
+    report("confluence_monthly", 30, "Создание или обновление месячной страницы Confluence")
     existing = client.children(fc.SHIFTS_ROOT)
+    normalized = lambda value: "".join(value.casefold().split())
+    pid = next((value for name, value in existing.items() if normalized(name) == normalized(title)), None)
     headers = {"Authorization": "Basic " + client.auth, "Content-Type": "application/json",
                "Accept": "application/json"}
-    try:
-        if title in existing:
-            pid = existing[title]
-            page = client.get(f"/rest/api/content/{pid}?expand=version")
-            ver = int(page["version"]["number"]) + 1
-            data = json.dumps({"id": str(pid), "type": "page", "title": title,
-                               "space": {"key": page["space"]["key"]},
-                               "body": {"storage": {"value": body, "representation": "storage"}},
-                               "version": {"number": ver}}).encode()
-            req = urllib.request.Request(f"{fc.BASE}/rest/api/content/{pid}", data=data,
-                                         headers=headers, method="PUT")
-            with urllib.request.urlopen(req, timeout=90) as r:
-                out = json.loads(r.read().decode())
-            print("страница обновлена:", out.get("_links", {}).get("base", "") + out.get("_links", {}).get("webui", ""))
+
+    def write_page(pid, title, body, page=None):
+        if pid:
+            page = page or client.get(f"/rest/api/content/{pid}?expand=version,space,body.storage")
+            data = {"id": str(pid), "type": "page", "title": title,
+                    "space": {"key": page["space"]["key"]},
+                    "version": {"number": int(page["version"]["number"]) + 1}}
         else:
-            data = json.dumps({"type": "page", "title": title,
-                               "space": {"key": "RTFM"},
-                               "ancestors": [{"id": str(fc.SHIFTS_ROOT)}],
-                               "body": {"storage": {"value": body, "representation": "storage"}}}).encode()
-            req = urllib.request.Request(f"{fc.BASE}/rest/api/content", data=data,
-                                         headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=90) as r:
-                out = json.loads(r.read().decode())
-            print("страница создана:", out.get("_links", {}).get("base", "") + out.get("_links", {}).get("webui", ""))
-        return 0
-    except Exception as e:
-        print("не удалось выгрузить в Confluence:", e)
-        return 2
+            data = {"type": "page", "title": title, "space": {"key": "RTFM"},
+                    "ancestors": [{"id": str(fc.SHIFTS_ROOT)}]}
+        data["body"] = {"storage": {"value": body, "representation": "storage"}}
+        request = urllib.request.Request(f"{fc.BASE}/rest/api/content" + (f"/{pid}" if pid else ""),
+                    data=json.dumps(data).encode(), headers=headers, method="PUT" if pid else "POST")
+        with urllib.request.urlopen(request, timeout=90) as response:
+            saved = json.loads(response.read().decode())
+        # Повторное чтение подтверждает запись и даёт постоянную ссылку.
+        verified = client.get(f"/rest/api/content/{saved['id']}?expand=version")
+        if int(verified["version"]["number"]) < int(saved["version"]["number"]):
+            raise RuntimeError("Confluence не подтвердил новую версию страницы")
+        return f"{fc.BASE}/pages/viewpage.action?pageId={saved['id']}"
+
+    monthly_url = write_page(pid, title, body)
+    report("confluence_summary", 65, "Обновление сводной страницы отдела", monthly=monthly_url)
+    summary = client.get("/rest/api/content/10355157?expand=version,space,body.storage")
+    _, known_mentions = template_people(template, payload.get("employees") or [], client.user)
+    updated = update_summary(summary["body"]["storage"]["value"], args.month,
+                             sch.get("cell") or {}, payload.get("employees") or [], known_mentions=known_mentions)
+    summary_url = write_page("10355157", summary["title"], updated, summary)
+    report("done", 100, "Месячная и сводная страницы Confluence обновлены", monthly=monthly_url, summary=summary_url)
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as error:
+        fail(error)
+        sys.exit(2)

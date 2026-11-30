@@ -279,6 +279,15 @@
       return rpc("otp_tasks_recent", { p_token: tok("admin"), p_limit: 8 })
         .catch(function () { return null; });
     },
+    schedulePublish: function (month, cell) {
+      return rpc("otp_schedule_publish", { p_token: tok("admin"), p_month: month, p_cell: cell });
+    },
+    scheduleEnqueue: function (month, kind) {
+      return rpc("otp_schedule_enqueue", { p_token: tok("admin"), p_month: month, p_kind: kind });
+    },
+    scheduleTasks: function (month) {
+      return rpc("otp_schedule_tasks", { p_token: tok("admin"), p_month: month });
+    },
     /* v28: данные страниц отдаются сервером только после входа.
        Руководителю разрешена любая страница — берём админский токен. */
     profileGet: function (slug) {

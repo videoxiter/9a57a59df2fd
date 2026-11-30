@@ -7,6 +7,7 @@
 
 Запуск: python scripts/export_schedule_xlsx.py --month 2026-12 [--no-push]
 """
+from task_progress import report, fail, wait_public_file
 import argparse
 from calendar import monthrange
 import json
@@ -65,12 +66,14 @@ def main():
     ap.add_argument("--no-push", action="store_true")
     args = ap.parse_args()
 
+    report("load", 10, "Чтение графика для XLSX")
     res = rpc("otp_schedule_public", {"p_month": args.month})
     sch = (res or {}).get("schedule")
     if not sch:
         print("месяц", args.month, "не опубликован")
         return 1
 
+    report("build", 35, "Создание XLSX со сменами и цветами")
     raw = open(DATA, encoding="utf-8").read()
     payload = json.loads(raw[raw.index(MARK) + len(MARK):].strip().rstrip(";"))
     by_slug = {}
@@ -174,14 +177,23 @@ def main():
     print(f"готово: {out} · строк {row - 2}")
 
     if not args.no_push:
+        report("git", 80, "Публикация XLSX на сайте")
         subprocess.run(["git", "-C", ROOT, "add", "downloads"], check=True)
         st = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True)
         if st.stdout.strip():
             subprocess.run(["git", "-C", ROOT, "commit", "-m", f"schedule xlsx {args.month}"], check=True)
             subprocess.run(["git", "-C", ROOT, "push", "origin", "main"], check=True)
             print("ссылка:", f"{PAGES}/downloads/grafik-{args.month}.xlsx")
+    if not args.no_push:
+        report("deploy", 90, "Проверка готовности XLSX на сайте")
+        wait_public_file(f"downloads/grafik-{args.month}.xlsx", open(out, "rb").read())
+        report("done", 100, "Файл XLSX готов", xlsx=f"{PAGES}/downloads/grafik-{args.month}.xlsx")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as error:
+        fail(error)
+        sys.exit(2)

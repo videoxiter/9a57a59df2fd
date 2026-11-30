@@ -16,6 +16,7 @@ import sys
 import urllib.request
 
 from schedule_lines import published_lines
+from task_progress import report, fail, wait_public_file
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
@@ -57,12 +58,13 @@ def main():
     ap.add_argument("--no-push", action="store_true")
     args = ap.parse_args()
 
+    report("load", 10, "Чтение графика из базы")
     res = rpc("otp_schedule_public", {"p_month": args.month})
     sch = (res or {}).get("schedule")
     if not sch:
-        print("месяц", args.month, "не опубликован — нечего переносить")
-        return 0
+        raise RuntimeError("Месяц не опубликован в базе")
 
+    report("build", 25, "Подготовка смен и назначений линий")
     legend = json.load(open(os.path.join(ROOT, "scripts", "schedule.json"), encoding="utf-8")).get("legend") or {}
     head, payload = load_data()
     by_slug = {}
@@ -111,20 +113,23 @@ def main():
         changed += 1
     print(f"перенесено сотрудников: {changed} · месяц {args.month} · версия {sch.get('version')}")
     if not changed:
-        return 0
+        raise RuntimeError("Нет известных сотрудников в опубликованном графике")
 
     if "__assignments" in (sch.get("cell") or {}):
         month["lines"] = published_lines(args.month, sch["cell"], payload.get("employees") or [])
     save_data(head, payload)
+    report("pages", 40, "Создание страниц сайта")
     for script in ("generate_pages.py", "generate_dashboard.py"):
         print("→", script)
         subprocess.run([sys.executable, os.path.join(ROOT, "scripts", script)], cwd=ROOT, check=True)
     # данные страниц живут в базе: после генерации заливаем payload'ы
+    report("profiles", 60, "Обновление закрытых данных сотрудников в базе")
     print("→ publish_profiles.py")
     subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "publish_profiles.py")],
                    cwd=ROOT, check=True)
 
     if not args.no_push:
+        report("git", 80, "Отправка файлов сайта в GitHub")
         subprocess.run(["git", "-C", ROOT, "add", "-A"], check=True)
         st = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True)
         if st.stdout.strip():
@@ -134,8 +139,18 @@ def main():
             print("опубликовано на сайт")
         else:
             print("изменений нет")
+    if not args.no_push:
+        report("deploy", 90, "Проверка готовности опубликованного сайта")
+        name = "1bceb335668c/schedule/index.html"
+        expected = open(os.path.join(ROOT, name), "rb").read().replace(b"\r\n", b"\n")
+        wait_public_file(name, expected, normalize_text=True)
+        report("done", 100, "График и личные страницы обновлены", site="https://videoxiter.github.io/9a57a59df2fd/1bceb335668c/schedule/")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as error:
+        fail(error)
+        sys.exit(2)

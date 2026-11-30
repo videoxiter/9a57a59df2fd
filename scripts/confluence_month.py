@@ -1,0 +1,182 @@
+"""Месячный график: оформление ноябрьского образца, данные выбранного месяца."""
+import calendar
+import html
+import re
+from datetime import date
+
+from schedule_lines import weekly_lines
+
+MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
+OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
+WEEKEND = {"I", "II", "III", "2Р", "3Р"}
+COLORS = {"1": "#0000ff", "3": "#ff6600", "Т": "#808000", "Ср": "#333333"}
+
+
+
+def plain(value):
+    return html.unescape(re.sub(r"<[^>]+>", "", value)).strip()
+
+
+def norm(value):
+    return re.sub(r"\s+", "", value).casefold().replace("ё", "е")
+
+
+def template_people(template, employees, user_name=None):
+    tables = re.findall(r"<table\b[^>]*>.*?</table>", template, re.S)
+    mentions, ordered = {}, []
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", tables[0] if tables else "", re.S)[1:]:
+        first = re.search(r"<(?:td|th)\b[^>]*>(.*?)</(?:td|th)>", row, re.S)
+        if not first:
+            continue
+        keys = re.findall(r'ri:userkey="([^"]+)"', first[1])
+        name = user_name(keys[0]) if keys and user_name else plain(first[1])
+        matches = [e for e in employees if norm(e.get("fullName", "")) == norm(name)]
+        if not matches and name:
+            matches = [e for e in employees if e.get("fullName", "").split()[0].casefold() == name.split()[0].casefold()]
+        if len(matches) != 1:
+            continue
+        employee = matches[0]
+        if employee not in ordered:
+            ordered.append(employee)
+        if keys:
+            mentions[employee["fullName"]] = '<ac:link><ri:user ri:userkey="' + html.escape(keys[0], quote=True) + '" /></ac:link>'
+    ordered.extend(e for e in employees if e not in ordered)
+    return ordered, mentions
+
+
+def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None):
+    year, number = map(int, month.split("-"))
+    total_days = calendar.monthrange(year, number)[1]
+    title = f"График на {MONTHS[number]} {year}г."
+    tables = re.findall(r"<table\b[^>]*>.*?</table>", template, re.S)
+    employees = [e for e in employees if any(str(e.get(k)) in cell for k in ("id", "slug"))]
+    if not employees:
+        raise ValueError("В графике нет известных сотрудников")
+    ordered, mentions = template_people(template, employees, user_name)
+    person = lambda name: mentions.get(name, html.escape(name))
+    # Точные стили известных обозначений берём из календарной таблицы образца.
+    symbol_cells = {}
+    date_cells = []
+    if len(tables) > 1:
+        calendar_rows = re.findall(r"<tr\b[^>]*>.*?</tr>", tables[1], re.S)
+        if calendar_rows:
+            date_cells = re.findall(r"<(?:td|th)\b[^>]*>.*?</(?:td|th)>", calendar_rows[0], re.S)[1:]
+        # Номера в первой строке — даты, а не обозначения смен.
+        for row in calendar_rows[1:]:
+            for fragment in re.findall(r"<(?:td|th)\b[^>]*>.*?</(?:td|th)>", row, re.S)[1:]:
+                symbol = plain(fragment)
+                if symbol in OFF | WEEKEND | {"1", "2", "3", "Т", "Ср", "Д", "У", "К", "Я", "С"}:
+                    symbol_cells.setdefault(symbol, fragment)
+
+    def symbol_cell(symbol):
+        if symbol in symbol_cells:
+            return symbol_cells[symbol]
+        colors = {"I": "blue", "II": "yellow", "III": "green", "О": "grey", "В": "grey", "Б": "red"}
+        highlight = colors.get(symbol)
+        attrs = f' class="highlight-{highlight}" data-highlight-colour="{highlight}"' if highlight else ''
+        style = 'text-align: center;'
+        value = html.escape(symbol)
+        if symbol in COLORS:
+            value = f'<span style="color: {COLORS[symbol]};">{value}</span>'
+        return '<td' + attrs + ' style="' + style + '">' + value + '</td>'
+
+    def row_for(employee):
+        return cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
+
+    def table_open(index, width):
+        opening = re.match(r"<table\b[^>]*>", tables[index])[0] if len(tables) > index else None
+        return opening or f'<table class="wrapped relative-table" style="width: {width}%;">'
+
+    summary_rows, calendar_rows = [], []
+    weekend_total = 0
+    for employee in ordered:
+        name = employee.get("fullName") or employee.get("fio") or str(employee.get("id"))
+        days = row_for(employee)
+        symbols = [str(days.get(str(day)) or "") for day in range(1, total_days + 1)]
+        night = symbols.count("I")
+        day = sum(symbol in WEEKEND and symbol != "I" for symbol in symbols)
+        weekend = night + day
+        total = sum(symbol not in OFF for symbol in symbols)
+        weekday = total - weekend
+        weekend_total += weekend
+        td = lambda value, color: f'<td style="text-align: center;"><span style="color: {color};">{value or "-"}</span></td>'
+        summary_rows.append('<tr><td style="text-align: center;">' + person(name) + '</td>'
+                            + td(weekday, "#003366") + td(night, "#0000ff") + td(day, "#008000")
+                            + '<td style="text-align: center;"><u>' + str(weekend or "-") + '</u></td>'
+                            + '<td style="text-align: center;"><strong>' + str(total) + '</strong></td></tr>')
+        calendar_rows.append('<tr><th style="text-align: center;"><strong>' + person(name) + '</strong></th>'
+                             + ''.join(symbol_cell(symbol) for symbol in symbols) + '</tr>')
+    fixed = {"01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04"}
+    transfers = {2026: {"01-09", "03-09", "05-11", "12-31"}, 2027: {"02-22", "05-03", "05-10", "06-14", "11-05", "12-31"}}
+    holidays = fixed | transfers.get(year, set())
+    rest = {day for day in range(1, total_days + 1) if date(year, number, day).weekday() >= 5 or f"{number:02d}-{day:02d}" in holidays}
+    intro = f'<p><strong>Всего в этом месяце {total_days-len(rest)} рабочих дней и {len(rest)} выходных/праздничных дней.</strong></p>'
+    special = [f"{day:02d}.{number:02d}" for day in range(1, total_days+1) if f"{number:02d}-{day:02d}" in holidays]
+    intro += '<p><strong>Праздничные и перенесённые выходные: ' + (', '.join(special) or 'нет') + '.</strong></p>'
+    short = [str(f['day']) for f in flags or [] if f.get('kind') == 'short']
+    if short:
+        intro += '<p><strong>Сокращённые дни: ' + ', '.join(short) + '.</strong></p>'
+    intro += f'<p><strong>Выходных смен — {weekend_total}.</strong></p>'
+    header = '<tr><th>ФИО</th>' + ''.join('<th style="text-align: center;">' + h + '</th>' for h in ['Раб.дней','Ночные вых.','Дневные вых.','Всего вых.см.','Всего смен']) + '</tr>'
+    body = intro + table_open(0,57.3454) + '<tbody>' + header + ''.join(summary_rows) + '</tbody></table><p><br /></p>'
+    vacations = (schedule or {}).get('vacations', {}).get(str(year), {})
+    for name, periods in vacations.items():
+        for period in periods:
+            if period.get('from','')[:7] <= month <= period.get('to','')[:7]:
+                body += '<p><strong>' + person(name) + ' — отпуск с ' + html.escape(period['from']) + ' по ' + html.escape(period['to']) + '.</strong></p>'
+    def date_header(day):
+        # Используем оформление заголовка образца, сохраняя отдельный стиль выходных.
+        sample = next((item for item in date_cells if item.startswith('<th') == (day in rest)), None)
+        if sample:
+            opening = re.match(r'<(?:td|th)\b[^>]*>',sample)[0]
+            closing = '</th>' if sample.startswith('<th') else '</td>'
+            value = f'<strong>{day}</strong>' if '<strong>' in sample else str(day)
+            return opening + value + closing
+        return f'<th class="highlight-red" data-highlight-colour="red" style="text-align: center;">{day}</th>'
+    header = '<tr><th style="text-align: center;">ФИО</th>' + ''.join(date_header(day) for day in range(1,total_days+1)) + '</tr>'
+    body += table_open(1,85.2632) + '<tbody>' + header + ''.join(calendar_rows) + '</tbody></table>'
+    if '__assignments' in cell:
+        labels, lines = weekly_lines(month,cell,employees)
+        line_header = '<tr><th></th>' + ''.join('<th class="highlight-red" data-highlight-colour="red" style="text-align: center;">' + html.escape(label) + '</th>' for label in labels) + '</tr>'
+        line_rows = []
+        line_labels = {}
+        if len(tables) > 2:
+            for row in re.findall(r"<tr\b[^>]*>.*?</tr>", tables[2], re.S)[1:]:
+                first = re.search(r"<(?:td|th)\b[^>]*>.*?</(?:td|th)>", row, re.S)
+                if first:
+                    code = re.search(r"L\d(?:\.\d+)?", plain(first[0]))
+                    if code and code[0] != "L1.2":
+                        line_labels[code[0]] = first[0]
+        for line, columns in lines:
+            rendered = []
+            for column in columns:
+                values = []
+                for value in column:
+                    text = html.escape(value)
+                    for name in sorted(mentions,key=len,reverse=True):
+                        text = text.replace(html.escape(name),mentions[name])
+                    values.append(text)
+                rendered.append('<td style="text-align: center;">' + '<br/>'.join(values) + '</td>')
+            label = line_labels.get(line, '<td style="text-align: center;"><strong><u>' + html.escape(line) + '</u></strong></td>')
+            line_rows.append('<tr>' + label + ''.join(rendered) + '</tr>')
+        body += '<p><br /></p><h2>РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
+    body += '<h3>Условные обозначения</h3>'
+    for symbol, info in (legend or {}).items():
+        example = symbol_cell(symbol)
+        if symbol in WEEKEND:
+            body += '<table class="wrapped"><tbody><tr>' + example + '</tr></tbody></table>'
+        else:
+            example = re.sub(r'^<(?:td|th)\b[^>]*>|</(?:td|th)>$', '', example)
+        body += '<p>' + (html.escape(symbol) if symbol in WEEKEND else example) + ' — ' + html.escape(info.get('title') or symbol)
+        if info.get('time'):
+            body += ', ' + html.escape(info['time'])
+        if info.get('breaks'):
+            body += '; технологические перерывы: ' + html.escape(', '.join(info['breaks']))
+        if info.get('lunch'):
+            body += '; обед: ' + html.escape(info['lunch'])
+        elif info.get('time'):
+            body += '; без обеда'
+        body += '.</p>'
+    if number == 12:
+        body += '<p><strong>31 декабря:</strong> I — 05:00–10:00; II — 08:00–13:00; III — 10:00–15:00. Все три смены без обеда.</p>'
+    return title, body

@@ -15,6 +15,10 @@ assets/data/schedule.json → страницы team/ и дашборд → git c
 на месте — он в .gitignore.
 """
 import argparse
+from collections import deque
+import threading
+import urllib.parse
+from task_progress import PREFIX, safe_error
 import datetime
 import json
 import os
@@ -35,24 +39,52 @@ def log(*a):
     print(*a, flush=True)
 
 
+_task = None
+_task_state = {}
+
+
+def update_task(stage=None, progress=None, message=None, result=None):
+    if not _task:
+        return
+    if stage is not None:
+        _task_state["stage"] = stage
+    if progress is not None:
+        _task_state["progress"] = max(0, min(100, int(progress)))
+    if message is not None:
+        _task_state["message"] = safe_error(message)
+    if result:
+        _task_state.setdefault("result", {}).update(result)
+    body = dict(_task_state, updated_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+    try:
+        sb("PATCH", "otp_tasks?id=eq." + urllib.parse.quote(_task, safe=""), body)
+    except Exception as error:
+        log("не удалось обновить этап задачи:", safe_error(error))
+
+
 def run(script, *args):
     cmd = [PY, os.path.join(ROOT, "scripts", script)] + list(args)
     log("→", os.path.basename(script), *args)
-    # Подпроцессы Python выводят UTF-8 даже в планировщике Windows.
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", env=env)
-    if proc.stdout:
-        for line in proc.stdout.strip().splitlines()[-6:]:
-            log("   " + line)
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
-        reason = " | ".join(tail) if tail else "без вывода"
-        raise RuntimeError(f"{os.path.basename(script)}: {reason[:600]}")
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    tail = deque(maxlen=6)
+    with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", env=env) as proc:
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith(PREFIX):
+                event = json.loads(line[len(PREFIX):])
+                update_task(**event)
+            elif line:
+                tail.append(line)
+        code = proc.wait()
+    for line in tail:
+        log("   " + line)
+    if code != 0:
+        reason = _task_state.get("message") if _task_state.get("stage", "").endswith("_error") else " | ".join(tail)
+        raise RuntimeError(safe_error(reason or "Подпроцесс завершился с ошибкой"))
 
 
 def cloud():
-    path = os.path.join(ROOT, "scripts", "cloud.json")
+    path = os.path.join(os.environ.get("OTP_INPUT_ROOT", ROOT), "scripts", "cloud.json")
     if not os.path.exists(path):
         return None
     try:
@@ -104,10 +136,11 @@ def git(*args):
                           capture_output=True, text=True)
 
 
-def pending_tasks():
+def pending_tasks(task_id=None):
     """Задачи из админки (otp_tasks), которые ещё не выполнены."""
     try:
-        return sb("GET", "otp_tasks?done_at=is.null&order=requested_at.asc&limit=5") or []
+        suffix = "&id=eq." + urllib.parse.quote(task_id, safe="") if task_id else ""
+        return sb("GET", "otp_tasks?done_at=is.null&started_at=is.null&order=requested_at.asc&limit=5" + suffix) or []
     except Exception as e:
         log("очередь задач недоступна:", e)
         return []
@@ -118,21 +151,45 @@ def mark_task(task_id, ok, message):
         sb("PATCH", f"otp_tasks?id=eq.{task_id}", {
             "done_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "ok": bool(ok),
-            "message": str(message)[:400],
+            "message": safe_error(message),
+            "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "progress": 100 if ok else _task_state.get("progress", 0),
+            "stage": "done" if ok else _task_state.get("stage", "agent_error"),
         })
     except Exception as e:
         log("не удалось отметить задачу:", e)
 
 
-def process_tasks():
-    """Выполняет отложенные задачи: создание страниц сотруднику."""
-    tasks = pending_tasks()
+def process_tasks(task_id=None):
+    """Захватывает и выполняет задачи с контрольными точками и пульсом агента."""
+    global _task, _task_state
+    tasks = pending_tasks(task_id)
     if not tasks:
         return
     for t in tasks:
         kind = t.get("kind")
         payload = t.get("payload") or {}
         tid = t.get("id")
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        claimed = sb("PATCH", "otp_tasks?id=eq." + urllib.parse.quote(tid, safe="")
+                     + "&started_at=is.null&done_at=is.null", {"started_at": now, "updated_at": now,
+                     "stage": "agent", "progress": 5, "message": "Агент принял задачу"})
+        if not claimed:
+            continue
+        _task, _task_state = tid, {"stage": "agent", "progress": 5, "result": {}}
+        stopped = threading.Event()
+
+        def heartbeat(task_id=tid, stop=stopped):
+            while not stop.wait(15):
+                # Не перезаписываем этап: подпроцесс мог сообщить новую контрольную точку.
+                try:
+                    sb("PATCH", "otp_tasks?id=eq." + urllib.parse.quote(task_id, safe=""),
+                       {"updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
+                except Exception as error:
+                    log("пульс агента:", safe_error(error))
+
+        pulse = threading.Thread(target=heartbeat, daemon=True)
+        pulse.start()
         log(f"=== задача {kind} {tid}")
         try:
             if kind == "add_employee":
@@ -175,7 +232,13 @@ def process_tasks():
                 raise RuntimeError("неизвестный тип задачи: " + str(kind))
         except Exception as e:
             log("ошибка задачи:", e)
-            mark_task(tid, False, str(e))
+            update_task(stage=_task_state.get("stage", "agent") + ("" if _task_state.get("stage", "").endswith("_error") else "_error"),
+                        message=safe_error(e))
+            mark_task(tid, False, safe_error(e))
+        finally:
+            stopped.set()
+            pulse.join(timeout=2)
+            _task, _task_state = None, {}
 
 
 def sync(tag):
@@ -230,13 +293,16 @@ def sync_failure_code(error):
 def main():
     global args
     ap = argparse.ArgumentParser()
+    ap.add_argument("--task-id", help="выполнить только указанную задачу очереди")
     ap.add_argument("--auto", action="store_true", help="синхронизировать безусловно")
     ap.add_argument("--if-requested", action="store_true", help="синхронизировать только по запросу с сайта")
     ap.add_argument("--no-push", action="store_true", help="не пушить в git")
     args = ap.parse_args()
 
     # очередь задач из админки (создание страниц сотруднику) — в любом режиме
-    process_tasks()
+    process_tasks(args.task_id)
+    if args.task_id:
+        return 0
 
     if args.if_requested:
         flag = read_flag()

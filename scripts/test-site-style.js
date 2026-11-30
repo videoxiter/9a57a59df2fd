@@ -21,6 +21,10 @@ const pages = execFileSync("git", ["ls-files", "-z", "team/**/index.html", "1bce
   { encoding: "utf8" }).split("\0").filter(file => file && (!process.env.OTP_QA_FILTER || file.includes(process.env.OTP_QA_FILTER)));
 const auth = `
   const sourcesEnabled = ${process.env.OTP_QA_SOURCES === "1"};
+  const publicationEnabled = ${process.env.OTP_QA_PUBLICATION === "1"};
+  const taskKey = () => "qa-publication-" + innerWidth;
+  const publicationTasks = () => JSON.parse(localStorage.getItem(taskKey()) || "[]");
+
   const payload = () => fetch("/__qa/payload").then(r => r.json());
   window.OTP_AUTH = new Proxy({
     token: () => "qa-local",
@@ -41,7 +45,15 @@ const auth = `
     dataGet: async () => ({ ok: true, payload: await payload() }),
     profileGet: async slug => ({ ok: true, payload: slug === "__schedule_occasions" ? {} : await payload() }),
     staffList: async () => [],
-    scheduleGet: async () => ({ ok: true, schedule: null }),
+    scheduleGet: async () => ({ ok: true, schedule: publicationEnabled && publicationTasks().length ? { cell: {}, status: "published", version: 2 } : null }),
+    scheduleTasks: async () => ({ ok: true, list: publicationEnabled ? publicationTasks() : [] }),
+    schedulePublish: async month => {
+      const now = new Date().toISOString();
+      localStorage.setItem(taskKey(), JSON.stringify(["publish_schedule", "publish_confluence_schedule"].map((kind,index) => ({
+        id: "qa-job-"+index, kind, month, version: 2, requested_at: now, updated_at: now, stage: "queued", progress: 0,
+      }))));
+      return { ok: true, version: 2 };
+    },
     pollMy: async () => ({ ok: true, poll: { id: "qa", month: "2026-12", due_at: "2026-12-01" } }),
     ackMy: async () => ({ ok: true, month: "2026-12" }),
   }, { get: (target, key) => target[key] || (async () => ({ ok: true, list: [], missing: [] })) });
@@ -155,6 +167,46 @@ async function run() {
             assert.equal(await page.locator('[data-act="start"]').isDisabled(), true);
             assert.equal(await page.locator('[data-act="stop"]').isDisabled(), false);
           }
+        }
+        if (process.env.OTP_QA_PUBLICATION === "1" && current.file.endsWith("/schedule/index.html")) {
+          await page.locator("#sch-auto-cancel").click();
+          await page.locator("#sch-publish").click();
+          await page.waitForFunction(() => document.querySelectorAll(".sch-job-list article").length === 2);
+          assert.match(await page.locator("#sch-publication").textContent(), /Ожидает агента/);
+          await page.evaluate(() => {
+            const key = "qa-publication-" + innerWidth;
+            const tasks = JSON.parse(localStorage.getItem(key));
+            tasks[1] = { ...tasks[1], started_at: new Date().toISOString(), stage: "confluence_summary", progress: 65,
+              message: "Обновление сводной страницы", result: { monthly: "https://confluence.centrofinans.ru/pages/viewpage.action?pageId=1" } };
+            localStorage.setItem(key, JSON.stringify(tasks));
+            window.dispatchEvent(new Event("focus"));
+          });
+          await page.locator('.sch-job progress[value="65"]').waitFor();
+          await page.evaluate(() => {
+            const key = "qa-publication-" + innerWidth;
+            const tasks = JSON.parse(localStorage.getItem(key));
+            tasks[1] = { ...tasks[1], stage: "confluence_summary_error", done_at: new Date().toISOString(), ok: false, message: "HTTP 403: Нет прав на запись" };
+            localStorage.setItem(key, JSON.stringify(tasks)); window.dispatchEvent(new Event("focus"));
+          });
+          await page.locator(".sch-job.is-error").waitFor();
+          assert.match(await page.locator(".sch-job.is-error").textContent(), /сводной страницы Confluence/);
+          assert.match(await page.locator(".sch-job.is-error").textContent(), /HTTP 403/);
+          assert.equal(await page.locator('.sch-job.is-error a[href*="pageId=1"]').count(), 1);
+          await page.evaluate(() => {
+            const key = "qa-publication-" + innerWidth;
+            const tasks = JSON.parse(localStorage.getItem(key)).map(task => ({ ...task, done_at: new Date().toISOString(), ok: true, stage: "done", progress: 100, message: "Готово" }));
+            localStorage.setItem(key, JSON.stringify(tasks)); window.dispatchEvent(new Event("focus"));
+          });
+          await page.waitForFunction(() => document.querySelectorAll(".sch-job.is-complete").length === 2);
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await page.waitForFunction(() => document.querySelectorAll(".sch-job.is-complete").length === 2);
+          await page.evaluate(() => {
+            window.OTP_AUTH.scheduleTasks = async () => { throw new Error("Нет связи с очередью"); };
+            window.dispatchEvent(new Event("focus"));
+          });
+          await page.waitForFunction(() => document.querySelector("#sch-publication").textContent.includes("Нет связи с очередью"));
+          assert.equal(await page.locator(".sch-job.is-complete").count(), 2);
+          console.log("Публикация: очередь, этап, ошибка, частичный результат, готовность, перезагрузка и потеря связи", current.width);
         }
         const style = await page.evaluate(() => {
           const body = getComputedStyle(document.body);

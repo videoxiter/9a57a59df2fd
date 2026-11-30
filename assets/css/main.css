@@ -3410,3 +3410,18 @@ html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important
   .op-home .op-th span:last-child { display: none; }
 }
 .op-home .op-source { display: block; margin-top: 4px; color: var(--op-muted); font-size: .7rem; line-height: 1.4; overflow-wrap: anywhere; }
+
+/* Ход публикации графика: общая палитра кабинета. */
+.sch-publication { margin: 16px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); }
+.sch-publication h4 { margin: 0 0 12px; }
+.sch-job-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin-top: 12px; }
+.sch-job { padding: 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
+.sch-job-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.sch-job p { margin: 8px 0; font-size: 13px; line-height: 1.5; }
+.sch-job small { color: var(--muted); }
+.sch-job progress { width: 100%; height: 9px; margin-top: 12px; accent-color: var(--op-accent, #34b7c9); }
+.sch-job.is-error { border-color: #c74f55; }
+.sch-job.is-complete { border-color: var(--op-accent, #34b7c9); }
+.sch-job-warning { color: var(--text); border-left: 3px solid #c79435; padding-left: 10px; }
+.sch-job-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.sch-job-links a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }

@@ -83,6 +83,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     scheduleGet: async (month) => ({ ok: true, schedule: month === previousMonth && previous ? { cell: previous }
       : month === "2026-12" && currentCell ? { cell: currentCell } : null }),
     scheduleSave: async (_month, cell) => { saved = cell; return { ok: true }; },
+    schedulePublish: async (_month, cell) => { saved = cell; return { ok: true, version: 1 }; },
     pollSummary: async (id) => { summary = id; return { ok: true, list: answers, missing }; },
     vacationsGet: async () => ({ ok: true, list: vacations }),
     flagsGet: async () => ({ ok: true, list: flags }),

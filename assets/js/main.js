@@ -1604,6 +1604,7 @@
       </div>
       <p class="staff-hint">Чтобы продолжить после обновления страницы, выберите месяц и нажмите «Загрузить черновик».
         Восстановится последнее сохранение. Перед обновлением нажимайте «Сохранить черновик».</p>
+      <section id="sch-publication" class="sch-publication" aria-label="Ход публикации графика" aria-live="polite"></section>
       <p class="staff-hint" id="sch-draft-status" role="status" aria-live="polite">Сохранённый черновик ещё не загружен.</p>
       <div class="staff-add" id="sch-auto-options" role="region" aria-labelledby="sch-auto-title" hidden>
         <h4 id="sch-auto-title">Приоритет пожеланий перед автосборкой</h4>
@@ -2375,6 +2376,7 @@
       materializeAssignments();
       return Object.assign({}, payload, { __lines: SCH_LINE_NEED });
     };
+    const publication = window.OTP_PUBLICATION?.mount(box.querySelector("#sch-publication"), A, () => month);
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
       btnSave.disabled = true;
@@ -2387,29 +2389,21 @@
     });
     const btnPub = box.querySelector("#sch-publish"); if (btnPub) btnPub.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
-      const res = await A.scheduleSave(month, packLines(cell), "published", "публикация графика");
-      if (!res || !res.ok) { setMsg("Не удалось опубликовать"); return; }
-      box.querySelector("#sch-draft-status").textContent = `График за ${month} опубликован. Сохранённую версию можно восстановить кнопкой «Загрузить черновик».`;
-      /* задача агенту: перенести опубликованный месяц в data.js и на сайт */
+      btnPub.disabled = true;
+      publication?.database("Сохранение графика в базе и постановка задач…");
       try {
-        const c = D.hrRules && D.hrRules.cloud;
-        if (c && c.url && c.key) {
-          await fetch(`${c.url.replace(/\/$/, "")}/rest/v1/otp_tasks`, {
-            method: "POST",
-            headers: { apikey: c.key, Authorization: "Bearer " + c.key, "Content-Type": "application/json", Prefer: "return=minimal" },
-            body: JSON.stringify([{
-              id: "task-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-              kind: "publish_schedule", payload: { month },
-              requested_by: window.OTP_ACTOR || "Руководитель",
-            }]),
-          });
-          setMsg("Опубликовано в базе. График появится на сайте в течение 5 минут (агент).");
-        } else {
-          setMsg("Опубликовано в базе; автоперенос на сайт недоступен (нет конфигурации облака).");
-        }
-      } catch (e) {
-        setMsg("Опубликовано в базе, но задача на сайт не отправлена.");
-      }
+        const res = await A.schedulePublish(month, packLines(cell));
+        if (!res?.ok) throw new Error(res?.error === "forbidden" ? "Нужен вход руководителя." : "Сервер не подтвердил сохранение графика и постановку задач.");
+        box.querySelector("#sch-draft-status").textContent = `График за ${month} опубликован в базе. Сохранённую версию можно восстановить кнопкой «Загрузить черновик».`;
+        publication?.database(`График опубликован в базе · версия ${res.version}. Опрос закрыт. Задачи сайта и Confluence созданы.`);
+        setMsg("График сохранён. Ход публикации сайта и Confluence показан ниже.");
+        await publication?.refresh();
+      } catch (error) {
+        publication?.database("Сохранение не подтверждено. Обновите статус перед повторной отправкой.");
+        publication?.problem("База данных / постановка задач: " + (window.OTP_PUBLICATION?.errorMessage(error) || error.message));
+        setMsg("Публикация не подтверждена. Проверьте статус ниже; при потере связи обновите статус перед повторной отправкой.");
+        await publication?.refresh();
+      } finally { btnPub.disabled = false; }
     });
     const btnCsv = box.querySelector("#sch-csv"); if (btnCsv) btnCsv.addEventListener("click", () => {
       const days = schMonthDays(month);
@@ -2429,29 +2423,21 @@
       a.remove();
       setMsg("CSV выгружен: grafik-" + month + ".csv");
     });
-    const enqueue = async (kind, note) => {
+    const enqueue = async (kind, button) => {
+      if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите выбранный месяц."); return; }
+      button.disabled = true;
       try {
-        const c = D.hrRules && D.hrRules.cloud;
-        if (!c || !c.url || !c.key) { setMsg("Нет конфигурации облака — задача не отправлена."); return; }
-        await fetch(`${c.url.replace(/\/$/, "")}/rest/v1/otp_tasks`, {
-          method: "POST",
-          headers: { apikey: c.key, Authorization: "Bearer " + c.key, "Content-Type": "application/json", Prefer: "return=minimal" },
-          body: JSON.stringify([{
-            id: "task-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-            kind, payload: { month }, requested_by: window.OTP_ACTOR || "Руководитель",
-          }]),
-        });
-        setMsg(note);
-      } catch (e) {
-        setMsg("Задача не отправлена — проверьте связь.");
-      }
+        const res = await A.scheduleEnqueue(month, kind);
+        if (!res?.ok) throw new Error(res?.error === "not_published" ? "Сначала опубликуйте график в базе кнопкой «Опубликовать»." : "Сервер не подтвердил создание задачи.");
+        setMsg(res.existing ? "Эта задача уже ожидает выполнения. Её статус показан ниже." : "Задача принята. Этапы выполнения и готовые ссылки появятся ниже.");
+        await publication?.refresh();
+      } catch (error) { const message = window.OTP_PUBLICATION?.errorMessage(error) || error.message; publication?.problem("Постановка задачи: " + message); setMsg(message); }
+      finally { button.disabled = false; }
     };
     const btnXlsx = box.querySelector("#sch-xlsx");
-    if (btnXlsx) btnXlsx.addEventListener("click", () => enqueue("export_schedule_xlsx",
-      "XLSX готовится — файл появится в downloads на сайте в течение 5 минут."));
+    if (btnXlsx) btnXlsx.addEventListener("click", () => enqueue("export_schedule_xlsx", btnXlsx));
     const btnConf = box.querySelector("#sch-conf");
-    if (btnConf) btnConf.addEventListener("click", () => enqueue("publish_confluence_schedule",
-      "Страница в Confluence создаётся в течение 5 минут (нужны права на запись)."));
+    if (btnConf) btnConf.addEventListener("click", () => enqueue("publish_confluence_schedule", btnConf));
     render();
     const calendar = await A.profileGet("__schedule_occasions");
     if (calendar?.ok && calendar.payload?.scheduleOccasions) {

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import socket
 import ssl
 import subprocess
@@ -31,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -864,6 +865,7 @@ class App:
         self.pending = None            # {"act": str, "until": float, "label": str}
         self.icon = None
         self.lock = threading.Lock()
+        self._publication_lock = threading.Lock()
         self._alive = True
         self.events = []
         self.norm_sec = ST_NORM_DAY
@@ -1387,6 +1389,7 @@ class App:
     def update_icon(self):
         if not self.icon:
             return
+        self.flush_publication_toasts()
         try:
             self.icon.icon = self.make_icon(self.state["kind"])
             self.icon.title = self.status_line()
@@ -1579,12 +1582,61 @@ class App:
         if not slug or not self.api.token:
             return
         try:
+            notices = self.api.rpc("otp_schedule_notices", {"p_token": self.api.token})
+            if notices and notices.get("ok"):
+                self.accept_schedule_notices(notices.get("list") or [])
+        except Exception as error:
+            log("публикации графика: %r" % (error,))
+        try:
             res = self.api.rpc("otp_profile_get", {"p_token": self.api.token,
                                "p_slug": "__data" if slug == "admin" else slug})
             if res and res.get("ok"):
                 self.schedule_today = schedule_day(res.get("payload"), slug, datetime.now(TZ).date().isoformat())
         except Exception as error:
             log("график: не удалось обновить %r" % (error,))
+
+    def accept_schedule_notices(self, notices):
+        """Одно уведомление за месяц на учётную запись, включая перезапуски."""
+        for notice in notices:
+            month = str(notice.get("month") or "")
+            if not re.fullmatch(r"\d{4}-\d{2}", month):
+                continue
+            key = str(self.api.slug) + "|" + month
+            label = month[5:7] + "." + month[:4]
+            text = "График на " + label + " опубликован"
+            with self._publication_lock:
+                seen = list(self.cfg.get("published_notified") or [])
+                poll = self.cfg.get("pollOpen") or {}
+                cleared = isinstance(poll, dict) and poll.get("month") == month
+                if cleared:
+                    self.cfg["pollOpen"] = None
+                fresh = key not in seen
+                if fresh:
+                    seen.append(key)
+                    self.cfg["published_notified"] = seen[-48:]
+                    self.cfg.setdefault("publication_toasts", {})[key] = text
+                if fresh or cleared:
+                    save_config(self.cfg)
+            if fresh:
+                self.push_feed(text)
+            if fresh or cleared:
+                self.update_icon()
+
+    def flush_publication_toasts(self):
+        if not self.icon:
+            return
+        with self._publication_lock:
+            pending = self.cfg.get("publication_toasts") or {}
+            own = {key: text for key, text in pending.items() if key.startswith(str(self.api.slug) + "|")}
+            if not own:
+                return
+            self.cfg["publication_toasts"] = {key: text for key, text in pending.items() if key not in own}
+            save_config(self.cfg)
+        for text in own.values():
+            try:
+                self.icon.notify(text, "ОТП: график опубликован")
+            except Exception:
+                pass  # Запись в ленте сохранена, повторных уведомлений не отправляем.
 
     def planned_state(self, state):
         day = getattr(self, "schedule_today", None)
@@ -2233,6 +2285,8 @@ class App:
             return []
         old = self.cfg.get("content") or None
         changed = content_diff(old, new)
+        if str(self.api.slug) + "|" + str(new.get("schedule_month")) in (self.cfg.get("published_notified") or []):
+            changed = [item for item in changed if item != "график"]
         self.cfg["content"] = new
         try:
             save_config(self.cfg)      # снимок лежит в конфиге, обновление его не стирает
@@ -2274,7 +2328,8 @@ class App:
         poll = res["poll"]
         ans = res.get("answers")
         answered = bool(ans and isinstance(ans, dict) and ans)
-        if answered:
+        published = str(self.api.slug) + "|" + str(poll.get("month")) in (self.cfg.get("published_notified") or [])
+        if answered or poll.get("status", "open") != "open" or published:
             if self.cfg.get("pollOpen"):
                 self.cfg["pollOpen"] = None
                 try:
