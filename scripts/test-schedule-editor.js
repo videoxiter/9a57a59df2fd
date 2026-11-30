@@ -28,7 +28,7 @@ function element() {
   };
 }
 
-async function setup({ answers = [], previous = null, imported = {}, vacations = [], flags = [], occasions = {}, missing = [] } = {}) {
+async function setup({ answers = [], previous = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [] } = {}) {
   const ids = new Map();
   const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
   const select = (id) => {
@@ -50,7 +50,7 @@ async function setup({ answers = [], previous = null, imported = {}, vacations =
   const auth = {
     token: () => "test-admin",
     staffList: async () => [],
-    scheduleGet: async (month) => ({ ok: true, schedule: month === "2026-11" && previous ? { cell: previous } : null }),
+    scheduleGet: async (month) => ({ ok: true, schedule: month === previousMonth && previous ? { cell: previous } : null }),
     scheduleSave: async (_month, cell) => { saved = cell; return { ok: true }; },
     pollSummary: async (id) => { summary = id; return { ok: true, list: answers, missing }; },
     vacationsGet: async () => ({ ok: true, list: vacations }),
@@ -71,7 +71,8 @@ async function setup({ answers = [], previous = null, imported = {}, vacations =
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
-    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks }));", context);
+    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays }));", context);
+  select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
   const auto = async () => { await click("sch-auto"); await click("sch-save"); return saved; };
   return { auto, click, select, testCell, saved: () => saved, summary: () => summary, ...exposed };
@@ -84,7 +85,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
 (async () => {
   const dated = [5, 6, 12, 13, 19];
   const { auto, click, select, summary, schDayLines, schTotals, schWorkingWeeks, testCell, saved } = await setup({
-    previous: { "profile-frolov": { 30: "3" }, zavyalov: { 30: "1" } },
+    previous: { "profile-frolov": { 30: "3" }, eliseev: { 30: "3" }, zavyalov: { 30: "1" } },
     answers: [
       answer("pestovsky", { off_dates: [2] }),
       answer("agarov", { weekend_dates: [5], weekend_times: { 5: "05:00" } }),
@@ -100,6 +101,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   const plan = await auto();
   assert.equal(at(plan, "frolov", 1), "2");
   assert.ok(!["1", "3"].includes(at(plan, "frolov", 4)));
+  for (const day of [1,2,3,4]) assert.equal(at(plan, "eliseev", day), "3");
   assert.equal(at(plan, "pestovsky", 2), "X");
   assert.equal(at(plan, "pestovsky", 3), "О");
   assert.equal(at(plan, "yuryev", 2), "2");
@@ -109,7 +111,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(plan, "another", 28), "3");
   assert.equal(at(plan, "bolgov", 5), "II");
   assert.equal(at(plan, "another", 31), "III");
-  assert.equal(dated.filter((d) => ["I", "II"].includes(at(plan, "bolgov", d))).length, 5);
+  assert.ok(!["I", "II"].includes(at(plan, "bolgov", 6)));
+  assert.equal(dated.filter((d) => ["I", "II"].includes(at(plan, "bolgov", d))).length, 3);
   assert.ok(Object.values(plan["profile-zavyalov"]).every((v) => ["В", "1", "I"].includes(v)));
   for (const slug of ["frolov", "bolgov"]) {
     assert.ok(Object.values(plan["profile-" + slug]).every((v) => !["1", "3", "Т"].includes(v)));
@@ -123,6 +126,19 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   for (const d of [1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 21, 22, 23, 25, 28, 29, 30]) {
     assert.equal(shiftsOn(plan, d, "1"), 1, `смена 1, ${d}`);
     assert.ok(shiftsOn(plan, d, "3") >= 1, `смена 3, ${d}`);
+  }
+  for (const [slug, row] of Object.entries(plan)) {
+    for (const day of [1,2,3,4,7,8,9,10,11,14,15,16,17,18,21,22,23,25,28,29,30]) {
+      assert.ok(!["В", "I", "II", "III"].includes(row[day]), `${slug}: будний день ${day}`);
+    }
+    for (let day=2; day<=31; day++) {
+      assert.ok(!(["I","II","III"].includes(row[day]) && ["I","II","III"].includes(row[day-1])),
+        `${slug}: соседние выходные смены ${day-1} и ${day}`);
+    }
+  }
+  for (const week of [[1,2,3,4],[7,8,9,10,11],[14,15,16,17,18],[21,22,23,25],[28,29,30]]) {
+    const teams = week.map((day) => Object.keys(plan).filter((slug) => plan[slug][day] === "3").join(","));
+    assert.ok(teams.every((team) => team === teams[0]), "3-я смена должна сохранять состав недели");
   }
   assert.equal(shiftsOn(plan, 24, "1"), 0);
   assert.match(select("#sch-wrap").html, /sch-weekday">вт/);
@@ -176,5 +192,15 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(shiftsOn(fallback, 28, "3"), 1);
   assert.match(forced.select("#sch-report").html, /28-е: смена «1» — назначен на замену/);
   assert.match(forced.select("#sch-report").html, /28-е: 3-я смена — назначен без пожелания/);
+  const boundary = await setup({
+    targetMonth: "2026-02", previousMonth: "2026-01", previous: { bolgov: { 31: "I" } },
+    answers: [answer("bolgov", { weekend_dates: [1], weekend_time: "05:00" })],
+  });
+  const february = await boundary.auto();
+  assert.ok(!["I","II","III"].includes(at(february, "bolgov", 1)));
+  assert.ok(boundary.schMonthDays("2026-01").find((d) => d.d === 9).holiday);
+  assert.ok(boundary.schMonthDays("2026-03").find((d) => d.d === 9).holiday);
+  assert.ok(boundary.schMonthDays("2026-05").find((d) => d.d === 11).holiday);
+  assert.ok(boundary.schMonthDays("2027-02").find((d) => d.d === 22).holiday);
   console.log("Автосборка, декабрьские смены, замены, пожелания и отметки календаря проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

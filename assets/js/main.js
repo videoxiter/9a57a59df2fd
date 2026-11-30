@@ -1517,7 +1517,12 @@
     else SCH_LINE_NEED[scope][line] = obj;
   }
 
-  const SCH_FIXED_HOLIDAYS = ["01-01", "01-02", "01-07", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04", "12-31"];
+  const SCH_FIXED_HOLIDAYS = ["01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04"];
+  /* Переносы по производственному календарю РФ, https://www.cbr.ru/other/holidays/ */
+  const SCH_TRANSFERRED_DAYS = {
+    2026: ["01-09", "03-09", "05-11", "12-31"],
+    2027: ["02-22", "05-03", "05-10", "06-14", "11-05", "12-31"],
+  };
   const SCH_NO_SHIFTS = ["01-01", "01-02", "03-08"];
 
   function schMonthDays(month) {
@@ -1529,7 +1534,7 @@
       const mmdd = String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
       out.push({
         d, wd: dt.getDay(),
-        holiday: SCH_FIXED_HOLIDAYS.includes(mmdd),
+        holiday: SCH_FIXED_HOLIDAYS.includes(mmdd) || (SCH_TRANSFERRED_DAYS[y] || []).includes(mmdd),
         noShifts: SCH_NO_SHIFTS.includes(mmdd),
       });
     }
@@ -1862,10 +1867,10 @@
       const load = new Map();
       const lastShift = new Map();
       const weekendUsed = new Map();
+      const lastWeekend = new Map();
+      const weeklyThird = new Map();
       const shiftHistory = new Map();
-      const weekShifts = new Map();
       const carried = new Map();
-      const weekMax = 5;
       const increment = (map, slug) => map.set(slug, (map.get(slug) || 0) + 1);
       const nightOnly = (e) => schInLine(["zavyalov"], e);
       const dayOnly = (e) => schInLine(["frolov", "bolgov"], e);
@@ -1882,9 +1887,9 @@
           const sym = String((row ? row[day.d] : imported?.[day.d]?.sym) || "");
           const sameWeek = day.d > previousDays.length - overlap;
           if (SCH_SHIFT_CODES.has(sym)) recordShift(e, sym);
+          if (["I", "II", "III", "2Р", "3Р"].includes(sym)) lastWeekend.set(e.slug, day.d - previousDays.length);
           if (SCH_SHIFT_CODES.has(sym) || sym === "Д") increment(consec, e.slug);
           else consec.set(e.slug, 0);
-          if (sameWeek && SCH_SHIFT_CODES.has(sym)) increment(weekShifts, e.slug);
           if (sameWeek && day.wd >= 1 && day.wd <= 5 && !day.holiday && ["1", "2", "3"].includes(sym)) {
             carried.set(e.slug, sym);
           }
@@ -1902,6 +1907,7 @@
         put(e.slug, day.d, shift);
         increment(load, e.slug);
         recordShift(e, shift);
+        if (["I", "II", "III"].includes(shift)) lastWeekend.set(e.slug, day.d);
         lastShift.set(e.slug, day.d);
       };
       const byLoad = (a, b) => (load.get(a.slug) || 0) - (load.get(b.slug) || 0)
@@ -1913,7 +1919,6 @@
       const l0Q = ["frolov", "bolgov"];
 
       for (const day of days) {
-        if (day.wd === 1) weekShifts.clear();
         const noShifts = day.noShifts || flagOf(day.d) === "holiday";
         const dec31 = selected.endsWith("-12") && day.d === 31;
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
@@ -1923,10 +1928,11 @@
         }
         const available = (e) => get(e.slug, day.d) === "В" && hasRoom(e);
 
-        if (!noShifts && (dec31 || (!day.holiday && weekend))) {
+        if (!noShifts && weekend) {
           const slots = [["05:00", "I"], ["08:00", "II"]];
           if (dec31) slots.push(["10:00", "III"]);
-          const slotCandidates = (shift) => emps.filter((e) => available(e) && (shift === "I" || !nightOnly(e))).sort(byShift(shift));
+          const slotCandidates = (shift) => emps.filter((e) => available(e)
+            && lastWeekend.get(e.slug) !== day.d - 1 && (shift === "I" || !nightOnly(e))).sort(byShift(shift));
           const open = [];
           for (const [time, shift] of slots) {
             const volunteer = slotCandidates(shift).find((e) => {
@@ -1958,7 +1964,7 @@
             }
           }
         } else if (!noShifts && !weekend) {
-          const eligible = (e) => available(e) && (weekShifts.get(e.slug) || 0) < weekMax;
+          const eligible = (e) => available(e);
           const eligibleDay = (e) => eligible(e) && !nightOnly(e);
           const needFor = (line) => schNeedFor(line.line, selected, day.d, line.need);
           const whoFor = (line) => schWhoFor(line.line, selected, day.d);
@@ -1966,9 +1972,23 @@
           const wantThird = (e) => !dayOnly(e) && !answer(e).third_none && ((transition && carried.get(e.slug) === "3")
             || (answer(e).third_weeks || []).map(Number).includes(weekStart));
           const line22 = SCH_LINES.find((line) => line.line === "L2.2");
+          const reserved22 = (date) => line22.who.map((slug) => emps.find((e) => schInLine([slug], e)
+            && !onVacation(e, date) && !offDay(e, date))).find(Boolean);
+          if (!weeklyThird.has(weekStart)) {
+            const workdays = days.filter((x) => x.d >= day.d && x.d < weekStart + 7
+              && x.wd >= 1 && x.wd <= 5 && !x.holiday && !x.noShifts && flagOf(x.d) !== "holiday");
+            const canThird = (e, date) => !onVacation(e, date) && !offDay(e, date) && reserved22(date) !== e;
+            const candidates = emps.filter((e) => !dayOnly(e) && !nightOnly(e))
+              .sort((a, b) => workdays.filter((x) => canThird(b, x.d)).length - workdays.filter((x) => canThird(a, x.d)).length
+                || Number(transition && carried.get(b.slug) === "3") - Number(transition && carried.get(a.slug) === "3")
+                || Number(wantThird(b)) - Number(wantThird(a)) || byShift("3")(a, b));
+            const need = Math.max(1, ...workdays.map((x) => schNeedFor("L1.2 (3-я смена)", selected, x.d, 1)));
+            weeklyThird.set(weekStart, candidates.filter((e) => workdays.some((x) => canThird(e, x.d))).slice(0, need));
+          }
+          const thirdTeam = weeklyThird.get(weekStart);
           const line22Candidates = line22.who.map((key) => emps.find((e) => schInLine([key], e) && eligibleDay(e))).filter(Boolean);
           for (const e of line22Candidates.slice(0, needFor(line22))) assign(e, day, "2");
-          const firstCandidates = emps.filter((e) => eligible(e) && !dayOnly(e)).sort(byShift("1"));
+          const firstCandidates = emps.filter((e) => eligible(e) && !dayOnly(e) && !thirdTeam.includes(e)).sort(byShift("1"));
           const firstRegular = firstCandidates.find((e) => transition && carried.get(e.slug) === "1")
             || firstCandidates.find(nightOnly);
           const first = firstRegular || firstCandidates.find((e) => !wantThird(e)) || firstCandidates[0];
@@ -1979,26 +1999,25 @@
             report.push(`${day.d}-е: смена «1» — нет доступного сотрудника`);
           }
 
-          if (transition) {
-            for (const e of emps.filter((e) => carried.get(e.slug) === "3" && eligibleDay(e) && wantThird(e))) {
-              assign(e, day, "3");
-            }
+          let thirdCount = 0;
+          for (const e of thirdTeam.filter(eligibleDay)) {
+            assign(e, day, "3");
+            thirdCount++;
+            if (!wantThird(e)) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(e.slug)} (на рабочую неделю)`);
           }
-          let thirdCount = emps.filter((e) => get(e.slug, day.d) === "3").length;
-          if (thirdCount < 1) {
+          if (thirdCount < thirdTeam.length) {
             const candidates = emps.filter((e) => eligibleDay(e) && !dayOnly(e)).sort(byShift("3"));
-            const volunteer = candidates.find(wantThird);
-            const third = volunteer || candidates[0];
-            if (third) {
+            for (const third of candidates.slice(0, thirdTeam.length - thirdCount)) {
               assign(third, day, "3");
               thirdCount++;
-              if (!volunteer) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(third.slug)}`);
+              report.push(`${day.d}-е: 3-я смена — замена отсутствующего сотрудника недели: ${fio(third.slug)}`);
             }
           }
 
           if (transition) {
             for (const e of emps.filter((e) => carried.get(e.slug) === "2" && eligibleDay(e))) assign(e, day, "2");
           }
+          for (const e of emps.filter(eligibleDay)) assign(e, day, "2");
           const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor, eligibleDay,
             (e) => assign(e, day, "2"), byLoad);
           for (const line of SCH_LINES.filter((x) => x.shift === "2")) {
@@ -2006,9 +2025,8 @@
             if (count < needFor(line)) report.push(`${day.d}-е: ${line.line} — недобор (${count} из ${needFor(line)})`);
           }
 
-          for (const e of emps.filter((e) => eligibleDay(e) && wantThird(e)).sort(byShift("3")).slice(0, Math.max(0, 2 - thirdCount))) {
-            assign(e, day, "3");
-            thirdCount++;
+          for (const e of emps.filter((e) => get(e.slug, day.d) === "В")) {
+            report.push(`${day.d}-е: ${fio(e.slug)} — будничная смена не назначена из-за ограничения смен подряд или доступных типов смен`);
           }
           if (!thirdCount) {
             report.push(`${day.d}-е: L1.2 — нет доступного сотрудника на 3-ю смену`);
@@ -2020,7 +2038,6 @@
         for (const e of emps) {
           if (SCH_SHIFT_CODES.has(get(e.slug, day.d))) {
             increment(consec, e.slug);
-            increment(weekShifts, e.slug);
           } else {
             consec.set(e.slug, 0);
           }
