@@ -111,6 +111,51 @@ async function run() {
           await page.locator("#sch-auto").click();
           await page.locator("#sch-wish-priority").waitFor();
         }
+        if (process.env.OTP_QA_LIVE === "1" && /\/(graph|start)\/index.html$/.test(current.file)) {
+          for (const off of [false, true, false]) {
+            await page.evaluate(async off => {
+              const payload = structuredClone(window.OTP_EMP);
+              const date = window.OTP_CALENDAR.today();
+              const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+              const fio = payload.schedule.fio || payload.employee.fullName;
+              payload.schedule.vacations = {};
+              const data = payload.schedule.months[month] ||= { shifts: {}, lines: {} };
+              (data.shifts[fio] ||= {})[date.getDate()] = off
+                ? { sym: "В", kind: "off", title: "Выходной (отгул за выходную смену)" }
+                : { sym: "Т", kind: "duty", title: "Дежурство «Тания»", time: "09:00–18:00" };
+              window.OTP_AUTH.profileGet = async () => ({ ok: true, payload });
+              await window.OTP_LIVE_SCHEDULE.refresh(true);
+            }, off);
+            if (current.file.endsWith("/start/index.html")) {
+              await page.waitForFunction(off => document.querySelector("#st-shift").textContent.includes(off ? "Выходной (отгул" : "Тания"), off);
+              assert.equal(await page.locator('[data-act="start"]').isDisabled(), off);
+            } else {
+              await page.waitForFunction(off => [...document.querySelectorAll(".gd-shift-t")].some(el => el.textContent.includes(off ? "Выходной (отгул" : "Тания")), off);
+            }
+          }
+          if (current.file.endsWith("/start/index.html")) {
+            await page.evaluate(() => {
+              const date = window.OTP_CALENDAR.today();
+              const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+              const event = { id: "qa-live-start", empSlug: window.OTP_EMP.employee.slug || window.OTP_EMP.employee.id,
+                type: "shift_start", day, at: new Date(Date.now() - 600000).toISOString() };
+              window.OTP_AUTH.api = async (_slug, path) => path.startsWith("otp_time_events") ? [event] : [];
+              window.dispatchEvent(new Event("focus"));
+            });
+            await page.waitForFunction(() => !document.querySelector('[data-act="stop"]').disabled);
+            await page.evaluate(async () => {
+              const payload = structuredClone(window.OTP_EMP);
+              const date = window.OTP_CALENDAR.today();
+              const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+              payload.schedule.months[month].shifts[payload.schedule.fio || payload.employee.fullName][date.getDate()] =
+                { sym: "В", kind: "off", title: "Выходной (отгул за выходную смену)", approvedDayoff: true };
+              window.OTP_AUTH.profileGet = async () => ({ ok: true, payload });
+              await window.OTP_LIVE_SCHEDULE.refresh(true);
+            });
+            assert.equal(await page.locator('[data-act="start"]').isDisabled(), true);
+            assert.equal(await page.locator('[data-act="stop"]').isDisabled(), false);
+          }
+        }
         const style = await page.evaluate(() => {
           const body = getComputedStyle(document.body);
           const selects = [...document.querySelectorAll("select")].map(select => {

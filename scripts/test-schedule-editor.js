@@ -30,10 +30,14 @@ const lineContext = {
     "L1.1": { title: "Ручное назначение", labels: ["05.12 - 05.12"], weeks: [["Тест"]] },
   } } } },
   isoOf: () => "2026-12",
+  shiftOn: () => null,
   samePerson: (left, right) => left === right,
 };
 vm.runInNewContext(profileSource.slice(lineStart, lineEnd), lineContext);
 assert.equal(lineContext.lineOn("Тест", new Date(2026, 11, 5)).id, "L1.1");
+lineContext.shiftOn = () => ({ approvedDayoff: true });
+assert.equal(lineContext.lineOn("Тест", new Date(2026, 11, 5)), null);
+lineContext.shiftOn = () => null;
 lineContext.SCHED.months["2026-12"].lines["L1.1"].labels = ["01.12 - 06.12"];
 assert.equal(lineContext.lineOn("Тест", new Date(2026, 11, 5)), null);
 
@@ -212,9 +216,10 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.ok(lines.get("L1.1").every((e) => !lines.get("L2.1").includes(e)));
   assert.equal(resolveLines(roster.slice(1)).get("L2.2")[0].slug, "yuryev");
   const counts = schTotals(["1", "2", "3", "I", "II", "III", "2Р", "3Р", "В", "Т"]);
-  assert.equal(counts.total, 8);
-  assert.equal(counts.weekday, 3);
+  assert.equal(counts.total, 9);
+  assert.equal(counts.weekday, 4);
   assert.equal(counts.weekend, 5);
+  assert.equal(schTotals(["Т", "Ср", "Д", "К", "С", "Я", "У", "О", "В", "Б", "X", "Х", "НВ", ""]).total, 7);
   assert.equal(schWorkingWeeks("2026-12")[0].days.join(","), "1,2,3,4");
   assert.equal(schWorkingWeeks("2026-12").slice(-1)[0].days.join(","), "28,29,30,31");
   const oldWeekend = at(plan, "agarov", 12);

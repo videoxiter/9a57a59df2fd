@@ -55,7 +55,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261130-legend";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261130-manual";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261130-live";
       document.body.appendChild(profile);
     };
     s.onerror = function () { fail("Не удалось загрузить календарь.", true); };
@@ -80,7 +80,11 @@
     A.profileGet(slug).then(function (res) {
       if (res && res.ok && res.payload) {
         window.OTP_EMP = res.payload;
-        loadProfileJs();
+        var live = document.createElement("script");
+        live.src = PREFIX + "assets/js/live-schedule.js?v=20261130-live";
+        live.onload = loadProfileJs;
+        live.onerror = function () { fail("Не удалось загрузить актуальный график.", true); };
+        document.body.appendChild(live);
         return;
       }
       if (res && res.error === "auth") { showGate(); return; }

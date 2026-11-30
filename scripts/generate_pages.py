@@ -129,7 +129,7 @@ __SECNAV__
   <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__&events=20261130&manual=20261130"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__&events=20261130&live=20261130"></script>
 </body>
 </html>
 """

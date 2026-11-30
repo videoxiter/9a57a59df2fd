@@ -320,6 +320,7 @@
      например L0 + L3). Если на этой неделе его в линиях нет — берём ближайшую неделю,
      где он есть, и помечаем её датой начала. */
   function linesOf(fio, dt) {
+    if (shiftOf(fio, dt)?.approvedDayoff) return [];
     const m = monthOf(dt);
     if (!m || !m.lines) return [];
     const d0 = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
@@ -371,7 +372,7 @@
     const leave = list.find((r) => r.type === "leave");
     const dayoff = list.find((r) => r.type === "dayoff");
     if (leave) return { kind: "leave", text: `Увольнительная ${leave.from || ""}${leave.to ? "–" + leave.to : ""}`.trim(), hours: leave.hours };
-    if (dayoff) return { kind: "dayoff", text: dayoff.date2 ? `Отгул за выходную смену ${dayoff.date2.slice(8, 10)}.${dayoff.date2.slice(5, 7)}` : "Отгул" };
+    if (dayoff) return { kind: "dayoff", text: dayoff.date2 ? `Выходной · отгул за выходную смену ${dayoff.date2.slice(8, 10)}.${dayoff.date2.slice(5, 7)}` : "Отгул" };
     const vac = vacationOf(emp.fullName, dt);
     if (vac) {
       const to = new Date(vac.to + "T00:00:00");
@@ -380,7 +381,7 @@
     const sh = shiftOf(emp.fullName, dt);
     if (!sh) return null;
     const lns = linesOf(emp.fullName, dt);
-    const work = ["shift", "weekend", "duty", "extra"].includes(sh.kind);
+    const work = ["shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"].includes(sh.kind);
     if (!work) return { kind: "off", text: sh.kind === "dayoff" ? sh.title : "Выходной" };
     return { kind: "shift", text: [lineLabel(lns), sh.title, sh.time || ""].filter(Boolean).join(" · "), sym: sh.sym };
   }
@@ -568,11 +569,10 @@
     const S = D.schedule;
     const today = new Date();
     const iso = isoOf(today);
-    const month = S.months[iso] || (S.months[Object.keys(S.months)[0]] || null);
-    const isoKey = S.months[iso] ? iso : Object.keys(S.months)[0];
-    const isWork = (sh) => sh && ["shift", "weekend", "duty", "extra"].includes(sh.kind);
+    const isWork = (sh) => sh && ["shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"].includes(sh.kind);
     const timeRank = (sh) => { const h = sh && sh.time ? parseInt(String(sh.time).slice(0, 2), 10) : NaN; return Number.isFinite(h) ? h : 9; };
     const dayList = (dt) => {
+      const month = monthOf(dt);
       const out = [];
       for (const [fio, days] of Object.entries((month && month.shifts) || {})) {
         const person = bySurname(fio);
@@ -636,6 +636,7 @@
       if (chk) chk.addEventListener("change", () => { showPast = chk.checked; renderDuty(); });
     };
     renderDuty();
+    window.addEventListener("otp:schedule", renderDuty);
   }
 
   /* P1.3: индикатор синхронизации дашборда. Объявлен ДО первого вызова
@@ -712,6 +713,7 @@
   }
 
   /* ---------- «Сейчас на смене»: статусы по событиям «Стартовой» ---------- */
+  window.addEventListener("otp:schedule", () => { renderNowBoard(); hydrateHours(); });
   async function renderNowBoard() {
     const box = $("#now-board");
     if (!box) return;
@@ -824,7 +826,7 @@
       if (v) return { kind: "vacation", label: `в отпуске до ${String(v.to).split("-").reverse().join(".")}`, icon: "ph-airplane", since: null, sec: 0 };
       const rs = reqOf(emp.slug);
       const dayoff = rs.find((r) => r.type === "dayoff");
-      if (dayoff) return { kind: "dayoff", label: "отгул за выходную смену", icon: "ph-calendar-minus", since: null, sec: 0 };
+      if (dayoff) return { kind: "dayoff", label: "выходной · отгул за выходную смену", icon: "ph-calendar-minus", since: null, sec: 0 };
       const leave = rs.find((r) => r.type === "leave");
       if (leave) {
         const a = hhmmToMin(leave.from), b = hhmmToMin(leave.to);
@@ -1418,7 +1420,8 @@
   const schWeekendTime = (answer, day) => answer.weekend_times?.[day] || answer.weekend_time || "05:00";
   function schTotals(symbols) {
     const weekend = symbols.filter((s) => ["I", "II", "III", "2Р", "3Р"].includes(s)).length;
-    const weekday = symbols.filter((s) => ["1", "2", "3"].includes(s)).length;
+    const total = symbols.filter((s) => s && !["О", "В", "Б", "X", "Х", "НВ"].includes(s)).length;
+    const weekday = total - weekend;
     return { total: weekday + weekend, weekday, weekend };
   }
   function schWorkingWeeks(month) {

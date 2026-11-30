@@ -868,6 +868,7 @@ function robotMenuHtml() {
   const SCHED = (D && D.schedule) || { months: {} };
   const ME_SLUG = emp.slug || emp.id;
   if (emp.canManage) window.OTP_ACTOR = emp.fullName;
+  const isMine = (r) => [emp.slug, emp.id, window.OTP_BOOT?.slug].filter(Boolean).includes(r.empSlug);
   const ME_FIO = (SCHED && SCHED.fio) || emp.fullName;
   const WD = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
   const WD_SHORT = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
@@ -904,6 +905,7 @@ function robotMenuHtml() {
     return days ? days[String(dt.getDate())] || null : null;
   }
   function lineOn(fio, dt) {
+    if (shiftOn(fio, dt)?.approvedDayoff) return null;
     const weekend = dt.getDay() === 0 || dt.getDay() === 6;
     const M = SCHED && SCHED.months && SCHED.months[isoOf(dt)];
     if (!M || !M.lines) return null;
@@ -937,7 +939,7 @@ function robotMenuHtml() {
     const cls = `gs-sym k-${sh.kind}`;
     return `<span class="${cls}" title="${sh.title}${sh.time ? " · " + sh.time : ""}">${sh.sym}</span>`;
   };
-  const isWork = (sh) => !!sh && ["shift", "weekend", "duty", "extra"].includes(sh.kind);
+  const isWork = (sh) => !!sh && ["shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"].includes(sh.kind);
 
   function vacationList(year) {
     const v = (SCHED && SCHED.vacations && SCHED.vacations[String(year)]) || null;
@@ -984,7 +986,7 @@ function robotMenuHtml() {
   function myRequests() {
     // показываем и отменённые — сотрудник должен видеть, что заявку сняли (и почему)
     const key = (r) => `${r.date || ""} ${r.type === "dayoff" ? "00:00" : (r.from || "00:00")}`;
-    return loadReqs().filter((r) => r.empSlug === ME_SLUG)
+    return loadReqs().filter(isMine)
       .sort((a, b) => key(b).localeCompare(key(a)));   // сверху — поздние даты, ниже — ранние
   }
   const HR_RULES = (D && D.hrRules) || { leaveMaxHours: 4, queueFromLvl: 2 };
@@ -1478,7 +1480,8 @@ function robotMenuHtml() {
     renderPanel();
     renderVac();
     renderHours();
-    syncReqs().then((s) => { if (s.online) renderHours(); });
+    syncReqs().then((s) => { if (s.online) { renderHours(); renderPanel(); } });
+    window.addEventListener("otp:schedule", () => { renderPanel(); renderVac(); renderHours(); });
   }
 
   /* ---------- рендер раздела ---------- */
@@ -2310,15 +2313,13 @@ function robotMenuHtml() {
   }
   /* день: выходной / отпуск / увольнительная / отгул / рабочая смена */
   function stDayKind(date, shiftInfo) {
-    const day = stIsoDate(date);
-    const reqs = loadReqs().filter((r) => r.status === "approved" && r.date === day);
     // Увольнительная — не «нерабочий день»: она просто ставит время на паузу
     // в свой интервал (см. stLeaveWins), кнопки остаются доступными.
-    if (reqs.some((r) => r.type === "dayoff")) return { kind: "dayoff", title: "Отгул за выходную смену", icon: "ph-calendar-minus" };
+
     if (shiftInfo && shiftInfo.vacation) return { kind: "vacation", title: "Отпуск", icon: "ph-airplane-tilt" };
     const sh = shiftInfo && shiftInfo.sh;
     if (!sh) return { kind: "off", title: "Вне графика", icon: "ph-moon" };
-    if (["shift", "weekend", "duty", "extra"].includes(sh.kind)) return { kind: "work", title: sh.title || "Смена", icon: "ph-briefcase", sh };
+    if (["shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"].includes(sh.kind)) return { kind: "work", title: sh.title || "Смена", icon: "ph-briefcase", sh };
     return { kind: "off", title: sh.title || "Выходной", icon: "ph-moon" };
   }
   function sectionStart() {
@@ -2484,9 +2485,9 @@ function robotMenuHtml() {
 
     const today = stIsoDate(new Date());
     const now = new Date(`${today}T12:00:00`);
-    const shiftInfo = stShift(now);
-    const dayKind = stDayKind(now, shiftInfo);
-    const isWorkDay = dayKind.kind === "work";
+    let shiftInfo = stShift(now);
+    let dayKind = stDayKind(now, shiftInfo);
+    let isWorkDay = dayKind.kind === "work";
     // окна увольнительных на сегодня: в них рабочее время автоматически на паузе
     let leaveWins = stLeaveWins(loadReqs().filter((r) => r.date === today)).get(`${ME_SLUG}|${today}`) || [];
     const winsNow = () => leaveWins;
@@ -2549,9 +2550,10 @@ function robotMenuHtml() {
     };
 
     /* шапка: смена, линия, перерывы, обед */
-    if (shiftEl) {
+    const renderShift = () => {
+      if (!shiftEl) return;
       const sh = dayKind.sh || (shiftInfo && shiftInfo.sh) || null;
-      const lines = (shiftInfo && shiftInfo.lines) || [];
+      const lines = isWorkDay && shiftInfo ? shiftInfo.lines || [] : [];
       const ln = lines.map((l) => `${l.id}${l.title ? " · " + l.title : ""}`).join(", ");
       shiftEl.innerHTML = `
         <div class="st-sh">
@@ -2563,12 +2565,20 @@ function robotMenuHtml() {
           ${sh.breaks && sh.breaks.length ? `<span><i class="ph-bold ph-coffee"></i> перерывы: ${sh.breaks.map(escHtml).join(", ")}</span>` : ""}
           ${sh.lunch ? `<span><i class="ph-bold ph-fork-knife"></i> обед: ${escHtml(sh.lunch)}</span>` : ""}
         </div>` : ""}`;
-    }
+    };
+    renderShift();
+    window.addEventListener("otp:schedule", () => {
+      shiftInfo = stShift(now);
+      dayKind = stDayKind(now, shiftInfo);
+      isWorkDay = dayKind.kind === "work";
+      if (!isWorkDay && pending?.act === "start") pending = null;
+      renderShift(); render();
+    });
 
     /* Секундный тик НЕ перерисовывает кнопки и поле причины — иначе слетает курсор.
        Перестраиваем DOM только при изменении состояния (клик/загрузка событий). */
     const noteHtml = (sec) => !isWorkDay
-      ? `<i class="ph-bold ph-info"></i> ${escHtml(dayKind.title)} — рабочие кнопки в этот день не активны.`
+      ? `<i class="ph-bold ph-info"></i> ${escHtml(dayKind.title)} — начало новой смены недоступно.`
       : stMissing()
         ? `<i class="ph-bold ph-warning"></i> Учёт ещё не подключён: выполните <b>scripts/supabase_time.sql</b> в Supabase. Пока время считается только в этом браузере.`
         : sec >= ST_NORM_SEC
@@ -2606,14 +2616,14 @@ function robotMenuHtml() {
     const render = () => {
       const st = stCalc(events, Date.now(), winsNow());
       const working = st.started && !st.stopped;
-      const canAct = isWorkDay && !st.stopped;
+      const canAct = (isWorkDay || working) && !st.stopped;
       const lwNowActive = winsNow().find((w) => Date.now() >= w.from && Date.now() < w.to);
       if (barEl) barEl.style.width = (Math.min(1, st.sec / ST_NORM_SEC) * 100).toFixed(1) + "%";
 
       /* статус и иконка */
       let icon = "ph-hourglass", text = "", cls = "";
       const lwNow = winsNow().find((w) => Date.now() >= w.from && Date.now() < w.to);
-      if (!isWorkDay) { icon = dayKind.icon; text = dayKind.title; cls = "off"; }
+      if (!isWorkDay && !working) { icon = dayKind.icon; text = dayKind.title; cls = "off"; }
       else if (st.stopped) { icon = "ph-check-circle"; text = "Смена завершена"; cls = "done"; }
       else if (st.active) {
         const slot = ST_SLOTS.find((s) => s.slot === st.active.slot);
@@ -2654,7 +2664,7 @@ function robotMenuHtml() {
       const buttons = [];
       buttons.push(btn({
         act: "start", icon: "ph-play", label: startedUsed ? "Начало смены" : "Начало смены",
-        disabled: !canAct || startedUsed, used: startedUsed,
+        disabled: !isWorkDay || !canAct || startedUsed, used: startedUsed,
       }));
       for (const s of ST_SLOTS) {
         const isActive = st.active && st.active.slot === s.slot && st.active.type === "break_start";
@@ -2709,6 +2719,10 @@ function robotMenuHtml() {
        extra передаётся из окна отсчёта: для отсутствия — выбранная причина
        (форма к моменту срабатывания уже перерисована, DOM читать нельзя). */
     const execute = async (act, extra) => {
+      if (act === "start") {
+        await window.OTP_LIVE_SCHEDULE?.refresh(true);
+        if (!isWorkDay) { render(); return; }
+      }
       const st = stCalc(events, Date.now(), winsNow());
       const at = new Date().toISOString();
       const base = { id: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), empSlug: ME_SLUG, empName: emp.fullName, day: today };
@@ -3330,7 +3344,7 @@ function robotMenuHtml() {
           const v = (vacAll[e.fullName] || []).find((x) => day >= x.from && day <= x.to);
           if (v) return { kind: "vacation", label: `в отпуске до ${String(v.to).split("-").reverse().join(".")}`, icon: "ph-airplane", since: null, sec: 0 };
           const rs = (reqs || []).filter((r) => r.empSlug === e.id || r.empSlug === e.slug || r.empName === e.fullName);
-          if (rs.some((r) => r.type === "dayoff")) return { kind: "dayoff", label: "отгул за выходную смену", icon: "ph-calendar-minus", since: null, sec: 0 };
+          if (rs.some((r) => r.type === "dayoff")) return { kind: "dayoff", label: "выходной · отгул за выходную смену", icon: "ph-calendar-minus", since: null, sec: 0 };
           const lv = rs.find((r) => r.type === "leave" && toMin(r.from) != null && toMin(r.to) != null);
           if (lv && nowMin >= toMin(lv.from) && nowMin < toMin(lv.to)) return { kind: "leave", label: `увольнительная ${lv.from}–${lv.to}`, icon: "ph-door-open", since: null, sec: 0 };
           return null;

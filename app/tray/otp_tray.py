@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -829,6 +829,26 @@ class Hotkeys:
             log("горячие клавиши не запустились: %r" % (e,))
 
 
+def schedule_day(payload, slug, day):
+    """Рабочий день по актуальному графику; неизвестный день не выдумываем."""
+    if not isinstance(payload, dict):
+        return None
+    emp = payload.get("employee")
+    if not emp:
+        emp = next((e for e in payload.get("employees", [])
+                    if slug in (str(e.get("slug")), str(e.get("id")))), None)
+    if not emp:
+        return None
+    schedule = payload.get("schedule") or {}
+    month = (schedule.get("months") or {}).get(day[:7]) or {}
+    shift = ((month.get("shifts") or {}).get(schedule.get("fio") or emp.get("fullName")) or {}).get(str(int(day[8:10])))
+    if not shift:
+        return None
+    return {"date": day, "work": shift.get("kind") in
+            ("shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"),
+            "title": shift.get("title") or "Выходной"}
+
+
 class App:
     def __init__(self):
         self.cfg = load_config()
@@ -847,6 +867,8 @@ class App:
         self._alive = True
         self.events = []
         self.norm_sec = ST_NORM_DAY
+        self.schedule_today = None
+        self._schedule_checked = 0
 
     # --- значок
     def make_icon(self, kind: str):
@@ -906,7 +928,7 @@ class App:
 
     def can_slot(self, slot):
         st = self.state
-        if st["kind"] in ("idle", "done", "offline"):
+        if st["kind"] in ("idle", "done", "offline", "off"):
             return False
         act = st.get("active") or {}
         if act:
@@ -1453,6 +1475,12 @@ class App:
     def apply(self, name):
         try:
             if name == "start":
+                self.refresh_schedule(force=True)
+                day = getattr(self, "schedule_today", None)
+                if day and day["date"] == datetime.now(TZ).date().isoformat() and not day["work"]:
+                    self.pending = None
+                    self.refresh()
+                    return
                 self._post("shift_start", None)
             elif name == "stop":
                 self._post("shift_stop", None)
@@ -1542,14 +1570,38 @@ class App:
             except Exception as e:
                 log("автозакрытие: не удалось закрыть %s: %r" % (day, e))
 
+    def refresh_schedule(self, force=False):
+        now = time.monotonic()
+        if not force and now - getattr(self, "_schedule_checked", 0) < 30:
+            return
+        self._schedule_checked = now
+        slug = self.api.slug
+        if not slug or not self.api.token:
+            return
+        try:
+            res = self.api.rpc("otp_profile_get", {"p_token": self.api.token,
+                               "p_slug": "__data" if slug == "admin" else slug})
+            if res and res.get("ok"):
+                self.schedule_today = schedule_day(res.get("payload"), slug, datetime.now(TZ).date().isoformat())
+        except Exception as error:
+            log("график: не удалось обновить %r" % (error,))
+
+    def planned_state(self, state):
+        day = getattr(self, "schedule_today", None)
+        if (state.get("kind") == "idle" and day and not day["work"]
+                and day["date"] == datetime.now(TZ).date().isoformat()):
+            return dict(state, kind="off", label=day["title"])
+        return state
+
     def refresh(self):
+        self.refresh_schedule()
         try:
             self.auto_close_stale()
         except Exception:
             pass
         try:
             self.events = self.api.events_today()
-            self.state = compute_state(self.events or [])
+            self.state = self.planned_state(compute_state(self.events or []))
         except Exception as e:
             log("нет связи при обновлении: %r" % (e,))
             self.state = dict(self.state, kind="offline", label="Нет связи")
@@ -1560,7 +1612,7 @@ class App:
         """Пересчёт времени по локальным часам — раз в секунду, без сети."""
         try:
             if self.events:
-                fresh = compute_state(self.events)
+                fresh = self.planned_state(compute_state(self.events))
                 # смена могла завершиться по локальным часам — значок тоже обновляем
                 if fresh.get("kind") != self.state.get("kind"):
                     self.state = fresh

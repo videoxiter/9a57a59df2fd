@@ -8,6 +8,7 @@
 Запуск: python scripts/export_schedule_xlsx.py --month 2026-12 [--no-push]
 """
 import argparse
+from calendar import monthrange
 import json
 import os
 import subprocess
@@ -36,7 +37,7 @@ KIND_OF = {
     "I": "week", "II": "week", "III": "week",
     "Ср": "duty", "Т": "duty", "Д": "extra",
     "В": "off", "О": "vacation", "Б": "sick", "У": "study",
-    "X": "dayoff", "НВ": "dayoff", "Я": "dayoff", "К": "trip",
+    "X": "dayoff", "НВ": "dayoff", "Я": "extra", "К": "trip",
 }
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -78,7 +79,7 @@ def main():
         by_slug[str(e.get("slug"))] = e
 
     year, mon = args.month.split("-")
-    days = list(range(1, 32))
+    days = list(range(1, monthrange(int(year), int(mon))[1] + 1))
     wb = Workbook()
     ws = wb.active
     ws.title = f"{mon}.{year}"
@@ -111,7 +112,7 @@ def main():
             kind = KIND_OF.get(sym)
             if kind:
                 c.fill = PatternFill("solid", fgColor=COLORS.get(kind, "FFFFFF"))
-            if kind in ("shift", "week"):
+            if sym and sym not in ("О", "В", "Б", "X", "Х", "НВ"):
                 shifts += 1
         t = ws.cell(row=row, column=2 + len(days), value=shifts)
         t.alignment = Alignment(horizontal="center")
