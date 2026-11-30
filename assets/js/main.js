@@ -1563,12 +1563,7 @@
       <div class="staff-add-grid">
         <label>Месяц<input id="sch-month" type="month" value="${nextMonth}"></label>
         <label>День для отметки<input id="sch-flag-day" type="number" min="1" max="31" value="1"></label>
-        <label>Приоритет пожеланий<select id="sch-wish-priority">
-          <option value="">Общий порядок</option>
-          ${emps.map((e) => `<option value="${escNow(e.slug)}">${escNow(e.fio || e.fullName || e.slug)}</option>`).join("")}
-        </select></label>
       </div>
-      <p class="staff-hint">Пожелания выбранного сотрудника выполняются первыми с учётом отпусков, допусков и ограничений смен.</p>
       <div class="sch-toolbar">
         <label>Заполнение <select id="sch-fill-period" aria-label="Период заполнения"></select></label>
         ${SCH_SYMBOLS.map((s, i) => `<button type="button" class="sch-sym${i === 0 ? " is-on" : ""}" data-sym="${s}">${s}</button>`).join("")}
@@ -1589,6 +1584,21 @@
         <button class="btn btn-ghost" id="sch-xlsx" type="button">XLSX с цветами</button>
         <button class="btn btn-ghost" id="sch-conf" type="button">В Confluence</button>
         <span class="staff-hint" id="sch-msg"></span>
+      </div>
+      <div class="staff-add" id="sch-auto-options" role="region" aria-labelledby="sch-auto-title" hidden>
+        <h4 id="sch-auto-title">Приоритет пожеланий перед автосборкой</h4>
+        <div class="staff-add-grid">
+          <label>Приоритет пожеланий<select id="sch-wish-priority">
+            <option value="">Общий порядок</option>
+            ${emps.map((e) => `<option value="${escNow(e.slug)}">${escNow(e.fio || e.fullName || e.slug)}</option>`).join("")}
+          </select></label>
+        </div>
+        <p class="staff-hint">Выберите сотрудника, чьи пожелания нужно выполнить первыми, или оставьте общий порядок.
+          Учитываются отпуска, допуски и ограничения смен.</p>
+        <div class="staff-add-foot">
+          <button class="btn btn-primary" id="sch-auto-run" type="button">Собрать график</button>
+          <button class="btn btn-ghost" id="sch-auto-cancel" type="button">Отмена</button>
+        </div>
       </div>
       <details class="sch-report" id="sch-report" hidden>
         <summary id="sch-report-summary">Замечания автосборки</summary>
@@ -2297,18 +2307,36 @@
       if (bySlug.has(event.target.value)) cell.__wishPriority = event.target.value;
       else delete cell.__wishPriority;
       render();
-      setMsg("Приоритет изменён. Нажмите «Авто по пожеланиям», чтобы пересобрать график.");
+      setMsg("Приоритет выбран. Нажмите «Собрать график».");
     });
     const btnAuto = box.querySelector("#sch-auto");
+    const autoOptions = box.querySelector("#sch-auto-options");
+    const btnAutoRun = box.querySelector("#sch-auto-run");
     btnAuto.addEventListener("click", async () => {
-      btnAuto.disabled = btnLoad.disabled = true;
+      if ((box.querySelector("#sch-month").value || nextMonth) !== month && !await onLoad()) return;
+      autoOptions.hidden = false;
+      autoOptions.scrollIntoView?.({ block: "nearest" });
+      box.querySelector("#sch-wish-priority").focus?.();
+      setMsg("Выберите приоритет пожеланий и нажмите «Собрать график».");
+    });
+    box.querySelector("#sch-auto-cancel").addEventListener("click", () => {
+      autoOptions.hidden = true;
+      btnAuto.focus?.();
+      setMsg("Автосборка отменена.");
+    });
+    box.querySelector("#sch-month").addEventListener("change", () => { autoOptions.hidden = true; });
+    btnAutoRun.addEventListener("click", async () => {
+      btnAutoRun.disabled = btnAuto.disabled = btnLoad.disabled = true;
       setMsg("Собираю график…");
-      try { await autoBuild(); }
+      try {
+        await autoBuild();
+        autoOptions.hidden = true;
+      }
       catch (error) {
         console.error("Ошибка автосборки графика", error);
         setMsg("Не удалось собрать график.");
       }
-      finally { btnAuto.disabled = btnLoad.disabled = false; }
+      finally { btnAutoRun.disabled = btnAuto.disabled = btnLoad.disabled = false; }
     });
     const btnCheck = box.querySelector("#sch-check"); if (btnCheck) btnCheck.addEventListener("click", checkNorms);
     const btnUndo = box.querySelector("#sch-undo"); if (btnUndo) btnUndo.addEventListener("click", undo);

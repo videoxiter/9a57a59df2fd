@@ -88,7 +88,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird, schCanWeekend }));", context);
   select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
-  const auto = async () => { await click("sch-auto"); await click("sch-save"); return saved; };
+  const auto = async () => { await click("sch-auto"); await click("sch-auto-run"); await click("sch-save"); return saved; };
   return { auto, click, select, testCell, testLineCell, chooseSymbol: (value) =>
     symbolButtons.find((button) => button.getAttribute() === value).listeners.click(),
     saved: () => saved, summary: () => summary, ...exposed };
@@ -319,6 +319,17 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(oldRest.saved(), "agarov", 1), "X");
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
   assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
+  const promptPriority = await setup({});
+  await promptPriority.click("sch-save");
+  const beforePrompt = JSON.stringify(promptPriority.saved());
+  await promptPriority.click("sch-auto");
+  assert.equal(promptPriority.select("#sch-auto-options").hidden, false);
+  await promptPriority.click("sch-save");
+  assert.equal(JSON.stringify(promptPriority.saved()), beforePrompt);
+  await promptPriority.click("sch-auto-cancel");
+  assert.equal(promptPriority.select("#sch-auto-options").hidden, true);
+  await promptPriority.click("sch-save");
+  assert.equal(JSON.stringify(promptPriority.saved()), beforePrompt);
   const prioritized = await setup({
     answers: [
       answer("agarov", { weekend_dates: [6], weekend_times: { 6: "05:00" }, third_weeks: [7] }),
@@ -328,6 +339,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   const choosePriority = (app, value) => app.select("#sch-wish-priority").listeners.change({ target: { value } });
   choosePriority(prioritized, "profile-another");
   const priorityPlan = await prioritized.auto();
+  assert.equal(prioritized.select("#sch-auto-options").hidden, true);
   assert.equal(priorityPlan.__wishPriority, "profile-another");
   assert.equal(at(priorityPlan, "another", 5), "В");
   assert.equal(at(priorityPlan, "another", 6), "I");
