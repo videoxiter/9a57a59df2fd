@@ -22,6 +22,20 @@ for (const code of ["1", "2", "3", "I", "II", "III", "Ср", "Т", "Д", "В", "
 for (const time of ["05:00–10:00", "08:00–13:00", "10:00–15:00"]) assert.ok(legend.includes(time));
 const start = source.indexOf("  const escNow = (s)", source.indexOf("/* ---------------- v22:"));
 const end = source.indexOf("  async function initStaffPage()", start);
+const profileSource = fs.readFileSync("assets/js/profile.js", "utf8");
+const lineStart = profileSource.indexOf("  function lineOn(");
+const lineEnd = profileSource.indexOf("  const shiftBadge", lineStart);
+const lineContext = {
+  SCHED: { months: { "2026-12": { lines: {
+    "L1.1": { title: "Ручное назначение", labels: ["05.12 - 05.12"], weeks: [["Тест"]] },
+  } } } },
+  isoOf: () => "2026-12",
+  samePerson: (left, right) => left === right,
+};
+vm.runInNewContext(profileSource.slice(lineStart, lineEnd), lineContext);
+assert.equal(lineContext.lineOn("Тест", new Date(2026, 11, 5)).id, "L1.1");
+lineContext.SCHED.months["2026-12"].lines["L1.1"].labels = ["01.12 - 06.12"];
+assert.equal(lineContext.lineOn("Тест", new Date(2026, 11, 5)), null);
 
 function element() {
   return {
@@ -39,7 +53,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
   const ids = new Map();
   const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
   const testLineCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
-  const symbolButtons = ["2", "3", "В", "Т"].map((symbol) => Object.assign(element(), {
+  const symbolButtons = ["2", "3", "В", "Т", "I"].map((symbol) => Object.assign(element(), {
     getAttribute: () => symbol, hasAttribute: () => true, classList: { toggle() {} },
   }));
   const select = (id) => {
@@ -235,7 +249,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   roundTrip.chooseSymbol("3");
   roundTrip.testCell.listeners.click();
   await roundTrip.click("sch-save");
-  assert.ok(roundTrip.saved().__assignments["8"]["L1.2 (3-я смена)"].includes("profile-agarov"));
+  assert.ok(!roundTrip.saved().__assignments["8"]["L1.2 (3-я смена)"].includes("profile-agarov"));
   assert.ok(!roundTrip.saved().__assignments["8"]["L1.1"].includes("profile-agarov"));
   assert.equal(JSON.stringify(roundTrip.saved().__assignments["8"]["L2.2"]), beforeShiftChange);
 
@@ -276,8 +290,10 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   const emptyThird = await noAllowed.auto();
   assert.ok(Object.values(emptyThird).every((row) => !Object.values(row).includes("3")));
   assert.match(noAllowed.select("#sch-report-list").html, /нет доступного сотрудника на 3-ю смену/);
-  const conflict = await setup({});
-  await conflict.auto();
+  const conflict = await setup({ currentCell: {
+    "profile-yuryev": {1: "2"}, __assignments: {1: {"L1.1": [], "L2.1": []}},
+  } });
+  await conflict.click("sch-load");
   conflict.testLineCell.dataset = { slug: "profile-yuryev", day: "1" };
   const pickLine = (name) => conflict.select("#sch-line-tools").listeners.click({
     target: { closest: () => ({ dataset: { line: name } }) },
@@ -288,12 +304,12 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   conflict.testLineCell.listeners.click();
   await conflict.click("sch-save");
   assert.ok(conflict.saved().__assignments["1"]["L1.1"].includes("profile-yuryev"));
-  const beforeConflict = JSON.stringify(conflict.saved());
+  assert.ok(conflict.saved().__assignments["1"]["L2.1"].includes("profile-yuryev"));
   pickLine("L2.1");
   conflict.testLineCell.listeners.click();
-  assert.match(conflict.select("#sch-msg").textContent, /L1.1 и L2.1 нельзя совмещать/);
   await conflict.click("sch-save");
-  assert.equal(JSON.stringify(conflict.saved()), beforeConflict);
+  assert.ok(!conflict.saved().__assignments["1"]["L2.1"].includes("profile-yuryev"));
+  assert.ok(conflict.saved().__assignments["1"]["L1.1"].includes("profile-yuryev"));
   const rest = await setup({
     answers: [
       answer("yakovlev", { weekend_dates: [5,6,31], weekend_times: { 5: "05:00", 6: "08:00", 31: "10:00" } }),
@@ -311,10 +327,10 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   } });
   await oldRest.click("sch-load");
   await oldRest.click("sch-save");
-  for (const day of [5,6,31]) {
-    assert.equal(at(oldRest.saved(), "yakovlev", day), "В");
-    assert.equal(at(oldRest.saved(), "agarov", day), "В");
-  }
+  assert.equal(at(oldRest.saved(), "yakovlev", 5), "I");
+  assert.equal(at(oldRest.saved(), "yakovlev", 6), "2");
+  assert.equal(at(oldRest.saved(), "yakovlev", 31), "III");
+  for (const day of [5,6,31]) assert.equal(at(oldRest.saved(), "agarov", day), "X");
   assert.equal(at(oldRest.saved(), "yakovlev", 1), "2");
   assert.equal(at(oldRest.saved(), "agarov", 1), "X");
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
@@ -342,9 +358,9 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.deepEqual(Array.from(tania.saved().__assignments[1].L0), ["profile-frolov"]);
   tania.testCell.dataset = { slug: "profile-frolov", day: "1" };
   tania.testCell.listeners.click();
-  assert.match(tania.select("#sch-msg").textContent, /Тания не совмещается с L0/);
   await tania.click("sch-save");
-  assert.equal(at(tania.saved(), "frolov", 1), "2");
+  assert.equal(at(tania.saved(), "frolov", 1), "Т");
+  assert.ok(tania.saved().__assignments[1].L0.includes("profile-frolov"));
   assert.match(tania.select("#sch-msg").textContent || "", /Сохранено/);
   tania.testCell.dataset = { slug: "profile-melnikov", day: "1" };
   tania.chooseSymbol("2");
@@ -371,6 +387,48 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   tania.testLineCell.listeners.click();
   await tania.click("sch-save");
   assert.ok(tania.saved().__assignments[1]["L2.3"].includes("profile-melnikov"));
+  const manual = await setup({ currentCell: {
+    "profile-zavyalov": {1: "1"}, "profile-frolov": {1: "2"}, "profile-yakovlev": {5: "В"},
+  } });
+  await manual.click("sch-load");
+  assert.match(manual.select("#sch-draft-status").textContent, /Черновик за 2026-12 загружен/);
+  const manualLine = name => manual.select("#sch-line-tools").listeners.click({
+    target: { closest: () => ({ dataset: { line: name } }) },
+  });
+  manual.testLineCell.dataset = {slug: "profile-zavyalov", day: "1"};
+  manualLine("L1.1");
+  manual.testLineCell.listeners.click();
+  await manual.click("sch-save");
+  assert.equal(at(manual.saved(), "zavyalov", 1), "1");
+  assert.ok(manual.saved().__assignments[1]["L1.1"].includes("profile-zavyalov"));
+  assert.ok(manual.saved().__assignments[1]["ночной"].includes("profile-zavyalov"));
+  manual.testCell.dataset = {slug: "profile-frolov", day: "1"};
+  manual.chooseSymbol("3");
+  manual.testCell.listeners.click();
+  manual.testLineCell.dataset = {slug: "profile-frolov", day: "1"};
+  manualLine("L1.2 (3-я смена)");
+  manual.testLineCell.listeners.click();
+  manual.testCell.dataset = {slug: "profile-yakovlev", day: "5"};
+  manual.chooseSymbol("I");
+  manual.testCell.listeners.click();
+  manual.testLineCell.dataset = {slug: "profile-yakovlev", day: "5"};
+  manualLine("L1.1");
+  manual.testLineCell.listeners.click();
+  await manual.click("sch-check");
+  assert.match(manual.select("#sch-report-list").html, /не допущен|ручное назначение/);
+  await manual.click("sch-save");
+  assert.equal(at(manual.saved(), "frolov", 1), "3");
+  assert.equal(at(manual.saved(), "yakovlev", 5), "I");
+  assert.ok(manual.saved().__assignments[1]["L1.2 (3-я смена)"].includes("profile-frolov"));
+  assert.ok(manual.saved().__assignments[5]["L1.1"].includes("profile-yakovlev"));
+  assert.match(manual.select("#sch-draft-status").textContent, /После обновления страницы нажмите «Загрузить черновик»/);
+  await manual.click("sch-publish");
+  assert.ok(manual.saved().__assignments[1]["L1.2 (3-я смена)"].includes("profile-frolov"));
+  assert.match(manual.select("#sch-draft-status").textContent, /опубликован.*Загрузить черновик/);
+  const restoredManual = await setup({ currentCell: JSON.parse(JSON.stringify(manual.saved())) });
+  await restoredManual.click("sch-load");
+  await restoredManual.click("sch-save");
+  assert.equal(JSON.stringify(restoredManual.saved()), JSON.stringify(manual.saved()));
   const promptPriority = await setup({});
   await promptPriority.click("sch-save");
   const beforePrompt = JSON.stringify(promptPriority.saved());

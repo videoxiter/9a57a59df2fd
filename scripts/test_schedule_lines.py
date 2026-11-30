@@ -47,6 +47,15 @@ class ScheduleLinesTest(unittest.TestCase):
         lines = published_lines("2026-12", self.cell, self.employees)
         self.assertIn("Первый <тест>", lines["L2.1"]["weeks"][0])
 
+    def test_manual_lines_on_nonworking_days_are_preserved(self):
+        self.cell["one"] = {"1": "В", "5": "В"}
+        self.cell["two"] = {}
+        self.cell["__assignments"] = {"1": {"L1.1": ["one"]}, "5": {"L1.1": ["one"]}}
+        lines = published_lines("2026-12", self.cell, self.employees)
+        self.assertEqual(lines["L1.1"]["labels"], ["01.12 - 01.12", "05.12 - 05.12"])
+        _, rows = weekly_lines("2026-12", self.cell, self.employees)
+        self.assertEqual(dict(rows)["L1.1"][0], ["Первый <тест>"])
+
     def test_confluence_skips_metadata_and_escapes_names(self):
         _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
         self.assertNotIn("__assignments", body)

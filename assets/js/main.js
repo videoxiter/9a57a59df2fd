@@ -1583,7 +1583,7 @@
         <span class="staff-hint">выберите символ и нажимайте по ячейкам</span>
       </div>
       <div class="staff-add-foot">
-        <button class="btn btn-primary" id="sch-load" type="button">Загрузить</button>
+        <button class="btn btn-primary" id="sch-load" type="button">Загрузить черновик</button>
         <button class="btn btn-ghost" id="sch-auto" type="button">Авто по пожеланиям</button>
         <button class="btn btn-ghost" id="sch-check" type="button">Проверить нормы</button>
         <button class="btn btn-ghost" id="sch-flag-short" type="button">День укороченный</button>
@@ -1598,6 +1598,9 @@
         <button class="btn btn-ghost" id="sch-conf" type="button">В Confluence</button>
         <span class="staff-hint" id="sch-msg"></span>
       </div>
+      <p class="staff-hint">Чтобы продолжить после обновления страницы, выберите месяц и нажмите «Загрузить черновик».
+        Восстановится последнее сохранение. Перед обновлением нажимайте «Сохранить черновик».</p>
+      <p class="staff-hint" id="sch-draft-status" role="status" aria-live="polite">Сохранённый черновик ещё не загружен.</p>
       <div class="staff-add" id="sch-auto-options" role="region" aria-labelledby="sch-auto-title" hidden>
         <h4 id="sch-auto-title">Приоритет пожеланий перед автосборкой</h4>
         <div class="staff-add-grid">
@@ -1678,7 +1681,6 @@
 
     const get = (slug, d) => (cell[slug] || {})[String(d)] || "";
     const put = (slug, d, v) => {
-      if (!lineDay(d) && (v === "X" || (!schCanWeekend(bySlug.get(slug)) && SCH_WORK_CODES.has(v)))) v = "В";
       cell[slug] = cell[slug] || {};
       if (v) cell[slug][String(d)] = v; else delete cell[slug][String(d)];
     };
@@ -1737,26 +1739,15 @@
       if (wrap) wrap.innerHTML = `<table class="sch-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
         <th scope="col">Всего</th><th scope="col">Будни</th><th scope="col">Вых.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
       wrap.querySelectorAll(".sch-cell").forEach((td) => td.addEventListener("click", () => {
-        if (symbol === "3" && !schCanThird(bySlug.get(td.dataset.slug))) {
-          setMsg(`${fio(td.dataset.slug)} не допущен к L1.2 (3-я смена с 10:00).`);
-          return;
-        }
         const selected = weeks.find((w) => String(w.monday) === fillPeriod);
         const dates = selected ? selected.days : [Number(td.dataset.day)];
-        if (symbol === "Т" && dates.some((day) => assignments(day).L0.includes(td.dataset.slug))) {
-          setMsg("Тания не совмещается с L0. Сначала снимите назначение L0 в выбранном периоде.");
-          return;
-        }
         pushUndo();
         const changed = dates.filter((day) => get(td.dataset.slug, day) !== symbol);
         for (const day of changed) {
-          const preserve = ["2", "Т"].includes(symbol) && ["2", "Т"].includes(get(td.dataset.slug, day));
-          const previous = preserve ? assignments(day) : null;
+          const previous = assignments(day);
           put(td.dataset.slug, day, symbol);
-          if (previous) {
-            cell.__assignments = cell.__assignments || {};
-            cell.__assignments[day] = previous;
-          } else resetDayAssignments(day, td.dataset.slug);
+          cell.__assignments = cell.__assignments || {};
+          cell.__assignments[day] = previous;
         }
         render();
         if (selected) setMsg(`Заполнены будни ${dates[0]}–${dates[dates.length - 1]} для ${fio(td.dataset.slug)}. Изменение можно отменить.`);
@@ -1791,62 +1782,21 @@
       return result;
     };
     const assignments = (day) => {
-      if (!lineDay(day)) return Object.fromEntries(SCH_LINES.map((line) => [line.line, []]));
       const saved = cell.__assignments?.[day];
       if (!saved) return computedAssignments(day);
       return Object.fromEntries(SCH_LINES.map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
-        const e = bySlug.get(slug);
-        return e && schLineMatches(line, get(slug, day)) && (line.shift !== "3" || schCanThird(e));
+        return bySlug.has(slug);
       })]));
-    };
-    const resetDayAssignments = (day, slug) => {
-      const computed = computedAssignments(day);
-      const next = slug && cell.__assignments?.[day] ? assignments(day) : computed;
-      if (slug && cell.__assignments?.[day]) {
-        for (const line of SCH_LINES) {
-          next[line.line] = next[line.line].filter((id) => id !== slug);
-          if (computed[line.line].includes(slug)) next[line.line].push(slug);
-        }
-      }
-      cell.__assignments = cell.__assignments || {};
-      cell.__assignments[day] = next;
     };
     const materializeAssignments = () => {
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
     };
-    const normalizeRestDays = () => {
-      for (const day of schMonthDays(month).filter((date) => !lineDay(date.d))) {
-        for (const e of emps) {
-          const value = get(e.slug, day.d);
-          if (value === "X" || (!schCanWeekend(e) && SCH_WORK_CODES.has(value))) put(e.slug, day.d, "В");
-        }
-      }
-    };
     const editLine = (slug, dates, lineName) => {
-      if (!dates.length) { setMsg("В выбранном периоде нет рабочих дней с линиями."); return; }
+      if (!dates.length) return;
       const line = SCH_LINES.find((item) => item.line === lineName);
       const e = bySlug.get(slug);
+      if (!e) return;
       const removing = line && dates.every((day) => assignments(day)[lineName].includes(slug));
-      if (line && !removing) {
-        for (const day of dates) {
-          const incompatible = line.line === "L1.1" ? "L2.1" : line.line === "L2.1" ? "L1.1" : null;
-          const allowed = line.shift === "3" ? schCanThird(e)
-            : line.shift === "1" || schInLine(line.who, e) || schInLine(schWhoFor(line.line, month, day), e);
-          if (!lineDay(day) || !schLineMatches(line, get(slug, day)) || !allowed) {
-            setMsg(`${day}-е: для ${fio(slug)} линия ${lineName} не соответствует смене или допуску.`);
-            return;
-          }
-          if (incompatible && assignments(day)[incompatible].includes(slug)) {
-            setMsg(`${day}-е: L1.1 и L2.1 нельзя совмещать. Сначала снимите ${incompatible}.`);
-            return;
-          }
-          const pestovsky = emps.find((person) => schInLine(["pestovsky"], person) && ["2", "Т"].includes(get(person.slug, day)));
-          if (lineName === "L2.2" && pestovsky && pestovsky !== e) {
-            setMsg(`${day}-е: L2.2 закреплена за Пестовским, пока он в смене.`);
-            return;
-          }
-        }
-      }
       pushUndo();
       cell.__assignments = cell.__assignments || {};
       for (const day of dates) {
@@ -1882,7 +1832,7 @@
         </tr></thead><tbody>${rows}</tbody></table>`;
       host.querySelectorAll(".sch-line-cell").forEach((button) => button.addEventListener("click", () => {
         const week = schWorkingWeeks(month).find((w) => String(w.monday) === fillPeriod);
-        editLine(button.dataset.slug, week ? week.days.filter(lineDay) : [Number(button.dataset.day)], selectedLine);
+        editLine(button.dataset.slug, week ? week.days : [Number(button.dataset.day)], selectedLine);
       }));
       const weeks = schWorkingWeeks(month);
       const date = (day) => String(day).padStart(2, "0") + "." + month.slice(5);
@@ -1891,7 +1841,7 @@
           `<th scope="col">${date(week.days[0])}–${date(week.days[week.days.length - 1])}</th>`).join("")}</tr></thead>
         <tbody>${SCH_LINES.map((line) => `<tr><th scope="row">${escNow(line.line)}</th>${weeks.map((week) => {
           const groups = new Map();
-          for (const day of week.days.filter(lineDay)) {
+          for (const day of week.days) {
             const names = daily.get(day)[line.line].map(fio).sort().join(", ") || "—";
             if (!groups.has(names)) groups.set(names, []);
             groups.get(names).push(day);
@@ -2003,6 +1953,19 @@
       const days = schMonthDays(month);
       const bad = [];
       for (const day of days) {
+        const dayLines = assignments(day.d);
+        for (const line of SCH_LINES) {
+          for (const slug of dayLines[line.line]) {
+            const e = bySlug.get(slug);
+            if (!lineDay(day.d) || !schLineMatches(line, get(slug, day.d))) {
+              bad.push(`${day.d}-е: ${fio(slug)} на ${line.line} — ручное назначение отличается от обычной смены линии`);
+            }
+            if (line.who && !schInLine(line.who, e)) bad.push(`${day.d}-е: ${fio(slug)} на ${line.line} — вне обычного состава`);
+          }
+        }
+        for (const slug of dayLines["L1.1"].filter((id) => dayLines["L2.1"].includes(id))) {
+          bad.push(`${day.d}-е: ${fio(slug)} совмещает L1.1 и L2.1 вручную`);
+        }
         for (const e of emps.filter((e) => get(e.slug, day.d) === "3" && !schCanThird(e))) {
           bad.push(`${day.d}-е: ${fio(e.slug)} не допущен к L1.2 (3-я смена)`);
         }
@@ -2010,7 +1973,6 @@
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
         if (weekend) continue;   // в выходные нормы линий не действуют
         const needFor = (line) => schNeedFor(line.line, month, day.d, line.need);
-        const dayLines = assignments(day.d);
         for (const line of SCH_LINES) {
           const have = dayLines[line.line].length;
           const need = needFor(line);
@@ -2052,6 +2014,10 @@
       }
 
       const byAnswer = new Map((poll.list || []).map((r) => [r.emp_slug, r.answers || {}]));
+      const putAuto = (slug, day, value) => {
+        if (!lineDay(day) && (value === "X" || (!schCanWeekend(bySlug.get(slug)) && SCH_WORK_CODES.has(value)))) value = "В";
+        put(slug, day, value);
+      };
       const answer = (e) => byAnswer.get(e.slug) || byAnswer.get(e.alias) || {};
       const prioritySlug = cell.__wishPriority || "";
       const priority = emps.find((e) => e.slug === prioritySlug);
@@ -2106,7 +2072,7 @@
       if (overlap && !previousCell && !previousSource) report.push("График прошлого месяца отсутствует. Переходная неделя собрана по доступным пожеланиям.");
 
       const assign = (e, day, shift) => {
-        put(e.slug, day.d, shift);
+        putAuto(e.slug, day.d, shift);
         increment(load, e.slug);
         recordShift(e, shift);
         if (["I", "II", "III"].includes(shift)) lastWeekend.set(e.slug, day.d);
@@ -2126,7 +2092,7 @@
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
         const transition = overlap && day.d <= 7 - overlap;
         for (const e of emps) {
-          put(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
+          putAuto(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
         }
         const available = (e) => get(e.slug, day.d) === "В" && !offDay(e, day.d) && hasRoom(e);
 
@@ -2171,7 +2137,7 @@
               && (day.wd !== 6 || answer(e).tania !== false)));
             if (index !== -1) {
               const e = emps.find((emp) => schInLine([queue[index]], emp));
-              put(e.slug, day.d, day.wd === 6 ? "Т" : "Ср");
+              putAuto(e.slug, day.d, day.wd === 6 ? "Т" : "Ср");
               queue.push(...queue.splice(0, index + 1));
             }
           }
@@ -2304,13 +2270,20 @@
       ]);
       if (selected !== (box.querySelector("#sch-month").value || nextMonth)) return false;
       if (!res?.ok) { setMsg("Не удалось загрузить график."); return false; }
+      const message = res.schedule
+        ? `${res.schedule.status === "published" ? "Опубликованный график" : "Черновик"} за ${selected} загружен.${res.schedule.version ? ` Версия ${res.schedule.version}.` : ""}`
+        : `Сохранённого черновика за ${selected} пока нет. Соберите график и нажмите «Сохранить черновик».`;
+      if (!res.schedule && month === selected) {
+        box.querySelector("#sch-draft-status").textContent = message;
+        setMsg(message);
+        return true;
+      }
       if (month === selected) pushUndo();
       else { undoStack.length = 0; redoStack.length = 0; }
       month = selected;
       vacations = nextVacations;
       flags = nextFlags;
       cell = res.schedule?.cell || {};
-      normalizeRestDays();
       SCH_LINE_NEED = (cell && cell.__lines) ? cell.__lines : {};
       /* совместимость: раньше ключи были «all» и «2» — приводим к «week:2» */
       Object.keys(SCH_LINE_NEED).forEach((k) => {
@@ -2318,10 +2291,18 @@
       });
       report = [];
       render();
-      setMsg(res.schedule ? `Загружено (версия ${res.schedule.version}, ${res.schedule.status})` : "Черновика нет — можно собрать авто");
+      box.querySelector("#sch-draft-status").textContent = message;
+      setMsg(message);
       return true;
     };
-    const btnLoad = box.querySelector("#sch-load"); if (btnLoad) btnLoad.addEventListener("click", onLoad);
+    const btnLoad = box.querySelector("#sch-load");
+    btnLoad.addEventListener("click", async () => {
+      btnLoad.disabled = true;
+      btnLoad.textContent = "Загружаю черновик…";
+      try { await onLoad(); }
+      catch (error) { setMsg("Не удалось загрузить черновик. Проверьте соединение и повторите."); }
+      finally { btnLoad.disabled = false; btnLoad.textContent = "Загрузить черновик"; }
+    });
     box.querySelector("#sch-fill-period").addEventListener("change", (event) => {
       fillPeriod = event.target.value;
       setMsg(fillPeriod === "day" ? "Нажмите на нужную ячейку." : "Нажмите на строку сотрудника в таблице — заполнится выбранный период будней.");
@@ -2348,7 +2329,10 @@
       btnAuto.focus?.();
       setMsg("Автосборка отменена.");
     });
-    box.querySelector("#sch-month").addEventListener("change", () => { autoOptions.hidden = true; });
+    box.querySelector("#sch-month").addEventListener("change", () => {
+      autoOptions.hidden = true;
+      box.querySelector("#sch-draft-status").textContent = "Месяц изменён. Нажмите «Загрузить черновик» или «Авто по пожеланиям».";
+    });
     btnAutoRun.addEventListener("click", async () => {
       btnAutoRun.disabled = btnAuto.disabled = btnLoad.disabled = true;
       setMsg("Собираю график…");
@@ -2374,7 +2358,6 @@
       if (!day) return;
       await A.flagSet(month, day, kind);
       flags = await flagsFor(month);
-      resetDayAssignments(day);
       render();
       setMsg(kind ? `Отметка для ${day}-го: ${kind === "short" ? "укороченный день" : "смен нет"}` : `Отметка для ${day}-го снята`);
     };
@@ -2383,24 +2366,24 @@
       if (b) b.addEventListener("click", () => setFlag(kind));
     });
     const packLines = (payload) => {
-      normalizeRestDays();
       materializeAssignments();
       return Object.assign({}, payload, { __lines: SCH_LINE_NEED });
     };
-    const validThird = () => {
-      const invalid = emps.find((e) => !schCanThird(e) && Object.values(cell[e.slug] || {}).includes("3"));
-      if (invalid) setMsg(`${fio(invalid.slug)} не допущен к L1.2. Исправьте его 3-и смены перед сохранением.`);
-      return !invalid;
-    };
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
-      if (!validThird()) return;
-      const res = await A.scheduleSave(month, packLines(cell), "draft", "черновик из админки");
-      setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : "Не удалось сохранить (нужен админ-вход)");
+      if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
+      btnSave.disabled = true;
+      try {
+        const res = await A.scheduleSave(month, packLines(cell), "draft", "черновик из админки");
+        if (res?.ok) box.querySelector("#sch-draft-status").textContent = `Черновик за ${month} сохранён. После обновления страницы нажмите «Загрузить черновик».`;
+        setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : "Не удалось сохранить (нужен админ-вход)");
+      } catch (error) { setMsg("Не удалось сохранить черновик. Проверьте соединение и повторите."); }
+      finally { btnSave.disabled = false; }
     });
     const btnPub = box.querySelector("#sch-publish"); if (btnPub) btnPub.addEventListener("click", async () => {
-      if (!validThird()) return;
+      if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
       const res = await A.scheduleSave(month, packLines(cell), "published", "публикация графика");
       if (!res || !res.ok) { setMsg("Не удалось опубликовать"); return; }
+      box.querySelector("#sch-draft-status").textContent = `График за ${month} опубликован. Сохранённую версию можно восстановить кнопкой «Загрузить черновик».`;
       /* задача агенту: перенести опубликованный месяц в data.js и на сайт */
       try {
         const c = D.hrRules && D.hrRules.cloud;

@@ -904,8 +904,7 @@ function robotMenuHtml() {
     return days ? days[String(dt.getDate())] || null : null;
   }
   function lineOn(fio, dt) {
-    // в выходные дни линии не дежурят — L не показываем
-    if (dt.getDay() === 0 || dt.getDay() === 6) return null;
+    const weekend = dt.getDay() === 0 || dt.getDay() === 6;
     const M = SCHED && SCHED.months && SCHED.months[isoOf(dt)];
     if (!M || !M.lines) return null;
     const d0 = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
@@ -924,6 +923,8 @@ function robotMenuHtml() {
         const from = new Date(y, +m[2] - 1, +m[1]);
         let to = new Date(y, +m[4] - 1, +m[3]);
         if (to < from) to = new Date(y + 1, +m[4] - 1, +m[3]);
+        // Точное назначение руководителя на выходной отображается в личном графике.
+        if (weekend && from.getTime() !== to.getTime()) continue;
         if (d0 >= from && d0 <= to) { found.push({ id: lid, title: info.title }); break; }
       }
     }

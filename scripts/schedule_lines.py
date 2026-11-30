@@ -49,6 +49,7 @@ def weekly_lines(month, cell, employees):
         day for day in range(1, calendar.monthrange(year, number)[1] + 1)
         if any((row or {}).get(str(day)) in ("1", "2", "3", "Т")
                for slug, row in cell.items() if not slug.startswith("__"))
+        or any(assignments.get(str(day), {}).values())
     }
     rows = []
     for line in LINE_NAMES:
