@@ -197,6 +197,7 @@ def build_pages():
         os.makedirs(out_dir, exist_ok=True)
         out_html = "\n".join(body)
         out_html = re.sub(r'(assets/css/[a-z]+\.css\?v=)\d+', r'\g<1>' + V, out_html)
+        out_html = re.sub(r'(assets/css/main\.css\?[^"]*)', r'\1&shell=20261130-forms', out_html)
         out_html = out_html.replace("<title>Моя команда ОТП · Аналитика эффективности</title>",
                                     f"<title>Моя команда ОТП · {title}</title>") if depth else out_html
         # пути ассетов в подстраницах: уходим на уровень выше

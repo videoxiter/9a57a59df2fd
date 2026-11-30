@@ -93,7 +93,7 @@ TEMPLATE = """<!DOCTYPE html>
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/regular/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/fill/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/bold/style.css">
-  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=__CALENDAR_V__">
+  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=__CALENDAR_V__&shell=20261130-forms">
 </head>
 <body class="otp-shell" data-profile="__ID__" data-section="__SECTION__">
   <div class="bg-stage"></div>

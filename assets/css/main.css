@@ -3124,6 +3124,17 @@ html body.otp-shell {
   --op-accent: #8bdcf4;
   --op-muted: #b1c3db;
   --op-sidebar: 210px;
+  --foreground: var(--text);
+  --muted-foreground: var(--muted);
+  --th-text: var(--text);
+  --th-muted: var(--muted);
+  --th-panel: var(--card);
+  --th-panel2: var(--card-2);
+  --th-line: var(--border);
+  --th-accent: var(--accent);
+  --control-bg: var(--card-2);
+  --control-text: var(--text);
+  color-scheme: dark;
 }
 html:not([data-theme]) body.otp-shell,
 html[data-theme="classic"] body.otp-shell,
@@ -3139,6 +3150,101 @@ html body.otp-shell[data-page="home"] {
   --faint: #93a7bf;
   --accent: var(--op-accent);
   --radius: 14px;
+}
+html[data-theme="light"] body.otp-shell:not([data-page="home"]) {
+  --bg: #eef2f8;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --card-2: #f7f9fc;
+  --border: #c4cedb;
+  --border-2: #9baec2;
+  --text: #16202f;
+  --muted: #4f6177;
+  --accent: #086b86;
+  --control-bg: #f7f9fc;
+  --control-text: #16202f;
+  color-scheme: light;
+}
+/* Нативный список Windows рисует собственный фон для option. */
+body.otp-shell :is(select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea) {
+  background-color: var(--control-bg);
+  color: var(--control-text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+  max-width: 100%;
+  font-family: inherit;
+}
+body.otp-shell :is(option, optgroup) {
+  background-color: var(--control-bg);
+  color: var(--control-text);
+}
+body.otp-shell :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+body.otp-shell :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); }
+body.otp-shell :is(.btn, .set-btn, .hx-btn, .inc-btn) {
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  border-color: var(--border);
+  font-size: .86rem;
+  box-shadow: none;
+  white-space: normal;
+}
+body.otp-shell :is(.btn-primary, .hx-btn, .set-btn:not(.ghost), .inc-btn:not(.ghost)) {
+  background: var(--op-accent);
+  color: #102332;
+  border-color: var(--op-accent);
+}
+body.otp-shell :is(.btn, .set-btn, .hx-btn, .inc-btn):hover { transform: none; border-color: var(--accent); box-shadow: none; }
+body.otp-shell .btn:disabled { opacity: .6; cursor: wait; }
+body.otp-shell :is(.staff-hint, .staff-add-grid label, .staff-cell label, .p-sec-hint, .st-timer-h) { color: var(--muted); }
+body.otp-shell :is(.staff-add, .staff-row, .sc-item, .set-block, .auth-box, .staff-login, .now-block) {
+  background: var(--card);
+  border-color: var(--border);
+  border-radius: 12px;
+}
+body.otp-shell :is(.otp-modal-box, .op-modal-box) { background: var(--card); border-color: var(--border); color: var(--text); }
+.op-profile-content .p-sec {
+  margin-top: 14px;
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.op-profile-content :is(.card, .gd-card, .gs-vac-card, .gs-act, .book-frame, .inc-block, .inc-card, .inc-calc, .hx-wrap) {
+  background: var(--card);
+  border-color: var(--border);
+  border-radius: 12px;
+}
+.op-profile-content :is(.gs-switch, .set-opt) { background: var(--card-2); border-color: var(--border); }
+.op-profile-content :is(.gs-btn.on, .set-opt.is-on) {
+  background: #243d52;
+  border-color: var(--op-border);
+  color: var(--op-accent);
+  box-shadow: none;
+}
+.op-profile-content .gs-table :is(thead th, .gs-fio-td) { background: var(--card-2); }
+.op-profile-content .p-sec-head h2 { font-size: clamp(1.1rem, 2vw, 1.4rem); }
+body.otp-shell #sch-auto-options { margin-block: 14px; border-color: var(--op-accent); }
+body.otp-shell #sch-auto-options .staff-add-grid { grid-template-columns: minmax(0, 420px); }
+.op-profile-content .gs-vac-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.op-profile-content .gs-vac-card { min-width: 0; }
+.op-profile-content .gs-vac-tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 36px; overflow-wrap: anywhere; }
+.op-profile-content .gs-vac-tr.head { background: var(--card-2); }
+.op-profile-content :is(.poll-cal-week, .poll-cal-grid) { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.op-profile-content .poll-cal-grid .poll-day { aspect-ratio: auto; min-width: 0; display: grid; place-items: center; }
+.op-profile-content .poll-day2 { min-width: 0; }
+.op-profile-content .poll-head { flex-wrap: wrap; }
+.op-profile-content .poll-head-l { min-width: 0; }
+.op-profile-content .poll-due { max-width: 100%; white-space: normal; }
+@media (max-width: 640px) {
+  .op-profile-content .poll-sec { padding: 10px; }
+  .op-profile-content .poll-cal { padding: 6px; }
+  .op-profile-content :is(.poll-cal-week, .poll-cal-grid) { gap: 3px; }
+  .op-profile-content .poll-day2 { padding: 2px; }
+  .op-profile-content .poll-half { font-size: 9px; }
 }
 body.otp-shell .bg-stage,
 body.otp-shell .bg-grid { display: none; }
@@ -3193,6 +3299,8 @@ header.op-nav, header.op-nav.scrolled {
 .op-nav .nav-logo { white-space: nowrap; }
 .op-nav .op-nav-desktop { display: none; }
 .op-nav .nav-chip.is-now { color: var(--op-accent); background: #243d52; border-color: transparent; }
+html[data-theme="light"] .otp-shell .op-nav a { color: #b1c3db !important; }
+html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important; }
 .op-nav-mobile { position: relative; }
 .op-nav-mobile summary {
   color: #f2f7ff; cursor: pointer; padding: 7px 9px; font-size: .85rem;

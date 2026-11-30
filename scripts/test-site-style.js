@@ -1,0 +1,161 @@
+/* Проверка реальных страниц на локальных данных без обращений к рабочему API.
+   OTP_QA_DATA_ROOT — основная рабочая копия с assets/js/data.js и dist/profiles.
+   OTP_PLAYWRIGHT — путь к установленному пакету playwright.
+   OTP_QA_SCREENSHOTS — необязательный каталог снимков. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const { chromium } = require(process.env.OTP_PLAYWRIGHT || "playwright");
+
+const dataRoot = process.env.OTP_QA_DATA_ROOT || process.cwd();
+const raw = fs.readFileSync(path.join(dataRoot, "assets/js/data.js"), "utf8");
+const marker = "window.OTP_DATA = ";
+const dashboard = JSON.parse(raw.slice(raw.indexOf(marker) + marker.length).trim().replace(/;$/, ""));
+const profiles = new Map();
+for (const name of fs.readdirSync(path.join(dataRoot, "dist/profiles"))) {
+  if (name.endsWith(".json")) profiles.set(name.slice(0, -5),
+    JSON.parse(fs.readFileSync(path.join(dataRoot, "dist/profiles", name), "utf8")));
+}
+const pages = execFileSync("git", ["ls-files", "-z", "team/**/index.html", "1bceb335668c/index.html", "1bceb335668c/**/index.html"],
+  { encoding: "utf8" }).split("\0").filter(file => file && (!process.env.OTP_QA_FILTER || file.includes(process.env.OTP_QA_FILTER)));
+const auth = `
+  const payload = () => fetch("/__qa/payload").then(r => r.json());
+  window.OTP_AUTH = new Proxy({
+    token: () => "qa-local",
+    session: async () => ({ role: "admin", admin: true, slug: "admin" }),
+    api: async () => [],
+    isAdmin: async () => true,
+    protect() {},
+    dataGet: async () => ({ ok: true, payload: await payload() }),
+    profileGet: async slug => ({ ok: true, payload: slug === "__schedule_occasions" ? {} : await payload() }),
+    staffList: async () => [],
+    scheduleGet: async () => ({ ok: true, schedule: null }),
+    pollMy: async () => ({ ok: true, poll: { id: "qa", month: "2026-12", due_at: "2026-12-01" } }),
+    ackMy: async () => ({ ok: true, month: "2026-12" }),
+  }, { get: (target, key) => target[key] || (async () => ({ ok: true, list: [], missing: [] })) });
+`;
+
+function luminance(color) {
+  const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => {
+    const normalized = value / 255;
+    return normalized <= .04045 ? normalized / 12.92 : ((normalized + .055) / 1.055) ** 2.4;
+  });
+  return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+}
+
+async function run() {
+  const browser = await chromium.launch({
+    executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  });
+  const issues = [];
+  const results = [];
+  try {
+    const context = await browser.newContext({ reducedMotion: "reduce", timezoneId: "Europe/Moscow" });
+    await context.addInitScript(theme => localStorage.setItem("otp_theme_v1", JSON.stringify({ theme, animOn: false })),
+      process.env.OTP_QA_THEME || "classic");
+    await context.route("**/*", async route => {
+      const url = new URL(route.request().url());
+      const name = decodeURIComponent(url.pathname.slice(1));
+      if (url.hostname !== "otp.test") {
+        return route.fulfill({ contentType: "application/json", body: "[]" });
+      }
+      if (name === "__qa/payload") {
+        const slug = new URL(route.request().frame().url()).pathname.split("/")[2];
+        return route.fulfill({ json: profiles.get(slug) || dashboard });
+      }
+      if (name === "assets/js/auth.js") return route.fulfill({ contentType: "text/javascript", body: auth });
+      const file = path.resolve(name);
+      if (!file.startsWith(process.cwd() + path.sep) || !fs.existsSync(file)) {
+        return route.fulfill({ status: 404, body: "" });
+      }
+      return route.fulfill({ path: file });
+    });
+    let cursor = 0;
+    const jobs = pages.flatMap(file => [1440, 390].map(width => ({ file, width })));
+    async function worker() {
+      const page = await context.newPage();
+      let current;
+      page.on("pageerror", error => {
+        issues.push({ ...current, error: error.message });
+        console.log("Ошибка", current.file, error.message);
+      });
+      while (cursor < jobs.length) {
+        current = jobs[cursor++];
+        await page.setViewportSize({ width: current.width, height: 960 });
+        await page.goto("http://otp.test/" + current.file, { waitUntil: "domcontentloaded" });
+        await page.waitForFunction(() => {
+          const root = document.querySelector("#root");
+          return root ? root.children.length > 0 : !!window.otp && !!window.OTP_DATA;
+        }, undefined, { timeout: 8000 }).catch(() => issues.push({ ...current, error: "Содержимое не загрузилось" }));
+        await page.waitForTimeout(120);
+        if (current.file.endsWith("/schedule/index.html") && await page.locator("#sch-auto").count()) {
+          await page.locator("#sch-auto").click();
+          await page.locator("#sch-wish-priority").waitFor();
+        }
+        const style = await page.evaluate(() => {
+          const body = getComputedStyle(document.body);
+          const selects = [...document.querySelectorAll("select")].map(select => {
+            const option = select.querySelector("option");
+            const css = option && getComputedStyle(option);
+            return css ? { color: css.color, background: css.backgroundColor } : null;
+          }).filter(Boolean);
+          return {
+            bg: body.backgroundColor, font: body.fontFamily, scheme: body.colorScheme,
+            buttons: [...document.querySelectorAll(".btn")].slice(0, 3).map(button => getComputedStyle(button).borderRadius),
+            sidebar: !!document.querySelector(".op-nav"), selects,
+            nav: [...document.querySelectorAll(".op-nav-desktop .nav-chip")].map(link => ({
+              color: getComputedStyle(link).color,
+              background: getComputedStyle(document.querySelector(".op-nav")).backgroundColor,
+            })),
+            overflow: document.documentElement.scrollWidth > innerWidth + 1,
+            overflowing: [...document.querySelectorAll("main *")].filter(el =>
+              el.getBoundingClientRect().right > innerWidth + 1 && el.getBoundingClientRect().width > 0)
+              .slice(0, 8).map(el => ({ tag: el.tagName, class: el.className, width: el.getBoundingClientRect().width })),
+          };
+        });
+        results.push({ ...current, ...style });
+        if (results.length % 20 === 0) console.log("Проверено экранов", results.length, "из", jobs.length);
+        if (style.overflow) issues.push({ ...current, error: "Горизонтальное переполнение страницы", elements: style.overflowing });
+        if (!style.sidebar) issues.push({ ...current, error: "Нет общей навигации" });
+        for (const link of style.nav) {
+          const foreground = luminance(link.color), background = luminance(link.background);
+          if ((Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05) < 4.5) {
+            issues.push({ ...current, error: "Недостаточный контраст навигации" });
+            break;
+          }
+        }
+        if (style.buttons.some(radius => radius !== "8px")) issues.push({ ...current, error: "Кнопки отличаются от общего стиля", buttons: style.buttons });
+        for (const option of style.selects) {
+          const foreground = luminance(option.color), background = luminance(option.background);
+          const contrast = (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+          if (option.background === "rgba(0, 0, 0, 0)" || contrast < 4.5) {
+            issues.push({ ...current, error: "Нечитаемые пункты списка", option });
+            break;
+          }
+        }
+        const screenshots = process.env.OTP_QA_SCREENSHOTS;
+        const slug = current.file.split("/")[1];
+        if (screenshots && (slug === profiles.keys().next().value || current.file.startsWith("1bceb335668c/"))) {
+          const label = current.file.replaceAll("/", "-").replace(".html", "");
+          await page.screenshot({ path: path.join(screenshots, current.width + "-" + label + ".png") });
+          if (current.file.endsWith("/schedule/index.html")) {
+            await page.locator("#sch-wish-priority").press("Alt+ArrowDown");
+            await page.waitForTimeout(150);
+            await page.screenshot({ path: path.join(screenshots, current.width + "-priority-options.png") });
+            await page.keyboard.press("Escape");
+          }
+        }
+      }
+      await page.close();
+    }
+    await Promise.all([worker(), worker(), worker()]);
+    const palettes = [...new Set(results.map(row => row.bg))];
+    if (palettes.length !== 1) issues.push({ error: "Разные базовые фоны", palettes });
+    console.log(JSON.stringify({ pages: pages.length, renders: results.length, palettes, issues }, null, 2));
+    assert.equal(issues.length, 0, "Найдены несоответствия оформления");
+  } finally {
+    await browser.close();
+  }
+}
+run().catch(error => { console.error(error.message); process.exitCode = 1; });
