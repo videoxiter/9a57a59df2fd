@@ -1400,6 +1400,9 @@
     "НВ": "dayoff", "Д": "extra", "К": "trip", "Ср": "duty", "Т": "duty",
   };
   const SCH_SHIFT_CODES = new Set(["1", "2", "3", "I", "II", "III", "2Р", "3Р"]);
+  const SCH_THIRD_EXCLUDED = ["pospelova", "yakovlev", "frolov", "bolgov", "pestovsky", "zavyalov",
+    "поспелова", "яковлев", "фролов", "болгов", "пестовский", "завьялов"];
+  const schCanThird = (employee) => !schInLine(SCH_THIRD_EXCLUDED, employee);
   const schWeekendTime = (answer, day) => answer.weekend_times?.[day] || answer.weekend_time || "05:00";
   function schTotals(symbols) {
     const weekend = symbols.filter((s) => ["I", "II", "III", "2Р", "3Р"].includes(s)).length;
@@ -1685,6 +1688,10 @@
         <th scope="col">Всего</th><th scope="col">Будни</th><th scope="col">Вых.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
       box.querySelector("#sch-calendar-legend").hidden = !Object.keys(occasions).length;
       wrap.querySelectorAll(".sch-cell").forEach((td) => td.addEventListener("click", () => {
+        if (symbol === "3" && !schCanThird(bySlug.get(td.dataset.slug))) {
+          setMsg(`${fio(td.dataset.slug)} не допущен к L1.2 (3-я смена с 10:00).`);
+          return;
+        }
         pushUndo();
         const selected = weeks.find((w) => String(w.monday) === fillPeriod);
         const dates = selected ? selected.days : [Number(td.dataset.day)];
@@ -1737,8 +1744,9 @@
         const allObj = (allRule && typeof allRule === "object") ? allRule : (allRule != null ? { need: Number(allRule) } : {});
         const forced = allMode ? (Array.isArray(allObj.who) ? allObj.who : null)
                                : schWhoFor(line.line, month, day, linesWeek);
-        const on = line.shift === "2" ? assignments.get(line.line) : emps.filter((e) => get(e.slug, day) === line.shift);
-        const pool = line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps;
+        const on = line.shift === "2" ? assignments.get(line.line) : emps.filter((e) =>
+          get(e.slug, day) === line.shift && (line.shift !== "3" || schCanThird(e)));
+        const pool = line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
         const need = allMode
           ? (allObj.need != null ? Number(allObj.need) : Number(line.need))
           : schNeedFor(line.line, month, day, line.need, linesWeek);
@@ -1813,6 +1821,9 @@
       const days = schMonthDays(month);
       const bad = [];
       for (const day of days) {
+        for (const e of emps.filter((e) => get(e.slug, day.d) === "3" && !schCanThird(e))) {
+          bad.push(`${day.d}-е: ${fio(e.slug)} не допущен к L1.2 (3-я смена)`);
+        }
         if (day.noShifts || flagOf(day.d) === "holiday") continue;
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
         if (weekend) continue;   // в выходные нормы линий не действуют
@@ -1821,7 +1832,7 @@
         const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor);
         for (const line of SCH_LINES) {
           const have = line.shift === "2" ? dayLines.get(line.line).length
-            : emps.filter((e) => get(e.slug, day.d) === line.shift).length;
+            : emps.filter((e) => get(e.slug, day.d) === line.shift && (line.shift !== "3" || schCanThird(e))).length;
           const need = needFor(line);
           if (have < need) bad.push(`${day.d}-е: ${line.line} — ${have} из ${need}`);
         }
@@ -1969,7 +1980,7 @@
           const needFor = (line) => schNeedFor(line.line, selected, day.d, line.need);
           const whoFor = (line) => schWhoFor(line.line, selected, day.d);
           const weekStart = day.d - ((day.wd + 6) % 7);
-          const wantThird = (e) => !dayOnly(e) && !answer(e).third_none && ((transition && carried.get(e.slug) === "3")
+          const wantThird = (e) => schCanThird(e) && !answer(e).third_none && ((transition && carried.get(e.slug) === "3")
             || (answer(e).third_weeks || []).map(Number).includes(weekStart));
           const line22 = SCH_LINES.find((line) => line.line === "L2.2");
           const reserved22 = (date) => line22.who.map((slug) => emps.find((e) => schInLine([slug], e)
@@ -1978,8 +1989,11 @@
             const workdays = days.filter((x) => x.d >= day.d && x.d < weekStart + 7
               && x.wd >= 1 && x.wd <= 5 && !x.holiday && !x.noShifts && flagOf(x.d) !== "holiday");
             const canThird = (e, date) => !onVacation(e, date) && !offDay(e, date) && reserved22(date) !== e;
-            const candidates = emps.filter((e) => !dayOnly(e) && !nightOnly(e))
-              .sort((a, b) => workdays.filter((x) => canThird(b, x.d)).length - workdays.filter((x) => canThird(a, x.d)).length
+            const decemberLastWeek = selected === "2026-12" && workdays.some((x) => x.d >= 28);
+            const pinned = (e) => decemberLastWeek && schInLine(["b778327bcb2f", "vtorygin", "вторыгин"], e);
+            const candidates = emps.filter(schCanThird)
+              .sort((a, b) => Number(pinned(b)) - Number(pinned(a))
+                || workdays.filter((x) => canThird(b, x.d)).length - workdays.filter((x) => canThird(a, x.d)).length
                 || Number(transition && carried.get(b.slug) === "3") - Number(transition && carried.get(a.slug) === "3")
                 || Number(wantThird(b)) - Number(wantThird(a)) || byShift("3")(a, b));
             const need = Math.max(1, ...workdays.map((x) => schNeedFor("L1.2 (3-я смена)", selected, x.d, 1)));
@@ -2006,7 +2020,7 @@
             if (!wantThird(e)) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(e.slug)} (на рабочую неделю)`);
           }
           if (thirdCount < thirdTeam.length) {
-            const candidates = emps.filter((e) => eligibleDay(e) && !dayOnly(e)).sort(byShift("3"));
+            const candidates = emps.filter((e) => eligibleDay(e) && schCanThird(e)).sort(byShift("3"));
             for (const third of candidates.slice(0, thirdTeam.length - thirdCount)) {
               assign(third, day, "3");
               thirdCount++;
@@ -2110,11 +2124,18 @@
       if (b) b.addEventListener("click", () => setFlag(kind));
     });
     const packLines = (payload) => Object.assign({}, payload, { __lines: SCH_LINE_NEED });
+    const validThird = () => {
+      const invalid = emps.find((e) => !schCanThird(e) && Object.values(cell[e.slug] || {}).includes("3"));
+      if (invalid) setMsg(`${fio(invalid.slug)} не допущен к L1.2. Исправьте его 3-и смены перед сохранением.`);
+      return !invalid;
+    };
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
+      if (!validThird()) return;
       const res = await A.scheduleSave(month, packLines(cell), "draft", "черновик из админки");
       setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : "Не удалось сохранить (нужен админ-вход)");
     });
     const btnPub = box.querySelector("#sch-publish"); if (btnPub) btnPub.addEventListener("click", async () => {
+      if (!validThird()) return;
       const res = await A.scheduleSave(month, packLines(cell), "published", "публикация графика");
       if (!res || !res.ok) { setMsg("Не удалось опубликовать"); return; }
       /* задача агенту: перенести опубликованный месяц в data.js и на сайт */

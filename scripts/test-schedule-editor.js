@@ -41,7 +41,7 @@ async function setup({ answers = [], previous = null, previousMonth = "2026-11",
   ids.set("#schedule-app", host);
   let saved, summary;
   const data = {
-    employees: ["frolov", "bolgov", "zavyalov", "melnikov", "pestovsky", "yuryev",
+    employees: ["frolov", "bolgov", "zavyalov", "yakovlev", "melnikov", "pestovsky", "yuryev",
       "eliseev", "agarov", "vtorygin", "khasanov", "pospelova", "another"].map((id) => ({
       id: "profile-" + id, slug: id, fullName: "Сотрудник " + id,
     })),
@@ -71,7 +71,7 @@ async function setup({ answers = [], previous = null, previousMonth = "2026-11",
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
-    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays }));", context);
+    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird }));", context);
   select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
   const auto = async () => { await click("sch-auto"); await click("sch-save"); return saved; };
@@ -84,12 +84,15 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
 
 (async () => {
   const dated = [5, 6, 12, 13, 19];
-  const { auto, click, select, summary, schDayLines, schTotals, schWorkingWeeks, testCell, saved } = await setup({
-    previous: { "profile-frolov": { 30: "3" }, eliseev: { 30: "3" }, zavyalov: { 30: "1" } },
+  const { auto, click, select, summary, schDayLines, schTotals, schWorkingWeeks, schCanThird, testCell, saved } = await setup({
+    previous: { "profile-frolov": { 30: "3" }, pospelova: { 30: "3" }, yakovlev: { 30: "3" },
+      eliseev: { 30: "3" }, zavyalov: { 30: "1" } },
     answers: [
-      answer("pestovsky", { off_dates: [2] }),
+      answer("pestovsky", { off_dates: [2], third_weeks: [7,14,21,28] }),
       answer("agarov", { weekend_dates: [5], weekend_times: { 5: "05:00" } }),
-      answer("bolgov", { weekend_dates: dated, weekend_time: "05:00", weekend_times: { 5: "08:00" },
+      ...["pospelova", "yakovlev", "frolov", "zavyalov"].map((slug) =>
+        answer(slug, { third_weeks: [7,14,21,28] })),
+      answer("bolgov", { third_weeks: [7,14,21,28], weekend_dates: dated, weekend_time: "05:00", weekend_times: { 5: "08:00" },
         comment: "<b>Смены</b>\n" + "длинный комментарий ".repeat(10) }),
       answer("profile-another", { third_weeks: [7, 14, 21, 28], weekend_dates: [31], weekend_times: { 31: "10:00" } }),
     ],
@@ -108,7 +111,12 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(plan, "yuryev", 3), "2");
   assert.equal(at(plan, "pestovsky", 28), "2");
   assert.equal(at(plan, "zavyalov", 28), "1");
-  assert.equal(at(plan, "another", 28), "3");
+  for (const day of [28,29,30]) assert.equal(at(plan, "vtorygin", day), "3");
+  for (const slug of ["pospelova", "yakovlev", "frolov", "bolgov", "pestovsky", "zavyalov"]) {
+    assert.ok(Object.values(plan["profile-" + slug]).every((v) => v !== "3"), slug + " не допущен к L1.2");
+  }
+  assert.equal(schCanThird({ slug: "cb3d9562760a", alias: "cb3d9562760a", fio: "Яковлев Евгений Евгеньевич" }), false);
+  assert.equal(schCanThird({ slug: "d2b44b366961", fio: "Поспелова Екатерина Васильевна" }), false);
   assert.equal(at(plan, "bolgov", 5), "II");
   assert.equal(at(plan, "another", 31), "III");
   assert.ok(!["I", "II"].includes(at(plan, "bolgov", 6)));
@@ -202,5 +210,21 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.ok(boundary.schMonthDays("2026-03").find((d) => d.d === 9).holiday);
   assert.ok(boundary.schMonthDays("2026-05").find((d) => d.d === 11).holiday);
   assert.ok(boundary.schMonthDays("2027-02").find((d) => d.d === 22).holiday);
+  const pinnedAbsent = await setup({
+    vacations: [{ emp_slug: "vtorygin", from_day: 29, to_day: 29 }],
+  });
+  const replacement = await pinnedAbsent.auto();
+  assert.equal(at(replacement, "vtorygin", 28), "3");
+  assert.equal(at(replacement, "vtorygin", 29), "О");
+  assert.equal(at(replacement, "vtorygin", 30), "3");
+  assert.equal(shiftsOn(replacement, 29, "3"), 1);
+  assert.match(pinnedAbsent.select("#sch-report").html, /29-е: 3-я смена — замена отсутствующего сотрудника недели/);
+  const noAllowed = await setup({
+    vacations: ["melnikov", "yuryev", "eliseev", "agarov", "vtorygin", "khasanov", "another"].map((slug) =>
+      ({ emp_slug: slug, from_day: 1, to_day: 31 })),
+  });
+  const emptyThird = await noAllowed.auto();
+  assert.ok(Object.values(emptyThird).every((row) => !Object.values(row).includes("3")));
+  assert.match(noAllowed.select("#sch-report").html, /нет доступного сотрудника на 3-ю смену/);
   console.log("Автосборка, декабрьские смены, замены, пожелания и отметки календаря проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
