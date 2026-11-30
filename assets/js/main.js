@@ -839,9 +839,13 @@
     };
     const list = D.employees.filter((e) => e.status !== "left")
       .map((e) => {
-        const st = byEmp.has(e.slug) ? stateOf(byEmp.get(e.slug)) : { kind: "idle", label: "не начинал", icon: "ph-moon", since: null, sec: 0 };
+        const events = byEmp.get(e.slug) || [];
+        const st = events.length ? stateOf(events) : { kind: "idle", label: "не начинал", icon: "ph-moon", since: null, sec: 0 };
         if (st.kind === "idle") { const a = absenceStatus(e); if (a) return { emp: e, st: a }; }
-        return { emp: e, st };
+        const statusEvent = events.findLast((event) => st.kind === "done" ? event.type === "shift_stop"
+          : st.kind === "pause" ? ["break_start", "absence_start"].includes(event.type)
+            : ["shift_start", "break_end", "absence_start", "absence_end"].includes(event.type));
+        return { emp: e, st, source: statusEvent?.source };
       })
       .sort((a, b) => order[a.st.kind] - order[b.st.kind] || String(a.emp.fullName).localeCompare(String(b.emp.fullName), "ru"));
     // кто сейчас отсутствует (последнее событие — начало отсутствия)
@@ -894,10 +898,16 @@
     const linesByEmployee = new Map(homeStatus ? list.map(({ emp }) => [
       emp.id, linesOf(emp.fullName, lineDate).filter((line) => line.current).map((line) => line.id).join(", "),
     ]) : []);
+    const sourceLabel = (source) => {
+      if (!source || source.kind === "unknown") return "Источник не определён";
+      if (source.kind === "app") return ["Приложение", source.host, source.os].filter(Boolean).join(" · ");
+      return ["Сайт", source.browser, source.os, source.device].filter(Boolean).join(" · ");
+    };
     const rowsHtml = (l) => filterList(l).map((x) => `<div class="op-tr k-${x.st.kind}" data-ns="${escNow(x.emp.id)}" role="row">
       <a class="op-name" href="${opLink(x)}" title="Открыть профиль">${escNow(x.emp.fullName)} <i class="ph-bold ph-arrow-up-right" aria-hidden="true"></i></a>
       ${homeStatus ? `<span class="op-line">${escNow(linesByEmployee.get(x.emp.id) || "—")}</span>` : ""}
-      <span class="op-st"><i class="ph-bold ${x.st.icon}" aria-hidden="true"></i> ${escNow(x.st.label)}</span>
+      <span class="op-st"><span><i class="ph-bold ${x.st.icon}" aria-hidden="true"></i> ${escNow(x.st.label)}</span>
+        ${homeStatus && ["work", "pause", "done"].includes(x.st.kind) ? `<small class="op-source">${escNow(sourceLabel(x.source))}</small>` : ""}</span>
       <span class="op-since">${x.st.since ? hm(x.st.since) : "—"}</span>
       <span class="op-time${x.st.kind === "idle" ? " is-idle" : ""}">${x.st.kind === "idle" ? "—" : hms(x.st.sec)}</span>
       <a class="op-go" href="${opLink(x, "start/")}" title="«Стартовая»: смена, перерывы, отсутствие">Стартовая</a>

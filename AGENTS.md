@@ -11,6 +11,11 @@
 - Статический сайт «Сайт ОТП» (HTML/CSS/JS без сборки), хостинг GitHub Pages:
   `https://videoxiter.github.io/9a57a59df2fd/1bceb335668c/`.
 - Бэкенд — Supabase (см. `supabase/functions/api`, `notify`, `cron`; SQL — `scripts/*.sql`).
+- При вызовах Supabase через Composio явно указывать аккаунт
+  `supabase_ungod-lining` и проект `qfhjkynkvltquzyskfgi`.
+  Подключение `supabase_chancy-quarl` относится к Family Quest.
+- Служебные источники статусов — `docs/ИСТОЧНИКИ-СТАТУСОВ.md`.
+  По поручению владельца эту функцию не описывать в обновлениях для сотрудников.
 - План доработок и статусы — `docs/ПЛАН-ДОРАБОТОК.md`.
 - Правки JS/CSS не требуют регенерации страниц; версия `V` в генераторах нужна только для ссылок на ассеты в HTML.
 

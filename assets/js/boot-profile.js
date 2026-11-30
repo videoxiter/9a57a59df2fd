@@ -55,7 +55,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261130-legend";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261130-legend";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261130-source";
       document.body.appendChild(profile);
     };
     s.onerror = function () { fail("Не удалось загрузить календарь.", true); };

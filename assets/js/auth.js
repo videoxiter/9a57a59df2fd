@@ -84,6 +84,15 @@
     api: function (slug, path, method, body) {
       var c = CLOUD();
       if (!c) return Promise.reject(new Error("offline"));
+      var eventSources = {};
+      if (String(path).split("?")[0] === "otp_time_events" && String(method).toUpperCase() === "POST" && Array.isArray(body)) {
+        body = body.map(function (event) {
+          var row = Object.assign({}, event);
+          if (row._source) eventSources[row.id] = row._source;
+          delete row._source;
+          return row;
+        });
+      }
       return fetch(c.url.replace(/\/$/, "") + "/functions/v1/api", {
         method: "POST",
         headers: {
@@ -91,7 +100,7 @@
           apikey: c.key,
           Authorization: "Bearer " + c.key,
         },
-        body: JSON.stringify({ token: tok(slug), path: path, method: method || "GET", body: body }),
+        body: JSON.stringify({ token: tok(slug), path: path, method: method || "GET", body: body, event_sources: eventSources }),
       }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); });
     },
     selfUpdate: function (slug, pass, avatar) {

@@ -2151,6 +2151,7 @@ function robotMenuHtml() {
       .catch(() => mine(stLocal()));
   }
   function stAdd(ev) {
+    ev._source = ev._source || { kind: "web", userAgent: navigator.userAgent };
     const list = stLocal().filter((x) => x.id !== ev.id);
     list.push(ev); stLocalSave(list);
     // строку «не отправлено» не мигаем на каждое нажатие: она появится,

@@ -3409,3 +3409,4 @@ html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important
   .op-home .op-line, .op-home .op-th .op-th-since { display: none; }
   .op-home .op-th span:last-child { display: none; }
 }
+.op-home .op-source { display: block; margin-top: 4px; color: var(--op-muted); font-size: .7rem; line-height: 1.4; overflow-wrap: anywhere; }

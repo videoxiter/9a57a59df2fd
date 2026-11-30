@@ -17,6 +17,22 @@ const CORS = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
+function eventSource(client: any, device: string, userAgent: string) {
+  const clean = (value: unknown) => String(value || "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 160);
+  if (client?.kind === "app" || device) {
+    return { kind: "app", host: clean(client?.host), os: clean(client?.os), version: clean(client?.version) };
+  }
+  const ua = String(client?.userAgent || userAgent).slice(0, 600);
+  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera"
+    : /Firefox\/|FxiOS\//.test(ua) ? "Firefox" : /Chrome\/|CriOS\//.test(ua) ? "Chrome"
+    : /Safari\//.test(ua) ? "Safari" : "";
+  const os = /Android/i.test(ua) ? "Android" : /iPhone|iPad|iPod/i.test(ua) ? "iOS"
+    : /Windows/i.test(ua) ? "Windows" : /Macintosh|Mac OS/i.test(ua) ? "macOS" : /Linux/i.test(ua) ? "Linux" : "";
+  const type = /iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)) ? "планшет"
+    : /Mobile|iPhone|iPod/i.test(ua) ? "телефон" : browser ? "ПК" : "";
+  return { kind: browser || client?.kind === "web" ? "web" : "unknown", browser, os, device: type };
+}
+
 // белый список таблиц и разрешённые методы
 const ALLOWED: Record<string, string[]> = {
   otp_time_events: ["GET", "POST", "PATCH"],
@@ -140,12 +156,35 @@ Deno.serve(async (req: Request) => {
     "Content-Type": "application/json",
     Prefer: "return=representation",
   };
-  const r = await fetch(`${SB}/rest/v1/${path}`, {
+  const eventsPost = table === "otp_time_events" && method === "POST";
+  let body = p.body === undefined ? [] : p.body;
+  let target = path;
+  if (eventsPost) {
+    const rows = Array.isArray(body) ? body : [body];
+    const sources = Object.fromEntries(rows.map((row: any) => [row.id,
+      eventSource(p.event_sources?.[row.id] || p.client, String(p.device || ""), req.headers.get("user-agent") || "")]));
+    body = { p_rows: rows, p_sources: sources };
+    target = "rpc/otp_events_insert_with_sources";
+  }
+  const r = await fetch(`${SB}/rest/v1/${target}`, {
     method,
     headers: h,
-    body: method === "GET" ? undefined : JSON.stringify(p.body === undefined ? [] : p.body),
+    body: method === "GET" ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
+  if (r.ok && table === "otp_time_events" && method === "GET" && s.admin) {
+    const rows = JSON.parse(text);
+    if (Array.isArray(rows) && rows.length) {
+      const meta = await fetch(`${SB}/rest/v1/rpc/otp_event_sources_get`, {
+        method: "POST", headers: h, body: JSON.stringify({ p_ids: rows.map((row: any) => row.id) }),
+      });
+      if (meta.ok) {
+        const sources = new Map((await meta.json()).map((row: any) => [row.event_id, row.source]));
+        return json(rows.map((row: any) => ({ ...row, source: sources.get(row.id) || null })));
+      }
+      console.error("Event sources read failed", meta.status);
+    }
+  }
   return new Response(text, {
     status: r.status,
     headers: { ...CORS, "Content-Type": "application/json" },

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import socket
 import ssl
 import subprocess
 import sys
@@ -30,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -593,6 +594,13 @@ class Api:
 
     def api(self, path: str, method: str = "GET", body=None):
         payload = {"token": self.token, "path": path, "method": method, "body": body}
+        if path.split("?")[0] == "otp_time_events" and method == "POST":
+            payload["client"] = {
+                "kind": "app",
+                "host": socket.gethostname(),
+                "os": {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, sys.platform),
+                "version": VERSION,
+            }
         if self.device:
             payload["device"] = self.device
         return http_json(f"{self.url}/functions/v1/api", "POST", payload,

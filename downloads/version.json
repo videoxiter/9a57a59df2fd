@@ -1,17 +1,10 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "url": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
   "setup": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
-  "setupSha256": "584cd46046c03aafe5b70d0c9df4005766b694e75469d11a108e130afaaf8c00",
-  "sha256": "584cd46046c03aafe5b70d0c9df4005766b694e75469d11a108e130afaaf8c00",
-  "size": 23196332,
-  "date": "2026-11-28T18:03:03+00:00",
-  "notes": [
-    "Оперативная лента и цифровые награды",
-    "Главное окно показывает состояние смены, таймер и основное доступное действие.",
-    "В разделе «Награды» видны личные цифровые награды и количество получений.",
-    "Из списка можно перейти на сайт за подробностями."
-  ],
-  "title": "Оперативная лента и цифровые награды",
+  "setupSha256": "170dcd62c29d5dca13d9e3627e6c98daa7a22ba2ef560586c069dabec125a55c",
+  "sha256": "170dcd62c29d5dca13d9e3627e6c98daa7a22ba2ef560586c069dabec125a55c",
+  "size": 23195963,
+  "date": "2026-11-30T12:02:47+00:00",
   "guide": "https://videoxiter.github.io/9a57a59df2fd/downloads/%D0%A3%D0%A1%D0%A2%D0%90%D0%9D%D0%9E%D0%92%D0%9A%D0%90-%D0%9F%D0%A0%D0%98%D0%9B%D0%9E%D0%96%D0%95%D0%9D%D0%98%D0%AF.pdf"
 }

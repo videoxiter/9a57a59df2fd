@@ -20,11 +20,22 @@ for (const name of fs.readdirSync(path.join(dataRoot, "dist/profiles"))) {
 const pages = execFileSync("git", ["ls-files", "-z", "team/**/index.html", "1bceb335668c/index.html", "1bceb335668c/**/index.html"],
   { encoding: "utf8" }).split("\0").filter(file => file && (!process.env.OTP_QA_FILTER || file.includes(process.env.OTP_QA_FILTER)));
 const auth = `
+  const sourcesEnabled = ${process.env.OTP_QA_SOURCES === "1"};
   const payload = () => fetch("/__qa/payload").then(r => r.json());
   window.OTP_AUTH = new Proxy({
     token: () => "qa-local",
     session: async () => ({ role: "admin", admin: true, slug: "admin" }),
-    api: async () => [],
+    api: async (_slug, path) => {
+      if (!sourcesEnabled || !path.startsWith("otp_time_events")) return [];
+      const data = await payload();
+      return (data.employees || []).filter(employee => employee.status !== "left").slice(0, 3).flatMap((employee, index) => {
+        const base = { empSlug: employee.slug, day: "2026-11-30" };
+        const start = { ...base, id: "qa-start-" + index, type: "shift_start", at: "2026-11-30T05:00:00Z", source: { kind: "web", browser: "Edge", os: "Windows", device: "ПК" } };
+        if (index === 0) return [start];
+        return [start, { ...base, id: "qa-current-" + index, type: index === 1 ? "break_start" : "shift_stop",
+          slot: "tech1", at: "2026-11-30T06:00:00Z", source: { kind: "app", host: "<TEST-PC>", os: "Windows" } }];
+      });
+    },
     isAdmin: async () => true,
     protect() {},
     dataGet: async () => ({ ok: true, payload: await payload() }),
@@ -89,6 +100,13 @@ async function run() {
           return root ? root.children.length > 0 : !!window.otp && !!window.OTP_DATA;
         }, undefined, { timeout: 8000 }).catch(() => issues.push({ ...current, error: "Содержимое не загрузилось" }));
         await page.waitForTimeout(120);
+        if (process.env.OTP_QA_SOURCES === "1" && current.file === "1bceb335668c/index.html") {
+          await page.locator(".op-source").first().waitFor();
+          const labels = await page.locator(".op-source").allTextContents();
+          assert.ok(labels.some(label => label.includes("Сайт · Edge · Windows · ПК")));
+          assert.ok(labels.some(label => label.includes("Приложение · <TEST-PC> · Windows")));
+          assert.equal(await page.locator(".op-source TEST-PC").count(), 0);
+        }
         if (current.file.endsWith("/schedule/index.html") && await page.locator("#sch-auto").count()) {
           await page.locator("#sch-auto").click();
           await page.locator("#sch-wish-priority").waitFor();
