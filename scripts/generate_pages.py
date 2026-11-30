@@ -93,7 +93,7 @@ TEMPLATE = """<!DOCTYPE html>
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/regular/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/fill/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/bold/style.css">
-  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=20261130">
+  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=__CALENDAR_V__">
 </head>
 <body class="otp-shell" data-profile="__ID__" data-section="__SECTION__">
   <div class="bg-stage"></div>
@@ -129,7 +129,7 @@ __SECNAV__
   <script src="__PREFIX__assets/js/auth.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=20261130"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__"></script>
 </body>
 </html>
 """
@@ -242,6 +242,7 @@ def main():
             html = (TEMPLATE
                     .replace("__PREFIX__", prefix)
                     .replace("__V__", V)
+                    .replace("__CALENDAR_V__", "20261130-legend" if key in ("start", "graph") else "20261130")
                     .replace("__ID__", e["id"])
                     .replace("__SECTION__", key)
                     .replace("__SECNAV__", secnav_html(rel, key, secs))

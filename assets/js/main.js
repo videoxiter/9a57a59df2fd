@@ -1589,10 +1589,6 @@
         <summary id="sch-report-summary">Замечания автосборки</summary>
         <ul id="sch-report-list"></ul>
       </details>
-      <div class="staff-hint sch-calendar-legend" id="sch-calendar-legend" hidden>
-        <span class="sch-event sch-event-birthday" aria-hidden="true">●</span> День рождения
-        <span class="sch-event sch-event-anniversary" aria-hidden="true">◆</span> Годовщина работы
-      </div>
       <div class="sch-wrap" id="sch-wrap"></div>
       <h4>Линии сотрудников</h4>
       <div class="sch-toolbar" id="sch-line-tools">
@@ -1605,7 +1601,8 @@
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
       <div class="sch-lines" id="sch-lines"></div>
-      <div class="sch-vac" id="sch-vac"></div>`;
+      <div class="sch-vac" id="sch-vac"></div>
+      ${window.OTP_CALENDAR.scheduleLegend()}`;
     app.appendChild(box);
 
     let month = nextMonth;
@@ -1683,13 +1680,14 @@
       }));
       const head = days.map((x) => {
         const f = flagOf(x.d);
+        const eve = month.endsWith("-12") && x.d === 31;
         const cls = `${x.wd === 0 || x.wd === 6 ? "is-sun" : ""}${x.holiday || f === "holiday" ? " is-holiday" : ""}${f === "short" ? " is-short" : ""}`;
         const hasEvent = emps.some((e) => events.get(e.slug).get(x.d).length);
-        const title = [WD_FULL[x.wd], x.holiday ? "праздник по графику" : "",
+        const title = [WD_FULL[x.wd], eve ? "31 декабря, особый график смен" : x.holiday ? "праздник по графику" : "",
           x.noShifts || f === "holiday" ? "смен нет" : "", f === "short" ? "укороченный день" : "",
           hasEvent ? "есть событие у сотрудника" : ""].filter(Boolean).join(" · ");
         return `<th scope="col" class="${cls}" title="${title}"><span class="sch-weekday">${WD_SHORT[x.wd]}</span>
-          ${x.d}${f === "short" ? "*" : ""}${hasEvent ? '<span class="sch-date-event" aria-label="Есть событие у сотрудника">•</span>' : ""}</th>`;
+          ${x.d}${eve ? window.OTP_CALENDAR.newYearEve : ""}${f === "short" ? "*" : ""}${hasEvent ? '<span class="sch-date-event" aria-label="Есть событие у сотрудника">•</span>' : ""}</th>`;
       }).join("");
       const rowsHtml = emps.map((e) => {
         const cells = days.map((x) => {
@@ -1709,7 +1707,6 @@
       const wrap = box.querySelector("#sch-wrap");
       if (wrap) wrap.innerHTML = `<table class="sch-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
         <th scope="col">Всего</th><th scope="col">Будни</th><th scope="col">Вых.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
-      box.querySelector("#sch-calendar-legend").hidden = !Object.keys(occasions).length;
       wrap.querySelectorAll(".sch-cell").forEach((td) => td.addEventListener("click", () => {
         if (symbol === "3" && !schCanThird(bySlug.get(td.dataset.slug))) {
           setMsg(`${fio(td.dataset.slug)} не допущен к L1.2 (3-я смена с 10:00).`);

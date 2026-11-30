@@ -2951,9 +2951,13 @@ html.auth-lock body > :not(.auth-gate):not(script):not(style) { display: none !i
 .sch-event { display: inline-block; margin-left: 3px; font-size: .62rem; vertical-align: top; }
 .sch-event-birthday { color: #db74b8; }
 .sch-event-anniversary { color: #34b997; }
-.sch-calendar-legend { margin: 8px 0 0; }
-.sch-calendar-legend .sch-event { margin-left: 12px; vertical-align: baseline; }
-.sch-calendar-legend .sch-event:first-child { margin-left: 0; }
+.schedule-legend { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; font-size: .86rem; }
+.schedule-legend h4 { margin: 0 0 10px; }
+.schedule-legend h5 { margin: 0; font-size: inherit; }
+.schedule-legend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-bottom: 12px; }
+.schedule-legend ul { margin: 4px 0 0; padding-left: 1.2em; }
+.schedule-legend p { margin: 6px 0 0; }
+.schedule-eve { margin-inline-start: .2em; }
 .sch-who.is-assigned { border-color: var(--accent, #22d3ee); }
 .sch-assignment-table td { padding: 0; vertical-align: top; }
 .sch-line-cell { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 55px; min-height: 34px;
@@ -2975,6 +2979,7 @@ html.auth-lock body > :not(.auth-gate):not(script):not(style) { display: none !i
 .calendar-events li { border-left: 3px solid #d69c39; padding: 3px 7px; margin: 3px 0; font-size: .78rem; overflow-wrap: anywhere; background: rgba(214,156,57,.12); }
 .calendar-events .calendar-event-birthday { border-color: #db74b8; background: rgba(219,116,184,.12); }
 .calendar-events .calendar-event-anniversary { border-color: #34b997; background: rgba(52,185,151,.12); }
+.calendar-events .calendar-event-eve { border-color: #598761; background: rgba(89,135,97,.15); }
 .gs-table .calendar-events { min-width: 130px; }
 .gs-cell .calendar-events { grid-column: 1 / -1; }
 .st-calendar { padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 12px; }

@@ -187,6 +187,8 @@ def build_pages():
         # с сервера после входа администратора, затем подключает модули дашборда
         for js in ("themes.js", "cloud-config.js", "auth.js"):
             body.append(f'  <script src="{prefix}assets/js/{js}?v={V}"></script>')
+        if path == "schedule":
+            body.append(f'  <script src="{prefix}assets/js/calendar.js?v={V}"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
         body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}"></script>')
         body.append("</body>\n</html>\n")

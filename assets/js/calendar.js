@@ -1,4 +1,4 @@
-/* Календарь событий для личных страниц. Даты сотрудников приходят после входа. */
+/* События и обозначения графика. Даты сотрудников приходят после входа. */
 (function () {
   "use strict";
   const holidays = {
@@ -8,12 +8,57 @@
     "05-09": "День Победы", "06-12": "День России",
     "11-04": "День народного единства", "12-31": "Канун Нового года",
   };
+  const newYearEve = '<span class="schedule-eve" role="img" aria-label="31 декабря, особый график смен" title="31 декабря, особый график смен">🎄</span>';
+  const eveShifts = [
+    ["I", "05:00–10:00", "07:00–07:15 и 08:30–08:45"],
+    ["II", "08:00–13:00", "09:30–09:45 и 10:45–11:00"],
+    ["III", "10:00–15:00", "11:30–11:45 и 12:30–12:45"],
+  ];
+  const legendGroups = [
+    ["Будничные смены и дежурства", [
+      ["1", "первая смена, 05:00–13:00"], ["2", "вторая смена, 09:00–18:00"],
+      ["3", "третья смена, 10:00–19:00"], ["Ср", "дежурный по срочке, 09:00–18:00"],
+      ["Т", "дежурство «Тания», 09:00–18:00"], ["Д", "дополнительная смена"],
+    ]],
+    ["Выходные смены", [
+      ["I", "первая, 05:00–14:00"], ["II", "вторая, 08:00–17:00"],
+      ["III", "дополнительная дневная"], ["2Р", "рабочий выходной, смена 2"],
+      ["3Р", "рабочий выходной, смена 3"],
+    ]],
+    ["Отдых и другие отметки", [
+      ["В", "выходной"], ["О", "отпуск"], ["Б", "больничный"], ["У", "учебный отпуск"],
+      ["X", "отгул за свой счёт"], ["НВ", "отгул с отработкой"], ["Я", "отработка за отгул"],
+      ["К", "командировка"], ["С", "семинар"], ["Пустая ячейка", "нет данных о смене"],
+    ]],
+  ];
+  function scheduleLegend() {
+    return `<section class="schedule-legend" aria-label="Обозначения в графике">
+      <h4>Обозначения в графике</h4>
+      <div class="schedule-legend-grid">
+        ${legendGroups.map(([heading, marks]) => `<div><h5>${heading}</h5><ul>
+          ${marks.map(([code, meaning]) => `<li><b>${code}</b> — ${meaning}</li>`).join("")}
+        </ul></div>`).join("")}
+        <div><h5>Календарные отметки</h5><ul>
+          <li><b>*</b> — укороченный день</li>
+          <li><b>•</b> — у сотрудника есть событие в этот день</li>
+          <li><b class="sch-event-birthday">●</b> — день рождения</li>
+          <li><b class="sch-event-anniversary">◆</b> — годовщина работы</li>
+          <li>Выделенная дата в таблице руководителя — выходной, праздник или день без смен</li>
+        </ul></div>
+      </div>
+      <h5>${newYearEve} 31 декабря</h5>
+      <p>Три укороченные смены без обеда.</p>
+      <ul>${eveShifts.map(([code, time, breaks]) =>
+        `<li><b>${code}</b> — ${time}, перерывы ${breaks}</li>`).join("")}</ul>
+      <p>1 и 2 января и 8 марта смен нет. Другие дни без смен и укороченные дни отмечаются в графике.</p>
+    </section>`;
+  }
   function today() {
     return new Date(new Date().toLocaleString("en-US", { timeZone: "Europe/Moscow" }));
   }
   function events(date, occasions) {
     const day = String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
-    const result = holidays[day] ? [{ kind: "holiday", title: holidays[day] }] : [];
+    const result = holidays[day] ? [{ kind: day === "12-31" ? "eve" : "holiday", title: holidays[day] }] : [];
     for (const person of occasions || []) {
       if (person.birthday === day) result.push({ kind: "birthday", title: "День рождения — " + person.name });
       const years = date.getFullYear() - Number(person.started?.slice(0, 4));
@@ -28,7 +73,7 @@
   function html(date, occasions) {
     const list = events(date, occasions);
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
-      `<li class="calendar-event-${event.kind}">${escape(event.title)}</li>`).join("") + "</ul>" : "";
+      `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html };
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend };
 })();

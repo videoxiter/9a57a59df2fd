@@ -882,7 +882,11 @@ function robotMenuHtml() {
 
   const calendarToday = calendar.today();
   const CUR_YEAR = calendarToday.getFullYear();
-  const GS = { period: "today", scope: "me", year: CUR_YEAR, day: calendarToday.getDate(), month: isoOf(calendarToday), showPast: false };
+  const requestedMonth = SECTION === "graph" ? new URLSearchParams(location.search).get("month") : null;
+  const graphMonthOffset = [-1, 0, 1].find((offset) =>
+    isoOf(new Date(CUR_YEAR, calendarToday.getMonth() + offset, 1)) === requestedMonth);
+  const graphPeriod = { "-1": "prev", 0: "month", 1: "next" }[graphMonthOffset] || "today";
+  const GS = { period: graphPeriod, scope: "me", year: CUR_YEAR, day: calendarToday.getDate(), showPast: false };
   /* порядок отделa: сначала по времени смены, затем по линии (L0 → L3) */
   const LINE_ORDER = ["L0", "L1.1", "L1.2", "L2.1", "L2.2", "L2.3", "L2.4", "L3"];
   const timeRank = (sh) => { const h = sh && sh.time ? parseInt(String(sh.time).slice(0, 2), 10) : NaN; return Number.isFinite(h) ? h : 9; };
@@ -1064,6 +1068,7 @@ function robotMenuHtml() {
       </div>
 
       <div class="gs-panel" id="gs-panel"></div>
+      ${calendar.scheduleLegend()}
     </section>
 
     <section class="p-sec" data-reveal>
@@ -3236,9 +3241,10 @@ function robotMenuHtml() {
         </div>
         <div class="poll-foot">
           ${res.acked_at ? "" : '<button class="btn btn-primary" id="ack-go" type="button"><i class="ph-bold ph-check"></i> Ознакомлен</button>'}
-          <a class="btn btn-ghost" href="graph/index.html">Открыть мой график</a>
+          <a class="btn btn-ghost" href="../graph/index.html?month=${encodeURIComponent(res.month)}">Открыть мой график</a>
           <span class="staff-hint" id="ack-msg">Подтверждение нужно, чтобы руководитель видел, кто график видел.</span>
-        </div>`;
+        </div>
+        ${calendar.scheduleLegend()}`;
       sec.appendChild(box);
       const btn = box.querySelector("#ack-go");
       if (btn) btn.addEventListener("click", async () => {

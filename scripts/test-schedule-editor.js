@@ -13,6 +13,13 @@ assert.ok(calendar.html(new Date(2026, 11, 2), occasions).includes("&lt;script&g
 assert.ok(calendar.html(new Date(2026, 11, 2), occasions).includes("1 год"));
 assert.ok(calendar.html(new Date(2026, 0, 1), []).includes("Новый год"));
 assert.equal(calendar.html(new Date(2026, 10, 30), []), "");
+assert.match(calendar.html(new Date(2026, 11, 31), []), /🎄.*Канун Нового года/);
+assert.doesNotMatch(calendar.html(new Date(2026, 11, 30), []), /🎄/);
+const legend = calendar.scheduleLegend();
+for (const code of ["1", "2", "3", "I", "II", "III", "Ср", "Т", "Д", "В", "О", "Б", "У", "Я", "НВ", "X", "К", "С", "2Р", "3Р"]) {
+  assert.ok(legend.includes(`<b>${code}</b>`), `В памятке отсутствует код ${code}`);
+}
+for (const time of ["05:00–10:00", "08:00–13:00", "10:00–15:00"]) assert.ok(legend.includes(time));
 const start = source.indexOf("  const escNow = (s)", source.indexOf("/* ---------------- v22:"));
 const end = source.indexOf("  async function initStaffPage()", start);
 
@@ -74,7 +81,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     constructor(...args) { super(...(args.length ? args : [2026, 10, 30])); }
   }
   const isoOf = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-  const context = { document: doc, window: { OTP_DATA: data, OTP_AUTH: auth }, $: select, Date: TestDate, isoOf,
+  const context = { document: doc, window: { OTP_DATA: data, OTP_AUTH: auth, OTP_CALENDAR: calendar }, $: select, Date: TestDate, isoOf,
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
@@ -111,6 +118,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     missing: ["Не ответил"],
   });
   const plan = await auto();
+  assert.match(select("#sch-wrap").html, /31<span class="schedule-eve"/);
   assert.equal(plan.__assignments["1"]["L1.2 (3-я смена)"][0], "profile-eliseev");
   assert.equal(plan.__assignments["28"]["L1.2 (3-я смена)"][0], "profile-vtorygin");
   assert.equal(plan.__assignments["1"]["L2.2"][0], "profile-pestovsky");
