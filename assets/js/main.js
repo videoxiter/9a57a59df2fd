@@ -1400,6 +1400,8 @@
     "НВ": "dayoff", "Д": "extra", "К": "trip", "Ср": "duty", "Т": "duty",
   };
   const SCH_SHIFT_CODES = new Set(["1", "2", "3", "I", "II", "III", "2Р", "3Р"]);
+  const SCH_WORK_CODES = new Set([...SCH_SHIFT_CODES, "Д", "Ср", "Т"]);
+  const schCanWeekend = (employee) => !schInLine(["yakovlev", "яковлев", "cb3d9562760a"], employee);
   const SCH_THIRD_EXCLUDED = ["pospelova", "yakovlev", "frolov", "bolgov", "pestovsky", "zavyalov",
     "поспелова", "яковлев", "фролов", "болгов", "пестовский", "завьялов"];
   const schCanThird = (employee) => !schInLine(SCH_THIRD_EXCLUDED, employee);
@@ -1648,6 +1650,7 @@
 
     const get = (slug, d) => (cell[slug] || {})[String(d)] || "";
     const put = (slug, d, v) => {
+      if (!lineDay(d) && (v === "X" || (!schCanWeekend(bySlug.get(slug)) && SCH_WORK_CODES.has(v)))) v = "В";
       cell[slug] = cell[slug] || {};
       if (v) cell[slug][String(d)] = v; else delete cell[slug][String(d)];
     };
@@ -1770,6 +1773,14 @@
     };
     const materializeAssignments = () => {
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
+    };
+    const normalizeRestDays = () => {
+      for (const day of schMonthDays(month).filter((date) => !lineDay(date.d))) {
+        for (const e of emps) {
+          const value = get(e.slug, day.d);
+          if (value === "X" || (!schCanWeekend(e) && SCH_WORK_CODES.has(value))) put(e.slug, day.d, "В");
+        }
+      }
     };
     const editLine = (slug, dates, lineName) => {
       if (!dates.length) { setMsg("В выбранном периоде нет рабочих дней с линиями."); return; }
@@ -2066,12 +2077,12 @@
         for (const e of emps) {
           put(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
         }
-        const available = (e) => get(e.slug, day.d) === "В" && hasRoom(e);
+        const available = (e) => get(e.slug, day.d) === "В" && !offDay(e, day.d) && hasRoom(e);
 
         if (!noShifts && weekend) {
           const slots = [["05:00", "I"], ["08:00", "II"]];
           if (dec31) slots.push(["10:00", "III"]);
-          const slotCandidates = (shift) => emps.filter((e) => available(e)
+          const slotCandidates = (shift) => emps.filter((e) => available(e) && schCanWeekend(e)
             && lastWeekend.get(e.slug) !== day.d - 1 && (shift === "I" || !nightOnly(e))).sort(byShift(shift));
           const open = [];
           for (const [time, shift] of slots) {
@@ -2215,6 +2226,7 @@
       vacations = nextVacations;
       flags = nextFlags;
       cell = res.schedule?.cell || {};
+      normalizeRestDays();
       SCH_LINE_NEED = (cell && cell.__lines) ? cell.__lines : {};
       /* совместимость: раньше ключи были «all» и «2» — приводим к «week:2» */
       Object.keys(SCH_LINE_NEED).forEach((k) => {
@@ -2262,6 +2274,7 @@
       if (b) b.addEventListener("click", () => setFlag(kind));
     });
     const packLines = (payload) => {
+      normalizeRestDays();
       materializeAssignments();
       return Object.assign({}, payload, { __lines: SCH_LINE_NEED });
     };

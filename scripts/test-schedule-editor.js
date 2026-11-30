@@ -78,7 +78,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
-    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird }));", context);
+    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird, schCanWeekend }));", context);
   select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
   const auto = async () => { await click("sch-auto"); await click("sch-save"); return saved; };
@@ -286,5 +286,30 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.match(conflict.select("#sch-msg").textContent, /L1.1 и L2.1 нельзя совмещать/);
   await conflict.click("sch-save");
   assert.equal(JSON.stringify(conflict.saved()), beforeConflict);
+  const rest = await setup({
+    answers: [
+      answer("yakovlev", { weekend_dates: [5,6,31], weekend_times: { 5: "05:00", 6: "08:00", 31: "10:00" } }),
+      answer("agarov", { off_dates: [5,6,31], weekend_dates: [5,6,31] }),
+    ],
+  });
+  const restPlan = await rest.auto();
+  for (const day of [5,6,12,13,19,20,26,27,31]) assert.equal(at(restPlan, "yakovlev", day), "В");
+  for (const day of [5,6,31]) assert.equal(at(restPlan, "agarov", day), "В");
+  assert.equal(rest.schCanWeekend({ slug: "cb3d9562760a", fio: "Яковлев Евгений Евгеньевич" }), false);
+  const oldRest = await setup({ currentCell: {
+    "profile-yakovlev": { "1": "2", "5": "I", "6": "2", "31": "III" },
+    "profile-agarov": { "1": "X", "5": "X", "6": "X", "31": "X" },
+    "profile-pestovsky": { "5": "О", "6": "Б" },
+  } });
+  await oldRest.click("sch-load");
+  await oldRest.click("sch-save");
+  for (const day of [5,6,31]) {
+    assert.equal(at(oldRest.saved(), "yakovlev", day), "В");
+    assert.equal(at(oldRest.saved(), "agarov", day), "В");
+  }
+  assert.equal(at(oldRest.saved(), "yakovlev", 1), "2");
+  assert.equal(at(oldRest.saved(), "agarov", 1), "X");
+  assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
+  assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
   console.log("Автосборка, декабрьские смены, замены, пожелания и отметки календаря проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
