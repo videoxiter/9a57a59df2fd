@@ -273,8 +273,14 @@ def parse_vacations(client: Client, html: str, year: int):
             def mk(day, mon):
                 y = year + (1 if mon < mo1 else 0)   # отпуск через Новый год
                 return f"{y:04d}-{mon:02d}-{day:02d}"
-            out.setdefault(who, []).append({"from": mk(d1, mo1), "to": mk(d2, mo2),
-                                            "days": int(days) if days.isdigit() else None})
+            period_info = {"from": mk(d1, mo1), "to": mk(d2, mo2),
+                           "days": int(days) if days.isdigit() else None}
+            if len(row) > 3:
+                replacements = [client.user(k) for k in row[3]["keys"]]
+                replacement = ", ".join(n for n in replacements if n) or row[3]["t"].strip()
+                if replacement and replacement != "—":
+                    period_info["replacement"] = replacement
+            out.setdefault(who, []).append(period_info)
     for who in out:
         out[who].sort(key=lambda x: x["from"])
     return out
