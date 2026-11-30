@@ -1393,19 +1393,21 @@
   /* экранирование для шаблонов: нужно и редактору, и разделу «График на месяц»
      (раньше helper был только внутри initStaffPage — раздел падал с ошибкой) */
   const escNow = (s) => String(s == null ? "" : s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
-  const SCH_SYMBOLS = ["2", "1", "3", "В", "I", "II", "Ср", "Т", "О", "Б", "X", "НВ", "Д", "У", "К"];
+  const SCH_SYMBOLS = ["2", "1", "3", "В", "I", "II", "III", "Ср", "Т", "О", "Б", "X", "НВ", "Д", "У", "К"];
   const SCH_KIND = {
-    "1": "shift", "2": "shift", "3": "shift", "I": "week", "II": "week",
+    "1": "shift", "2": "shift", "3": "shift", "I": "week", "II": "week", "III": "week",
     "В": "off", "О": "vac", "Б": "sick", "У": "study", "X": "dayoff",
     "НВ": "dayoff", "Д": "extra", "К": "trip", "Ср": "duty", "Т": "duty",
   };
+  const SCH_SHIFT_CODES = new Set(["1", "2", "3", "I", "II", "III", "2Р", "3Р"]);
+  const schWeekendTime = (answer, day) => answer.weekend_times?.[day] || answer.weekend_time || "05:00";
   /* нормы линий и допустимые сотрудники (по правилам руководителя) */
   const SCH_LINES = [
     { line: "L0", need: 1, who: ["frolov", "bolgov"], shift: "2" },
     /* Вторыгин: у него нет «короткого» ключа — указываем его id */
     { line: "L1.1", need: 3, who: ["yuryev", "agarov", "b778327bcb2f", "vtorygin", "zavyalov", "khasanov"], shift: "2" },
-    { line: "L2.1", need: 2, who: ["melnikov", "pestovsky", "eliseev", "yuryev"], shift: "2" },
     { line: "L2.2", need: 1, who: ["pestovsky", "yuryev"], shift: "2" },
+    { line: "L2.1", need: 2, who: ["melnikov", "pestovsky", "eliseev", "yuryev"], shift: "2" },
     { line: "L2.3", need: 1, who: ["melnikov", "eliseev"], shift: "2" },
     { line: "L2.4", need: 1, who: ["pospelova", "melnikov"], shift: "2" },
     { line: "ночной", need: 1, who: ["zavyalov"], shift: "1" },
@@ -1428,12 +1430,40 @@
   /* сотрудник относится к линии, если совпал id, slug или фамилия */
   function schInLine(who, e) {
     if (!who || !e) return false;
-    const keys = [e.slug, e.id, e.surname].filter(Boolean).map((x) => String(x).toLowerCase());
+    const keys = [e.slug, e.alias, e.surname].filter(Boolean).map((x) => String(x).toLowerCase());
     const family = String(e.fio || "").split(" ")[0].toLowerCase();
     return who.some((w) => {
       const k = String(w).toLowerCase();
       return keys.includes(k) || (family && k === family);
     });
+  }
+
+  function schDayLines(emps, day, needFor, whoFor, canAssign = () => false, assign = () => {}, byLoad = () => 0) {
+    const result = new Map();
+    const roster = (line) => line.line === "L2.2" ? line.who : whoFor(line) || line.who;
+    const candidates = (line) => emps.filter((e) => schInLine(roster(line), e));
+    const line22 = SCH_LINES.find((line) => line.line === "L2.2");
+    const line21 = SCH_LINES.find((line) => line.line === "L2.1");
+    const shared = new Set(candidates(line21).map((e) => e.slug));
+    const inLine11 = new Set();
+    for (const line of [line22, ...SCH_LINES.filter((x) => x.shift === "2" && x !== line22)]) {
+      const pool = candidates(line).filter((e) =>
+        (line !== line21 || !inLine11.has(e.slug)) && (day(e) === "2" || canAssign(e)));
+      const preferred = roster(line);
+      pool.sort((a, b) => {
+        if (line === line22) return preferred.findIndex((slug) => schInLine([slug], a))
+          - preferred.findIndex((slug) => schInLine([slug], b));
+        const distinct = line.line === "L1.1" ? Number(shared.has(a.slug)) - Number(shared.has(b.slug)) : 0;
+        return distinct || Number(day(b) === "2") - Number(day(a) === "2") || byLoad(a, b);
+      });
+      const picked = pool.slice(0, needFor(line));
+      for (const e of picked) {
+        if (day(e) !== "2") assign(e);
+        if (line.line === "L1.1") inLine11.add(e.slug);
+      }
+      result.set(line.line, picked);
+    }
+    return result;
   }
 
   function schDateKey(month, day) {
@@ -1529,6 +1559,10 @@
         <span class="staff-hint" id="sch-msg"></span>
       </div>
       <div class="sch-report" id="sch-report"></div>
+      <div class="staff-hint sch-calendar-legend" id="sch-calendar-legend" hidden>
+        <span class="sch-event sch-event-birthday" aria-hidden="true">●</span> День рождения
+        <span class="sch-event sch-event-anniversary" aria-hidden="true">◆</span> Годовщина работы
+      </div>
       <div class="sch-wrap" id="sch-wrap"></div>
       <div class="sch-lines" id="sch-lines"></div>
       <div class="sch-vac" id="sch-vac"></div>`;
@@ -1538,8 +1572,9 @@
     let cell = {};            // slug -> { day: symbol }
     let symbol = "2";
     let linesWeek = "day";      // «этот день» | «все недели» | 1..6
-    let answers = {};         // slug -> ответ опроса
     let report = [];
+    let occasions = {};
+    const yearUnit = new Intl.PluralRules("ru-RU");
     /* отмена/повтор: до 10 состояний таблицы */
     const undoStack = [];
     const redoStack = [];
@@ -1577,22 +1612,49 @@
 
     const render = () => {
       const days = schMonthDays(month);
+      const year = Number(month.slice(0, 4));
+      const events = new Map(emps.map((e) => {
+        const info = occasions[e.slug] || occasions[e.alias] || {};
+        return [e.slug, new Map(days.map((x) => {
+          const mmdd = month.slice(5) + "-" + String(x.d).padStart(2, "0");
+          const markers = [];
+          if (info.birthday === mmdd) markers.push({ kind: "birthday", title: "День рождения" });
+          const completed = year - Number(info.started?.slice(0, 4));
+          if (info.started?.slice(5) === mmdd && completed > 0) {
+            const unit = { one: "год", few: "года", many: "лет" }[yearUnit.select(completed)] || "лет";
+            markers.push({ kind: "anniversary", title: `Годовщина работы — ${completed} ${unit}` });
+          }
+          return [x.d, markers];
+        }))];
+      }));
       const head = days.map((x) => {
         const f = flagOf(x.d);
-        const cls = `${x.wd === 0 ? "is-sun" : ""}${x.noShifts || f === "holiday" ? " is-holiday" : ""}${f === "short" ? " is-short" : ""}`;
-        return `<th class="${cls}" title="${f === "short" ? "укороченный день" : f === "holiday" ? "смен нет" : ""}">${x.d}${f === "short" ? "*" : ""}</th>`;
+        const cls = `${x.wd === 0 || x.wd === 6 ? "is-sun" : ""}${x.holiday || f === "holiday" ? " is-holiday" : ""}${f === "short" ? " is-short" : ""}`;
+        const hasEvent = emps.some((e) => events.get(e.slug).get(x.d).length);
+        const title = [WD_FULL[x.wd], x.holiday ? "праздник по графику" : "",
+          x.noShifts || f === "holiday" ? "смен нет" : "", f === "short" ? "укороченный день" : "",
+          hasEvent ? "есть событие у сотрудника" : ""].filter(Boolean).join(" · ");
+        return `<th scope="col" class="${cls}" title="${title}"><span class="sch-weekday">${WD_SHORT[x.wd]}</span>
+          ${x.d}${f === "short" ? "*" : ""}${hasEvent ? '<span class="sch-date-event" aria-label="Есть событие у сотрудника">•</span>' : ""}</th>`;
       }).join("");
       const rowsHtml = emps.map((e) => {
         const cells = days.map((x) => {
           const v = get(e.slug, x.d);
           const kind = SCH_KIND[v] || "";
-          return `<td class="sch-cell ${kind}" data-slug="${e.slug}" data-day="${x.d}" title="${escNow(fio(e.slug))} · ${x.d}">${escNow(v)}</td>`;
+          const markers = events.get(e.slug).get(x.d);
+          const holiday = x.holiday || flagOf(x.d) === "holiday";
+          const title = [fio(e.slug), x.d, ...markers.map((event) => event.title)].join(" · ");
+          return `<td class="sch-cell ${kind}${holiday ? " is-holiday" : ""}" data-slug="${escNow(e.slug)}"
+            data-day="${x.d}" title="${escNow(title)}">${escNow(v)}${markers.map((event) =>
+              `<span class="sch-event sch-event-${event.kind}" aria-label="${escNow(event.title)}">${event.kind === "birthday" ? "●" : "◆"}</span>`).join("")}</td>`;
         }).join("");
-        const shifts = days.filter((x) => ["1", "2", "3", "I", "II", "2Р", "3Р"].includes(get(e.slug, x.d))).length;
-        return `<tr><th class="sch-name">${escNow(fio(e.slug))}</th>${cells}<td class="sch-total">${shifts}</td></tr>`;
+        const shifts = days.filter((x) => SCH_SHIFT_CODES.has(get(e.slug, x.d))).length;
+        return `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${cells}<td class="sch-total">${shifts}</td></tr>`;
       }).join("");
       const wrap = box.querySelector("#sch-wrap");
-      if (wrap) wrap.innerHTML = `<table class="sch-table"><thead><tr><th class="sch-name">ФИО</th>${head}<th>см.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+      if (wrap) wrap.innerHTML = `<table class="sch-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
+        <th scope="col">см.</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
+      box.querySelector("#sch-calendar-legend").hidden = !Object.keys(occasions).length;
       wrap.querySelectorAll(".sch-cell").forEach((td) => td.addEventListener("click", () => {
         pushUndo();
         put(td.dataset.slug, Number(td.dataset.day), symbol === "" ? "" : symbol);
@@ -1628,30 +1690,33 @@
     function renderLines() {
       const hostL = box.querySelector("#sch-lines");
       if (!hostL) return;
-      const isShift = (sym) => ["1", "2", "3", "I", "II", "2Р", "3Р"].includes(sym);
       const day = Number(linesDay) || 1;
       const dayKey = schDateKey(month, day);
+      const needFor = (line) => linesWeek === "all"
+        ? Number(SCH_LINE_NEED.all?.[line.line]?.need ?? (typeof SCH_LINE_NEED.all?.[line.line] === "number"
+          ? SCH_LINE_NEED.all[line.line] : line.need))
+        : schNeedFor(line.line, month, day, line.need, linesWeek);
+      const whoFor = (line) => linesWeek === "all" ? SCH_LINE_NEED.all?.[line.line]?.who
+        : schWhoFor(line.line, month, day, linesWeek);
+      const assignments = schDayLines(emps, (e) => get(e.slug, day), needFor, whoFor);
       const rows = SCH_LINES.map((line) => {
         const allMode = linesWeek === "all";
         const allRule = (SCH_LINE_NEED.all || {})[line.line];
         const allObj = (allRule && typeof allRule === "object") ? allRule : (allRule != null ? { need: Number(allRule) } : {});
         const forced = allMode ? (Array.isArray(allObj.who) ? allObj.who : null)
                                : schWhoFor(line.line, month, day, linesWeek);
-        const pool = line.who ? emps.filter((e) => schInLine(line.who, e)) : emps;
-        const on = forced
-          ? forced.map((sl) => emps.find((e) => e.slug === sl)).filter(Boolean)
-          : (line.who
-            ? emps.filter((e) => schInLine(line.who, e) && isShift(get(e.slug, day)))
-            : emps.filter((e) => get(e.slug, day) === "3"));
+        const on = line.shift === "2" ? assignments.get(line.line) : emps.filter((e) => get(e.slug, day) === line.shift);
+        const pool = line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps;
         const need = allMode
           ? (allObj.need != null ? Number(allObj.need) : Number(line.need))
           : schNeedFor(line.line, month, day, line.need, linesWeek);
         const ok = on.length >= need;
         const chips = pool.map((e) => {
           const active = (forced || []).includes(e.slug);
-          return `<button type="button" class="sch-who${active ? " is-on" : ""}"
+          const assigned = on.includes(e);
+          return `<button type="button" class="sch-who${active ? " is-on" : ""}${assigned ? " is-assigned" : ""}"
                     data-line="${escNow(line.line)}" data-slug="${escNow(e.slug)}"
-                    title="${escNow(fio(e.slug))}">${escNow(fio(e.slug))}</button>`;
+                    title="${escNow(fio(e.slug))}${assigned ? " · в смене на линии" : ""}">${assigned ? '<span aria-hidden="true">✓ </span>' : ""}${escNow(fio(e.slug))}</button>`;
         }).join("");
         return `<div class="staff-dev-row sch-line-row">
           <b>${escNow(line.line)}</b>
@@ -1702,54 +1767,31 @@
       });
     }
 
-    const loadAnswers = async () => {
-      const res = await A.pollSummary("p-" + month);
-      const map = {};
-      if (res && res.ok && Array.isArray(res.list)) {
-        for (const r of res.list) {
-          const slug = (D.employees || []).find((e) => (e.slug === r.emp_slug || e.id === r.emp_slug));
-          map[r.emp_slug] = r.answers || {};
-          if (slug && slug.id !== r.emp_slug) map[slug.id] = r.answers || {};
-        }
-      }
-      answers = map;
-      return map;
-    };
-
-    const offDay = (slug, d) => {
-      const a = answers[slug] || {};
-      return (a.off_dates || []).map(Number).includes(Number(d));
-    };
     /* отпуска из базы (заполняет агент из страницы отпусков Confluence) */
     let vacations = [];
     let flags = [];   // отметки дней: {day, kind: short|holiday}
-    const loadFlags = async () => {
-      const res = await A.flagsGet(month);
-      flags = (res && res.ok && Array.isArray(res.list)) ? res.list : [];
-      return flags;
-    };
+    const flagsFor = async (m) => (await A.flagsGet(m))?.list || [];
     const flagOf = (d) => (flags.find((f) => Number(f.day) === Number(d)) || {}).kind || "";
-    const loadVacations = async () => {
-      const res = await A.vacationsGet(month);
-      vacations = (res && res.ok && Array.isArray(res.list)) ? res.list : [];
-      return vacations;
-    };
-    const onVacation = (slug, d) => vacations.some((v) => v.emp_slug === slug && d >= v.from_day && d <= v.to_day);
+    const vacationsFor = async (m) => (await A.vacationsGet(m))?.list || [];
+    const onVacation = (e, d) => vacations.some((v) => (v.emp_slug === e.slug || v.emp_slug === e.alias)
+      && d >= v.from_day && d <= v.to_day);
 
     /* проверка норм линий по текущей таблице */
     const checkNorms = () => {
       const days = schMonthDays(month);
       const bad = [];
-      const isShift = (sym) => ["1", "2", "3", "I", "II", "2Р", "3Р"].includes(sym);
       for (const day of days) {
-        if (day.noShifts) continue;
+        if (day.noShifts || flagOf(day.d) === "holiday") continue;
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
         if (weekend) continue;   // в выходные нормы линий не действуют
+        const needFor = (line) => schNeedFor(line.line, month, day.d, line.need);
+        const whoFor = (line) => schWhoFor(line.line, month, day.d);
+        const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor);
         for (const line of SCH_LINES) {
-          const have = line.who
-            ? emps.filter((e) => line.who.includes(e.slug) && isShift(get(e.slug, day.d))).length
-            : emps.filter((e) => get(e.slug, day.d) === "3").length;   // L1.2 — 3-я смена
-          if (have < line.need) bad.push(`${day.d}-е: ${line.line} — ${have} из ${line.need}`);
+          const have = line.shift === "2" ? dayLines.get(line.line).length
+            : emps.filter((e) => get(e.slug, day.d) === line.shift).length;
+          const need = needFor(line);
+          if (have < need) bad.push(`${day.d}-е: ${line.line} — ${have} из ${need}`);
         }
       }
       report = bad;
@@ -1758,102 +1800,207 @@
     };
 
     const autoBuild = async () => {
-      await loadAnswers();
-      await loadVacations();
-      pushUndo();
+      const selected = box.querySelector("#sch-month").value || nextMonth;
+      if (selected !== month && !await onLoad()) return;
+      if (selected !== month || selected !== (box.querySelector("#sch-month").value || nextMonth)) return;
+
+      const [year, monthNumber] = month.split("-").map(Number);
+      const previousMonth = isoOf(new Date(year, monthNumber - 2, 1));
+      const previousDays = schMonthDays(previousMonth);
       const days = schMonthDays(month);
+      const overlap = (days[0].wd + 6) % 7;
+      const [poll, previous, vacationRes, flagRes] = await Promise.all([
+        A.pollSummary("p-" + selected),
+        A.scheduleGet(previousMonth),
+        A.vacationsGet(selected),
+        A.flagsGet(selected),
+      ]);
+      if (month !== selected || selected !== (box.querySelector("#sch-month").value || nextMonth)) return;
+      if (!poll?.ok) { setMsg("Не удалось загрузить пожелания. График не изменён."); return; }
+      if (!vacationRes?.ok || !flagRes?.ok) {
+        setMsg("Не удалось загрузить отпуска или отметки дней. График не изменён.");
+        return;
+      }
+      const previousCell = previous?.schedule?.cell;
+      const previousSource = D.schedule?.months?.[previousMonth]?.shifts;
+      if (!previous?.ok && !previousSource) {
+        setMsg("Не удалось загрузить график прошлого месяца. График не изменён.");
+        return;
+      }
+
+      const byAnswer = new Map((poll.list || []).map((r) => [r.emp_slug, r.answers || {}]));
+      const answer = (e) => byAnswer.get(e.slug) || byAnswer.get(e.alias) || {};
+      const offDay = (e, d) => (answer(e).off_dates || []).map(Number).includes(d);
+      const consec = new Map();
+      const load = new Map();
+      const lastShift = new Map();
+      const weekendUsed = new Map();
+      const shiftHistory = new Map();
+      const weekShifts = new Map();
+      const carried = new Map();
+      const weekMax = 5;
+      const increment = (map, slug) => map.set(slug, (map.get(slug) || 0) + 1);
+      const nightOnly = (e) => schInLine(["zavyalov"], e);
+      const recordShift = (e, shift) => {
+        increment(shiftHistory, `${e.slug}:${shift}`);
+        if (SCH_KIND[shift] === "week" || shift === "2Р" || shift === "3Р") increment(weekendUsed, e.slug);
+      };
+
+      for (const e of emps) {
+        const importedName = (D.schedule?.people || []).find((p) => p.slug === e.slug || p.slug === e.alias)?.fio;
+        const row = previousCell?.[e.slug] || previousCell?.[e.alias];
+        const imported = previousSource?.[importedName] || previousSource?.[e.fullName] || previousSource?.[e.fio];
+        for (const day of previousDays) {
+          const sym = String((row ? row[day.d] : imported?.[day.d]?.sym) || "");
+          const sameWeek = day.d > previousDays.length - overlap;
+          if (SCH_SHIFT_CODES.has(sym)) recordShift(e, sym);
+          if (SCH_SHIFT_CODES.has(sym) || sym === "Д") increment(consec, e.slug);
+          else consec.set(e.slug, 0);
+          if (sameWeek && SCH_SHIFT_CODES.has(sym)) increment(weekShifts, e.slug);
+          if (sameWeek && day.wd >= 1 && day.wd <= 5 && !day.holiday && ["1", "2", "3"].includes(sym)) {
+            carried.set(e.slug, sym);
+          }
+        }
+      }
+
+      pushUndo();
       cell = {};
       report = [];
-      const consec = {};   // slug -> смен подряд
-      const load = {};     // slug -> всего смен
-      const lastShift = {};// slug -> день последней смены
-      const weekendUsed = {}; // slug -> выходных смен в месяце
-      const weekShifts = {};  // slug -> смен в текущей неделе
-      const WEEK_MAX = 5;     // не больше 5 смен в календарную неделю
-      const WEEKEND_MAX = 4;  // не больше 4 выходных смен в месяц
+      vacations = vacationRes.list || [];
+      flags = flagRes.list || [];
+      if (overlap && !previousCell && !previousSource) report.push("График прошлого месяца отсутствует. Переходная неделя собрана по доступным пожеланиям.");
+
+      const assign = (e, day, shift) => {
+        put(e.slug, day.d, shift);
+        increment(load, e.slug);
+        recordShift(e, shift);
+        lastShift.set(e.slug, day.d);
+      };
+      const byLoad = (a, b) => (load.get(a.slug) || 0) - (load.get(b.slug) || 0)
+        || (lastShift.get(a.slug) || 0) - (lastShift.get(b.slug) || 0);
+      const byShift = (shift) => (a, b) =>
+        (shiftHistory.get(`${a.slug}:${shift}`) || 0) - (shiftHistory.get(`${b.slug}:${shift}`) || 0)
+        || (weekendUsed.get(a.slug) || 0) - (weekendUsed.get(b.slug) || 0) || byLoad(a, b);
+      const hasRoom = (e) => (consec.get(e.slug) || 0) < 6;
       const taniaQ = SCH_TANIA.slice();
       const l0Q = ["frolov", "bolgov"];
 
       for (const day of days) {
-        if (day.wd === 1) for (const k of Object.keys(weekShifts)) weekShifts[k] = 0;  // новая неделя
+        if (day.wd === 1) weekShifts.clear();
+        const noShifts = day.noShifts || flagOf(day.d) === "holiday";
+        const dec31 = selected.endsWith("-12") && day.d === 31;
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
-        if (weekend || day.noShifts) {
-          for (const e of emps) {
-            put(e.slug, day.d, "В");
-            consec[e.slug] = 0;
+        const transition = overlap && day.d <= 7 - overlap;
+        for (const e of emps) {
+          put(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
+        }
+        const available = (e) => get(e.slug, day.d) === "В" && hasRoom(e);
+
+        if (!noShifts && (dec31 || (!day.holiday && weekend))) {
+          const slots = [["05:00", "I"], ["08:00", "II"]];
+          if (dec31) slots.push(["10:00", "III"]);
+          const slotCandidates = (shift) => emps.filter((e) => available(e) && (shift === "I" || !nightOnly(e))).sort(byShift(shift));
+          const open = [];
+          for (const [time, shift] of slots) {
+            const volunteer = slotCandidates(shift).find((e) => {
+              const a = answer(e);
+              return !a.weekend_none && (a.weekend_dates || []).map(Number).includes(day.d)
+                && schWeekendTime(a, day.d) === time;
+            });
+            if (volunteer) assign(volunteer, day, shift);
+            else open.push([time, shift]);
           }
-          if (day.noShifts) continue;
-          /* выходные смены — только по пожеланиям, с лимитами */
-          for (const e of emps) {
-            if (onVacation(e.slug, day.d)) { put(e.slug, day.d, "О"); continue; }
-            const a = answers[e.slug] || {};
-            if (a.weekend_none) continue;
-            if (!(a.weekend_dates || []).map(Number).includes(day.d)) continue;
-            if ((weekendUsed[e.slug] || 0) >= WEEKEND_MAX) {
-              report.push(`${day.d}-е: ${fio(e.slug)} просил выходную смену, но лимит ${WEEKEND_MAX} в месяц исчерпан`);
-              continue;
+          for (const [time, shift] of open) {
+            const picked = slotCandidates(shift)[0];
+            if (picked) {
+              assign(picked, day, shift);
+              report.push(`${day.d}-е: выходная смена ${time} — назначен без пожелания: ${fio(picked.slug)}`);
+            } else {
+              report.push(`${day.d}-е: выходная смена ${time} — нет доступного сотрудника`);
             }
-            put(e.slug, day.d, a.weekend_time === "08:00" ? "II" : "I");
-            load[e.slug] = (load[e.slug] || 0) + 1;
-            weekendUsed[e.slug] = (weekendUsed[e.slug] || 0) + 1;
           }
-          /* дежурные: суббота — «Тания», воскресенье — «срочка» из L0 */
-          const queue = day.wd === 6 ? taniaQ : l0Q;
-          for (let i = 0; i < queue.length; i++) {
-            const slug = queue[i];
-            if (!emps.some((e) => e.slug === slug)) continue;
-            if (get(slug, day.d) !== "В") continue;
-            if (offDay(slug, day.d)) continue;
-            put(slug, day.d, day.wd === 6 ? "Т" : "Ср");
-            queue.push(queue.shift());
-            break;
+
+          if (!dec31) {
+            const queue = day.wd === 6 ? taniaQ : l0Q;
+            const index = queue.findIndex((slug) => emps.some((e) => schInLine([slug], e) && available(e)
+              && (day.wd !== 6 || answer(e).tania !== false)));
+            if (index !== -1) {
+              const e = emps.find((emp) => schInLine([queue[index]], emp));
+              put(e.slug, day.d, day.wd === 6 ? "Т" : "Ср");
+              queue.push(...queue.splice(0, index + 1));
+            }
           }
-          continue;
+        } else if (!noShifts && !weekend) {
+          const eligible = (e) => available(e) && (weekShifts.get(e.slug) || 0) < weekMax;
+          const eligibleDay = (e) => eligible(e) && !nightOnly(e);
+          const needFor = (line) => schNeedFor(line.line, selected, day.d, line.need);
+          const whoFor = (line) => schWhoFor(line.line, selected, day.d);
+          const weekStart = day.d - ((day.wd + 6) % 7);
+          const wantThird = (e) => !answer(e).third_none && ((transition && carried.get(e.slug) === "3")
+            || (answer(e).third_weeks || []).map(Number).includes(weekStart));
+          const line22 = SCH_LINES.find((line) => line.line === "L2.2");
+          const line22Candidates = line22.who.map((key) => emps.find((e) => schInLine([key], e) && eligibleDay(e))).filter(Boolean);
+          for (const e of line22Candidates.slice(0, needFor(line22))) assign(e, day, "2");
+          const firstCandidates = emps.filter(eligible).sort(byShift("1"));
+          const firstRegular = firstCandidates.find((e) => transition && carried.get(e.slug) === "1")
+            || firstCandidates.find(nightOnly);
+          const first = firstRegular || firstCandidates.find((e) => !wantThird(e)) || firstCandidates[0];
+          if (first) {
+            assign(first, day, "1");
+            if (!firstRegular) report.push(`${day.d}-е: смена «1» — назначен на замену: ${fio(first.slug)}`);
+          } else {
+            report.push(`${day.d}-е: смена «1» — нет доступного сотрудника`);
+          }
+
+          if (transition) {
+            for (const e of emps.filter((e) => carried.get(e.slug) === "3" && eligibleDay(e) && wantThird(e))) {
+              assign(e, day, "3");
+            }
+          }
+          let thirdCount = emps.filter((e) => get(e.slug, day.d) === "3").length;
+          if (thirdCount < 1) {
+            const candidates = emps.filter(eligibleDay).sort(byShift("3"));
+            const volunteer = candidates.find(wantThird);
+            const third = volunteer || candidates[0];
+            if (third) {
+              assign(third, day, "3");
+              thirdCount++;
+              if (!volunteer) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(third.slug)}`);
+            }
+          }
+
+          if (transition) {
+            for (const e of emps.filter((e) => carried.get(e.slug) === "2" && eligibleDay(e))) assign(e, day, "2");
+          }
+          const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor, eligibleDay,
+            (e) => assign(e, day, "2"), byLoad);
+          for (const line of SCH_LINES.filter((x) => x.shift === "2")) {
+            const count = dayLines.get(line.line).length;
+            if (count < needFor(line)) report.push(`${day.d}-е: ${line.line} — недобор (${count} из ${needFor(line)})`);
+          }
+
+          for (const e of emps.filter((e) => eligibleDay(e) && wantThird(e)).sort(byShift("3")).slice(0, Math.max(0, 2 - thirdCount))) {
+            assign(e, day, "3");
+            thirdCount++;
+          }
+          if (!thirdCount) {
+            report.push(`${day.d}-е: L1.2 — нет доступного сотрудника на 3-ю смену`);
+          } else if (thirdCount === 1) {
+            report.push(`${day.d}-е: L1.2 — 1 человек (норма от 1, лучше 2)`);
+          }
         }
 
-        /* будни: нормы линий */
-        for (const e of emps) put(e.slug, day.d, onVacation(e.slug, day.d) ? "О" : (offDay(e.slug, day.d) ? "X" : "В"));
-        const weekStart = day.d - ((day.wd + 6) % 7);
-        for (const line of SCH_LINES) {
-          if (!line.who) continue;   // L1.2 считаем отдельно, после остальных линий
-          const cand = line.who
-            .filter((slug) => bySlug.has(slug))
-            .filter((slug) => get(slug, day.d) === "В")
-            .filter((slug) => (consec[slug] || 0) < 6)
-            .filter((slug) => (weekShifts[slug] || 0) < WEEK_MAX)
-            .sort((a, b) => (load[a] || 0) - (load[b] || 0) || String(lastShift[a] || 0).localeCompare(String(lastShift[b] || 0)));
-          const picked = cand.slice(0, line.need);
-          if (picked.length < line.need) {
-            report.push(`${day.d}-е: ${line.line} — недобор (${picked.length} из ${line.need})`);
+        for (const e of emps) {
+          if (SCH_SHIFT_CODES.has(get(e.slug, day.d))) {
+            increment(consec, e.slug);
+            increment(weekShifts, e.slug);
+          } else {
+            consec.set(e.slug, 0);
           }
-          for (const slug of picked) {
-            put(slug, day.d, line.shift || "2");
-            load[slug] = (load[slug] || 0) + 1;
-            consec[slug] = (consec[slug] || 0) + 1;
-            weekShifts[slug] = (weekShifts[slug] || 0) + 1;
-            lastShift[slug] = day.d;
-          }
-        }
-        /* L1.2 — 3-я смена по будням: минимум 1, лучше 2, из тех, кто указал недели */
-        const thirdPool = emps
-          .filter((e) => {
-            const a = answers[e.slug] || {};
-            return !a.third_none && (a.third_weeks || []).map(Number).includes(weekStart);
-          })
-          .filter((e) => get(e.slug, day.d) === "В")
-          .filter((e) => (consec[e.slug] || 0) < 6)
-          .map((e) => e.slug);
-        const thirdPicked = thirdPool.slice(0, 2);
-        if (!thirdPicked.length) report.push(`${day.d}-е: L1.2 — нет желающих на 3-ю смену`);
-        else if (thirdPicked.length === 1) report.push(`${day.d}-е: L1.2 — 1 человек (норма от 1, лучше 2)`);
-        for (const slug of thirdPicked) {
-          put(slug, day.d, "3");
-          load[slug] = (load[slug] || 0) + 1;
-          consec[slug] = (consec[slug] || 0) + 1;
-          lastShift[slug] = day.d;
         }
       }
       render();
+      setMsg("График собран. Чтобы сохранить результат, нажмите «Сохранить черновик».");
     };
 
     box.querySelectorAll(".sch-sym").forEach((btn) => btn.addEventListener("click", () => {
@@ -1861,10 +2008,18 @@
       box.querySelectorAll(".sch-sym").forEach((b) => b.classList.toggle("is-on", b === btn));
     }));
     const onLoad = async () => {
-      month = (box.querySelector("#sch-month") || {}).value || nextMonth;
-      const res = await A.scheduleGet(month);
-      pushUndo();
-      cell = (res && res.ok && res.schedule && res.schedule.cell) ? res.schedule.cell : {};
+      const selected = box.querySelector("#sch-month").value || nextMonth;
+      const [res, nextVacations, nextFlags] = await Promise.all([
+        A.scheduleGet(selected), vacationsFor(selected), flagsFor(selected),
+      ]);
+      if (selected !== (box.querySelector("#sch-month").value || nextMonth)) return false;
+      if (!res?.ok) { setMsg("Не удалось загрузить график."); return false; }
+      if (month === selected) pushUndo();
+      else { undoStack.length = 0; redoStack.length = 0; }
+      month = selected;
+      vacations = nextVacations;
+      flags = nextFlags;
+      cell = res.schedule?.cell || {};
       SCH_LINE_NEED = (cell && cell.__lines) ? cell.__lines : {};
       /* совместимость: раньше ключи были «all» и «2» — приводим к «week:2» */
       Object.keys(SCH_LINE_NEED).forEach((k) => {
@@ -1872,13 +2027,21 @@
       });
       report = [];
       render();
-      setMsg(res && res.schedule ? `Загружено (версия ${res.schedule.version}, ${res.schedule.status})` : "Черновика нет — можно собрать авто");
-      loadAnswers();
-      loadVacations();
-      loadFlags();
+      setMsg(res.schedule ? `Загружено (версия ${res.schedule.version}, ${res.schedule.status})` : "Черновика нет — можно собрать авто");
+      return true;
     };
     const btnLoad = box.querySelector("#sch-load"); if (btnLoad) btnLoad.addEventListener("click", onLoad);
-    const btnAuto = box.querySelector("#sch-auto"); if (btnAuto) btnAuto.addEventListener("click", autoBuild);
+    const btnAuto = box.querySelector("#sch-auto");
+    btnAuto.addEventListener("click", async () => {
+      btnAuto.disabled = btnLoad.disabled = true;
+      setMsg("Собираю график…");
+      try { await autoBuild(); }
+      catch (error) {
+        console.error("Ошибка автосборки графика", error);
+        setMsg("Не удалось собрать график.");
+      }
+      finally { btnAuto.disabled = btnLoad.disabled = false; }
+    });
     const btnCheck = box.querySelector("#sch-check"); if (btnCheck) btnCheck.addEventListener("click", checkNorms);
     const btnUndo = box.querySelector("#sch-undo"); if (btnUndo) btnUndo.addEventListener("click", undo);
     const btnRedo = box.querySelector("#sch-redo"); if (btnRedo) btnRedo.addEventListener("click", redo);
@@ -1890,7 +2053,7 @@
       const day = dayEl ? Number(dayEl.value) : 1;
       if (!day) return;
       await A.flagSet(month, day, kind);
-      await loadFlags();
+      flags = await flagsFor(month);
       render();
       setMsg(kind ? `Отметка для ${day}-го: ${kind === "short" ? "укороченный день" : "смен нет"}` : `Отметка для ${day}-го снята`);
     };
@@ -1932,7 +2095,7 @@
       const lines = [["ФИО", ...days.map((x) => String(x.d)), "смен"].join(";")];
       for (const e of emps) {
         const row = [fio(e.slug), ...days.map((x) => get(e.slug, x.d) || "")];
-        const shifts = days.filter((x) => ["1", "2", "3", "I", "II", "2Р", "3Р"].includes(get(e.slug, x.d))).length;
+        const shifts = days.filter((x) => SCH_SHIFT_CODES.has(get(e.slug, x.d))).length;
         row.push(String(shifts));
         lines.push(row.map((v) => String(v).replace(/;/g, ",")).join(";"));
       }
@@ -1969,7 +2132,11 @@
     if (btnConf) btnConf.addEventListener("click", () => enqueue("publish_confluence_schedule",
       "Страница в Confluence создаётся в течение 5 минут (нужны права на запись)."));
     render();
-    loadAnswers();
+    const calendar = await A.profileGet("__schedule_occasions");
+    if (calendar?.ok && calendar.payload?.scheduleOccasions) {
+      occasions = calendar.payload.scheduleOccasions;
+      render();
+    }
   }
 
   /* ---------------- «График на месяц»: опрос, ответы, редактор ---------------- */
@@ -1987,7 +2154,8 @@
     const staff = await A.staffList().catch(() => []);
     const bySlug = new Map((staff || []).map((s) => [s.slug, s]));
     const emps = ((D.employees || []).filter((e) => e.status !== "left"))
-      .map((e) => ({ slug: e.id, fio: (bySlug.get(e.id) || {}).fio || e.fullName }))
+      .map((e) => ({ slug: e.id, alias: e.slug, fullName: e.fullName,
+        fio: (bySlug.get(e.id) || bySlug.get(e.slug) || {}).fio || e.fullName }))
       .filter((e) => e.slug !== "admin");
 
     const nextMonth = (() => {
@@ -2005,9 +2173,11 @@
       <div class="staff-add-foot">
         <button class="btn btn-primary" id="sp-create" type="button">Открыть опрос</button>
         <button class="btn btn-ghost" id="sp-close" type="button">Закрыть опрос</button>
+        <button class="btn btn-ghost" id="sp-view-answers" type="button" aria-controls="sp-answers"
+          aria-expanded="false">Пожелания по вопросам</button>
         <span class="staff-hint" id="sp-msg"></span>
       </div>
-      <div id="sp-answers"></div>
+      <div id="sp-answers" hidden></div>
       <div id="sp-acks"></div>
       <div id="sp-tasks"></div>
     </div>`);
@@ -2015,36 +2185,56 @@
     const msg = $("#sp-msg");
     const month = () => (($("#sp-month") || {}).value || nextMonth);
 
-    /* пожелания сотрудников: то, что нужно видеть при составлении графика */
+    const answersPanel = $("#sp-answers");
+    const answersButton = $("#sp-view-answers");
+    let answersRequest = 0;
     const renderAnswers = async () => {
-      const hostA = document.getElementById("sp-answers");
-      if (!hostA) return;
+      if (answersPanel.hidden) return;
+      const request = ++answersRequest;
       const m = month();
-      hostA.innerHTML = `<p class="staff-hint">Загружаю пожелания на ${m}…</p>`;
+      answersPanel.innerHTML = `<p class="staff-hint" role="status">Загрузка пожеланий за ${escNow(m)}…</p>`;
       const res = await A.pollSummary("p-" + m);
-      if (!res || !res.ok) {
-        hostA.innerHTML = `<p class="staff-hint">Пожелания недоступны.</p>`;
+      if (request !== answersRequest || answersPanel.hidden || m !== month()) return;
+      if (!res?.ok) {
+        answersPanel.innerHTML = '<p class="staff-hint" role="status">Не удалось загрузить пожелания. Откройте список ещё раз.</p>';
         return;
       }
+
       const list = res.list || [];
       const missing = res.missing || [];
-      const dates = (arr) => (Array.isArray(arr) && arr.length ? arr.join(", ") : "—");
-      const rows = list.map((r) => {
-        const a = r.answers || {};
-        const weekend = a.weekend_none ? "без выходных смен" : dates(a.weekend_dates) + (a.weekend_time ? ` (${a.weekend_time})` : "");
-        const off = dates(a.off_dates);
-        const third = a.third_none ? "без 3-й" : ((Array.isArray(a.third_weeks) && a.third_weeks.length) ? "недели с " + a.third_weeks.join(", ") : "—");
-        const tania = a.tania === true ? "да" : a.tania === false ? "нет" : "—";
-        return `<tr><td>${escNow(r.fio)}</td><td>${escNow(weekend)}</td><td>${escNow(off)}</td>
-          <td>${escNow(third)}</td><td>${escNow(tania)}</td><td>${escNow(String(a.comment || "").slice(0, 90))}</td></tr>`;
-      }).join("");
-      hostA.innerHTML = `<p class="staff-hint">Ответили: <b>${list.length}</b> · не ответили: <b>${missing.length}</b>
+      const [year, monthNumber] = m.split("-").map(Number);
+      const lastDay = new Date(year, monthNumber, 0).getDate();
+      const date = (day) => `${String(day).padStart(2, "0")}.${String(monthNumber).padStart(2, "0")}`;
+      const days = (values) => Array.isArray(values) ? values : [];
+      const questions = [
+        ["Выходные смены", (a) => a.weekend_none ? "Без выходных смен"
+          : days(a.weekend_dates).map((d) => `${date(d)} в ${schWeekendTime(a, d)}`).join(", ")],
+        ["Обязательные выходные", (a) => days(a.off_dates).map(date).join(", ")],
+        ["3-я смена", (a) => a.third_none ? "Без 3-й смены" : days(a.third_weeks).map((d) =>
+          `${date(d)}–${date(Math.min(Number(d) + 4, lastDay))}`).join(", ")],
+        ["Готовность дежурить по «Тании»", (a) => a.tania === true ? "Да" : a.tania === false ? "Нет" : ""],
+        ["Комментарии", (a) => a.comment || ""],
+      ];
+      answersPanel.innerHTML = `<p class="staff-hint">Ответили: <b>${list.length}</b> · не ответили: <b>${missing.length}</b>
         ${missing.length ? " — " + missing.map(escNow).join(", ") : ""}</p>
-        <div class="sch-wrap"><table class="sch-table poll-answers"><thead><tr>
-          <th class="sch-name">ФИО</th><th>Выходные смены</th><th>Обязательные выходные</th>
-          <th>3-я смена</th><th>Тания</th><th>Комментарий</th>
-        </tr></thead><tbody>${rows || `<tr><td colspan="6">Пока никто не ответил</td></tr>`}</tbody></table></div>`;
+        ${list.length ? questions.map(([question, format]) => `<table class="poll-question">
+          <caption>${question}</caption>
+          <thead><tr><th scope="col">ФИО</th><th scope="col">Ответ</th></tr></thead>
+          <tbody>${list.map((r) => `<tr><th scope="row">${escNow(r.fio)}</th>
+            <td>${escNow(format(r.answers || {}) || "Без ответа")}</td></tr>`).join("")}</tbody>
+        </table>`).join("") : '<p class="staff-hint">Пока никто не ответил.</p>'}`;
     };
+    answersButton.addEventListener("click", async () => {
+      answersPanel.hidden = !answersPanel.hidden;
+      answersButton.setAttribute("aria-expanded", String(!answersPanel.hidden));
+      answersButton.textContent = answersPanel.hidden ? "Пожелания по вопросам" : "Свернуть пожелания";
+      if (answersPanel.hidden) {
+        answersRequest++;
+        answersPanel.replaceChildren();
+      } else {
+        await renderAnswers();
+      }
+    });
 
     /* v25: кто уже ознакомился с опубликованным графиком */
     const renderAcks = async () => {
@@ -2125,7 +2315,6 @@
     if (mEl) mEl.addEventListener("change", () => { renderAnswers(); renderAcks(); });
 
     initScheduleEditor(emps, host);
-    renderAnswers();
     renderAcks();
     renderTasks();
   }

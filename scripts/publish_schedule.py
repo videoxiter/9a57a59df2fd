@@ -74,6 +74,11 @@ def main():
     month.setdefault("lines", {})
     month.setdefault("facts", [])
 
+    special_shifts = {
+        "I": ("05:00–10:00", ["07:00–07:15", "08:30–08:45"]),
+        "II": ("08:00–13:00", ["09:30–09:45", "10:45–11:00"]),
+        "III": ("10:00–15:00", ["11:30–11:45", "12:30–12:45"]),
+    }
     changed = 0
     for slug, days in (sch.get("cell") or {}).items():
         emp = by_slug.get(str(slug))
@@ -86,6 +91,10 @@ def main():
             if not sym:
                 continue
             info = legend.get(str(sym)) or {"kind": "off", "title": str(sym), "time": None, "breaks": [], "lunch": None}
+            if args.month.endswith("-12") and str(day) == "31" and str(sym) in special_shifts:
+                time, breaks = special_shifts[str(sym)]
+                info = {"kind": "weekend", "title": f"Выходная смена {sym}", "time": time,
+                        "breaks": breaks, "lunch": None}
             row[str(day)] = {
                 "sym": str(sym),
                 "kind": info.get("kind") or "off",

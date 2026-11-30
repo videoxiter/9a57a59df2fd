@@ -11,7 +11,7 @@
     if (!names.length) { if (done) done(); return; }
     var name = names.shift();
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/" + name + "?v=" + V;
+    s.src = PREFIX + "assets/js/" + name + "?v=" + (name === "main.js" && B.mainVersion || V);
     s.onload = function () { loadScripts(names, done); };
     s.onerror = function () { showError("Не удалось загрузить модуль " + name); };
     document.body.appendChild(s);

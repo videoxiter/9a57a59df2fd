@@ -2944,7 +2944,24 @@ html.auth-lock body > :not(.auth-gate):not(script):not(style) { display: none !i
 .sch-cell.trip { color: #60a5fa; }
 .sch-cell.extra { color: #f59e0b; }
 .sch-table th.is-sun { color: #f87171; }
-.sch-table th.is-holiday { text-decoration: underline; }
+.sch-table th.is-holiday { color: var(--text); box-shadow: inset 0 -2px #f87171; }
+.sch-table td.is-holiday { background: rgba(248,113,113,.12); }
+.sch-weekday { display: block; font-size: .65rem; font-weight: 500; text-transform: capitalize; }
+.sch-date-event { color: #c084fc; margin-left: 2px; }
+.sch-event { display: inline-block; margin-left: 3px; font-size: .62rem; vertical-align: top; }
+.sch-event-birthday { color: #db74b8; }
+.sch-event-anniversary { color: #34b997; }
+.sch-calendar-legend { margin: 8px 0 0; }
+.sch-calendar-legend .sch-event { margin-left: 12px; vertical-align: baseline; }
+.sch-calendar-legend .sch-event:first-child { margin-left: 0; }
+.sch-who.is-assigned { border-color: var(--accent, #22d3ee); }
+.poll-question { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 14px 0; font-size: .85rem; }
+.poll-question caption { text-align: left; font-weight: 700; padding: 6px 0; }
+.poll-question th, .poll-question td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; overflow-wrap: anywhere; }
+.poll-question th:first-child { width: 40%; }
+.poll-question thead th { background: rgba(148,163,184,.12); }
+.poll-question tbody th { font-weight: 500; }
+.poll-question td { white-space: pre-wrap; }
 .sch-report ul { margin: 4px 0 0 18px; color: #fbbf24; font-size: .78rem; }
 .sch-total { font-weight: bold; }
 .sch-lines { margin-top: 14px; }
