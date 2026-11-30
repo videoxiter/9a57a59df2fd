@@ -1446,6 +1446,8 @@
     /* 3-я смена (L1.2): минимум 1, лучше 2 — из тех, кто указал недели в опросе */
     { line: "L1.2 (3-я смена)", need: 1, who: null, shift: "3" },
   ];
+  const schLineMatches = (line, symbol) => symbol === line.shift
+    || (symbol === "Т" && line.shift === "2" && line.line !== "L0");
   /* --- ручные нормы линий: по неделям месяца (правило владельца) --- */
   let SCH_LINE_NEED = {};        // {"all": {L0: 1, ...}, "2": {L1.1: 4, ...}}
   function schWeekOf(month, day) {
@@ -1480,17 +1482,18 @@
     const inLine11 = new Set();
     for (const line of [line22, ...SCH_LINES.filter((x) => x.shift === "2" && x !== line22)]) {
       const pool = candidates(line).filter((e) =>
-        (line !== line21 || !inLine11.has(e.slug)) && (day(e) === "2" || canAssign(e)));
+        (line !== line21 || !inLine11.has(e.slug))
+        && (schLineMatches(line, day(e)) || (day(e) !== "Т" && canAssign(e))));
       const preferred = roster(line);
       pool.sort((a, b) => {
         if (line === line22) return preferred.findIndex((slug) => schInLine([slug], a))
           - preferred.findIndex((slug) => schInLine([slug], b));
         const distinct = line.line === "L1.1" ? Number(shared.has(a.slug)) - Number(shared.has(b.slug)) : 0;
-        return distinct || Number(day(b) === "2") - Number(day(a) === "2") || byLoad(a, b);
+        return distinct || Number(schLineMatches(line, day(b))) - Number(schLineMatches(line, day(a))) || byLoad(a, b);
       });
       const picked = pool.slice(0, needFor(line));
       for (const e of picked) {
-        if (day(e) !== "2") assign(e);
+        if (!schLineMatches(line, day(e))) assign(e);
         if (line.line === "L1.1") inLine11.add(e.slug);
       }
       result.set(line.line, picked);
@@ -1738,12 +1741,23 @@
           setMsg(`${fio(td.dataset.slug)} не допущен к L1.2 (3-я смена с 10:00).`);
           return;
         }
-        pushUndo();
         const selected = weeks.find((w) => String(w.monday) === fillPeriod);
         const dates = selected ? selected.days : [Number(td.dataset.day)];
+        if (symbol === "Т" && dates.some((day) => assignments(day).L0.includes(td.dataset.slug))) {
+          setMsg("Тания не совмещается с L0. Сначала снимите назначение L0 в выбранном периоде.");
+          return;
+        }
+        pushUndo();
         const changed = dates.filter((day) => get(td.dataset.slug, day) !== symbol);
-        for (const day of dates) put(td.dataset.slug, day, symbol);
-        for (const day of changed) resetDayAssignments(day, td.dataset.slug);
+        for (const day of changed) {
+          const preserve = ["2", "Т"].includes(symbol) && ["2", "Т"].includes(get(td.dataset.slug, day));
+          const previous = preserve ? assignments(day) : null;
+          put(td.dataset.slug, day, symbol);
+          if (previous) {
+            cell.__assignments = cell.__assignments || {};
+            cell.__assignments[day] = previous;
+          } else resetDayAssignments(day, td.dataset.slug);
+        }
         render();
         if (selected) setMsg(`Заполнены будни ${dates[0]}–${dates[dates.length - 1]} для ${fio(td.dataset.slug)}. Изменение можно отменить.`);
       }));
@@ -1772,7 +1786,7 @@
         result[line.line] = line.shift === "2" ? daily.get(line.line).map((e) => e.slug)
           : emps.filter((e) => get(e.slug, day) === line.shift && (line.shift !== "3" || schCanThird(e))).map((e) => e.slug);
       }
-      result.L3 = emps.filter((e) => schInLine(["frolov", "bolgov"], e) && get(e.slug, day) === "2"
+      result.L3 = emps.filter((e) => schInLine(["frolov", "bolgov"], e) && ["2", "Т"].includes(get(e.slug, day))
         && !result.L0.includes(e.slug)).map((e) => e.slug);
       return result;
     };
@@ -1782,7 +1796,7 @@
       if (!saved) return computedAssignments(day);
       return Object.fromEntries(SCH_LINES.map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
         const e = bySlug.get(slug);
-        return e && get(slug, day) === line.shift && (line.shift !== "3" || schCanThird(e));
+        return e && schLineMatches(line, get(slug, day)) && (line.shift !== "3" || schCanThird(e));
       })]));
     };
     const resetDayAssignments = (day, slug) => {
@@ -1818,7 +1832,7 @@
           const incompatible = line.line === "L1.1" ? "L2.1" : line.line === "L2.1" ? "L1.1" : null;
           const allowed = line.shift === "3" ? schCanThird(e)
             : line.shift === "1" || schInLine(line.who, e) || schInLine(schWhoFor(line.line, month, day), e);
-          if (!lineDay(day) || get(slug, day) !== line.shift || !allowed) {
+          if (!lineDay(day) || !schLineMatches(line, get(slug, day)) || !allowed) {
             setMsg(`${day}-е: для ${fio(slug)} линия ${lineName} не соответствует смене или допуску.`);
             return;
           }
@@ -1826,7 +1840,7 @@
             setMsg(`${day}-е: L1.1 и L2.1 нельзя совмещать. Сначала снимите ${incompatible}.`);
             return;
           }
-          const pestovsky = emps.find((person) => schInLine(["pestovsky"], person) && get(person.slug, day) === "2");
+          const pestovsky = emps.find((person) => schInLine(["pestovsky"], person) && ["2", "Т"].includes(get(person.slug, day)));
           if (lineName === "L2.2" && pestovsky && pestovsky !== e) {
             setMsg(`${day}-е: L2.2 закреплена за Пестовским, пока он в смене.`);
             return;

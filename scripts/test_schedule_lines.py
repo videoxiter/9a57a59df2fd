@@ -39,6 +39,14 @@ class ScheduleLinesTest(unittest.TestCase):
         self.assertEqual(labels[0], "01.12–04.12")
         self.assertEqual(dict(rows)["L2.2"][0], ["Первый <тест> (1)", "Второй (2, 3, 4)"])
 
+    def test_tania_is_included_in_published_week_summary(self):
+        self.cell["one"] = {str(day): "Т" for day in range(1, 5)}
+        self.cell["two"] = {str(day): "В" for day in range(1, 5)}
+        _, rows = weekly_lines("2026-12", self.cell, self.employees)
+        self.assertIn("Первый <тест> (1)", dict(rows)["L2.2"][0])
+        lines = published_lines("2026-12", self.cell, self.employees)
+        self.assertIn("Первый <тест>", lines["L2.1"]["weeks"][0])
+
     def test_confluence_skips_metadata_and_escapes_names(self):
         _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
         self.assertNotIn("__assignments", body)

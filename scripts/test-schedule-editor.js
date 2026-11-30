@@ -39,7 +39,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
   const ids = new Map();
   const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
   const testLineCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
-  const symbolButtons = ["2", "3", "В"].map((symbol) => Object.assign(element(), {
+  const symbolButtons = ["2", "3", "В", "Т"].map((symbol) => Object.assign(element(), {
     getAttribute: () => symbol, hasAttribute: () => true, classList: { toggle() {} },
   }));
   const select = (id) => {
@@ -319,6 +319,58 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(oldRest.saved(), "agarov", 1), "X");
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
   assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
+  const tania = await setup({ currentCell: {
+    "profile-melnikov": { 1: "2", 2: "2", 3: "2", 4: "2" },
+    "profile-frolov": { 1: "2" },
+    "__assignments": Object.fromEntries([1,2,3,4].map(day => [day, {
+      L0: day === 1 ? ["profile-frolov"] : [],
+      "L2.1": ["profile-melnikov"], "L2.3": ["profile-melnikov"], "L2.4": ["profile-melnikov"],
+    }])),
+  } });
+  await tania.click("sch-load");
+  tania.select("#sch-fill-period").listeners.change({ target: { value: "0" } });
+  tania.testCell.dataset = { slug: "profile-melnikov", day: "1" };
+  tania.chooseSymbol("Т");
+  tania.testCell.listeners.click();
+  await tania.click("sch-save");
+  for (const day of [1,2,3,4]) {
+    assert.equal(at(tania.saved(), "melnikov", day), "Т");
+    for (const line of ["L2.1", "L2.3", "L2.4"]) {
+      assert.ok(tania.saved().__assignments[day][line].includes("profile-melnikov"));
+    }
+  }
+  assert.deepEqual(Array.from(tania.saved().__assignments[1].L0), ["profile-frolov"]);
+  tania.testCell.dataset = { slug: "profile-frolov", day: "1" };
+  tania.testCell.listeners.click();
+  assert.match(tania.select("#sch-msg").textContent, /Тания не совмещается с L0/);
+  await tania.click("sch-save");
+  assert.equal(at(tania.saved(), "frolov", 1), "2");
+  assert.match(tania.select("#sch-msg").textContent || "", /Сохранено/);
+  tania.testCell.dataset = { slug: "profile-melnikov", day: "1" };
+  tania.chooseSymbol("2");
+  tania.testCell.listeners.click();
+  await tania.click("sch-save");
+  assert.equal(at(tania.saved(), "melnikov", 1), "2");
+  assert.ok(tania.saved().__assignments[1]["L2.4"].includes("profile-melnikov"));
+  await tania.click("sch-undo");
+  await tania.click("sch-save");
+  assert.equal(at(tania.saved(), "melnikov", 1), "Т");
+  const taniaReload = await setup({ currentCell: tania.saved() });
+  await taniaReload.click("sch-load");
+  await taniaReload.click("sch-save");
+  assert.ok(taniaReload.saved().__assignments[1]["L2.4"].includes("profile-melnikov"));
+  const importedTania = await setup({ currentCell: { "profile-melnikov": { 1: "Т" } } });
+  await importedTania.click("sch-load");
+  await importedTania.click("sch-save");
+  assert.ok(importedTania.saved().__assignments[1]["L2.3"].includes("profile-melnikov"));
+  tania.testLineCell.dataset = { slug: "profile-melnikov", day: "1" };
+  tania.select("#sch-line-tools").listeners.click({ target: { closest: () => ({ dataset: { line: "L2.3" } }) } });
+  tania.testLineCell.listeners.click();
+  await tania.click("sch-save");
+  assert.ok(!tania.saved().__assignments[1]["L2.3"].includes("profile-melnikov"));
+  tania.testLineCell.listeners.click();
+  await tania.click("sch-save");
+  assert.ok(tania.saved().__assignments[1]["L2.3"].includes("profile-melnikov"));
   const promptPriority = await setup({});
   await promptPriority.click("sch-save");
   const beforePrompt = JSON.stringify(promptPriority.saved());
