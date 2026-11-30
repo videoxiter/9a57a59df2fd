@@ -240,8 +240,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(fallback, "zavyalov", 28), "X");
   assert.equal(shiftsOn(fallback, 28, "1"), 1);
   assert.equal(shiftsOn(fallback, 28, "3"), 1);
-  assert.match(forced.select("#sch-report").html, /28-е: смена «1» — назначен на замену/);
-  assert.match(forced.select("#sch-report").html, /28-е: 3-я смена — назначен без пожелания/);
+  assert.match(forced.select("#sch-report-list").html, /28-е: смена «1» — назначен на замену/);
+  assert.match(forced.select("#sch-report-list").html, /28-е: 3-я смена — назначен без пожелания/);
   const boundary = await setup({
     targetMonth: "2026-02", previousMonth: "2026-01", previous: { bolgov: { 31: "I" } },
     answers: [answer("bolgov", { weekend_dates: [1], weekend_time: "05:00" })],
@@ -260,14 +260,14 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(replacement, "vtorygin", 29), "О");
   assert.equal(at(replacement, "vtorygin", 30), "3");
   assert.equal(shiftsOn(replacement, 29, "3"), 1);
-  assert.match(pinnedAbsent.select("#sch-report").html, /29-е: 3-я смена — замена отсутствующего сотрудника недели/);
+  assert.match(pinnedAbsent.select("#sch-report-list").html, /29-е: 3-я смена — замена отсутствующего сотрудника недели/);
   const noAllowed = await setup({
     vacations: ["melnikov", "yuryev", "eliseev", "agarov", "vtorygin", "khasanov", "another"].map((slug) =>
       ({ emp_slug: slug, from_day: 1, to_day: 31 })),
   });
   const emptyThird = await noAllowed.auto();
   assert.ok(Object.values(emptyThird).every((row) => !Object.values(row).includes("3")));
-  assert.match(noAllowed.select("#sch-report").html, /нет доступного сотрудника на 3-ю смену/);
+  assert.match(noAllowed.select("#sch-report-list").html, /нет доступного сотрудника на 3-ю смену/);
   const conflict = await setup({});
   await conflict.auto();
   conflict.testLineCell.dataset = { slug: "profile-yuryev", day: "1" };

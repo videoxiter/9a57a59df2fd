@@ -1585,7 +1585,10 @@
         <button class="btn btn-ghost" id="sch-conf" type="button">В Confluence</button>
         <span class="staff-hint" id="sch-msg"></span>
       </div>
-      <div class="sch-report" id="sch-report"></div>
+      <details class="sch-report" id="sch-report" hidden>
+        <summary id="sch-report-summary">Замечания автосборки</summary>
+        <ul id="sch-report-list"></ul>
+      </details>
       <div class="staff-hint sch-calendar-legend" id="sch-calendar-legend" hidden>
         <span class="sch-event sch-event-birthday" aria-hidden="true">●</span> День рождения
         <span class="sch-event sch-event-anniversary" aria-hidden="true">◆</span> Годовщина работы
@@ -1723,9 +1726,9 @@
       }));
       const rep = box.querySelector("#sch-report");
       if (rep) {
-        rep.innerHTML = report.length
-          ? `<b>Замечания автосборки:</b><ul>${report.map((r) => `<li>${escNow(r)}</li>`).join("")}</ul>`
-          : "";
+        rep.hidden = !report.length;
+        box.querySelector("#sch-report-summary").textContent = `Замечания автосборки (${report.length})`;
+        box.querySelector("#sch-report-list").innerHTML = report.map((r) => `<li>${escNow(r)}</li>`).join("");
       }
       renderLines();
       renderLineCalendar(head);
