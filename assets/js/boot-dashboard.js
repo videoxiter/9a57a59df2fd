@@ -11,7 +11,7 @@
     if (!names.length) { if (done) done(); return; }
     var name = names.shift();
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/" + name + "?v=" + (["main.js", "live-schedule.js"].includes(name) ? "20261130-live" : V);
+    s.src = PREFIX + "assets/js/" + name + "?v=" + (["main.js", "live-schedule.js"].includes(name) ? "20261130-l12" : V);
     s.onload = function () { loadScripts(names, done); };
     s.onerror = function () { showError("Не удалось загрузить модуль " + name); };
     document.body.appendChild(s);

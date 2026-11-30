@@ -138,6 +138,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   const plan = await auto();
   assert.match(select("#sch-wrap").html, /31<span class="schedule-eve"/);
   assert.equal(plan.__assignments["1"]["L1.2 (3-я смена)"][0], "profile-eliseev");
+  assert.ok(Object.values(plan.__assignments).every((day) => day["L1.2"].length === 0), "Обычная L1.2 назначается вручную");
   assert.equal(plan.__assignments["28"]["L1.2 (3-я смена)"][0], "profile-vtorygin");
   assert.equal(plan.__assignments["1"]["L2.2"][0], "profile-pestovsky");
   assert.ok(plan.__assignments["1"]["L2.1"].includes("profile-pestovsky"));
@@ -403,9 +404,12 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   manual.testLineCell.dataset = {slug: "profile-zavyalov", day: "1"};
   manualLine("L1.1");
   manual.testLineCell.listeners.click();
+  manualLine("L1.2");
+  manual.testLineCell.listeners.click();
   await manual.click("sch-save");
   assert.equal(at(manual.saved(), "zavyalov", 1), "1");
   assert.ok(manual.saved().__assignments[1]["L1.1"].includes("profile-zavyalov"));
+  assert.ok(manual.saved().__assignments[1]["L1.2"].includes("profile-zavyalov"));
   assert.ok(manual.saved().__assignments[1]["ночной"].includes("profile-zavyalov"));
   manual.testCell.dataset = {slug: "profile-frolov", day: "1"};
   manual.chooseSymbol("3");
@@ -425,6 +429,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(manual.saved(), "frolov", 1), "3");
   assert.equal(at(manual.saved(), "yakovlev", 5), "I");
   assert.ok(manual.saved().__assignments[1]["L1.2 (3-я смена)"].includes("profile-frolov"));
+  assert.ok(manual.saved().__assignments[1]["L1.2"].includes("profile-zavyalov"));
+  assert.ok(!manual.saved().__assignments[1]["L1.2"].includes("profile-frolov"));
   assert.ok(manual.saved().__assignments[5]["L1.1"].includes("profile-yakovlev"));
   assert.match(manual.select("#sch-draft-status").textContent, /После обновления страницы нажмите «Загрузить черновик»/);
   await manual.click("sch-publish");

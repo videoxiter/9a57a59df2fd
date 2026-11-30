@@ -191,7 +191,7 @@ def build_pages():
         if path == "schedule":
             body.append(f'  <script src="{prefix}assets/js/calendar.js?v={V}"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}&live=20261130"></script>')
+        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}&live=20261130&l12=1"></script>')
         body.append("</body>\n</html>\n")
 
         out_dir = os.path.join(DASH, path) if path else DASH

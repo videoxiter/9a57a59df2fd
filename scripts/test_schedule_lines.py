@@ -34,6 +34,22 @@ class ScheduleLinesTest(unittest.TestCase):
         self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
         self.assertEqual(lines["L2.1"]["weeks"][0], ["Второй", "Первый <тест>"])
 
+    def test_regular_l12_and_third_shift_stay_separate(self):
+        self.cell["one"]["1"] = "1"
+        self.cell["two"]["1"] = "3"
+        self.cell["__assignments"]["1"].update({"L1.2": ["one"], "L1.2 (3-я смена)": ["two"]})
+        lines = published_lines("2026-12", self.cell, self.employees)
+        self.assertEqual(lines["L1.2"]["weeks"][0], ["Первый <тест>"])
+        self.assertEqual(lines["L1.2 (3-я смена)"]["weeks"][0], ["Второй"])
+        self.assertEqual(lines["L1.2"]["title"], "L1.2")
+        self.assertEqual(lines["L1.2 (3-я смена)"]["title"], "L1.2 (3-я смена)")
+        _, rows = weekly_lines("2026-12", self.cell, self.employees)
+        self.assertIn("Первый <тест> (1)", dict(rows)["L1.2"][0])
+        self.assertIn("Второй (1)", dict(rows)["L1.2 (3-я смена)"][0])
+        _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
+        self.assertIn("<th>L1.2</th>", body)
+        self.assertIn("<th>L1.2 (3-я смена)</th>", body)
+
     def test_week_summary_explains_changes_inside_week(self):
         labels, rows = weekly_lines("2026-12", self.cell, self.employees)
         self.assertEqual(labels[0], "01.12–04.12")

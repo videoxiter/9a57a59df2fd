@@ -1440,6 +1440,7 @@
     { line: "L0", need: 1, who: ["frolov", "bolgov"], shift: "2" },
     /* Вторыгин: у него нет «короткого» ключа — указываем его id */
     { line: "L1.1", need: 3, who: ["yuryev", "agarov", "b778327bcb2f", "vtorygin", "zavyalov", "khasanov"], shift: "2" },
+    { line: "L1.2", need: 0, who: null, manual: true },
     { line: "L2.2", need: 1, who: ["pestovsky", "yuryev"], shift: "2" },
     { line: "L2.1", need: 2, who: ["melnikov", "pestovsky", "eliseev", "yuryev"], shift: "2" },
     { line: "L2.3", need: 1, who: ["melnikov", "eliseev"], shift: "2" },
@@ -1777,6 +1778,7 @@
       const who = (line) => schWhoFor(line.line, month, day);
       const daily = schDayLines(emps, (e) => get(e.slug, day), needs, who);
       for (const line of SCH_LINES) {
+        if (line.manual) continue;
         result[line.line] = line.shift === "2" ? daily.get(line.line).map((e) => e.slug)
           : emps.filter((e) => get(e.slug, day) === line.shift && (line.shift !== "3" || schCanThird(e))).map((e) => e.slug);
       }
@@ -1882,7 +1884,7 @@
         const allRule = (SCH_LINE_NEED.all || {})[line.line];
         const allObj = (allRule && typeof allRule === "object") ? allRule : (allRule != null ? { need: Number(allRule) } : {});
         const on = (assigned[line.line] || []).map((slug) => bySlug.get(slug)).filter(Boolean);
-        const pool = line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
+        const pool = line.manual ? emps : line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
         const need = allMode
           ? (allObj.need != null ? Number(allObj.need) : Number(line.need))
           : schNeedFor(line.line, month, day, line.need, linesWeek);
@@ -1958,6 +1960,7 @@
       for (const day of days) {
         const dayLines = assignments(day.d);
         for (const line of SCH_LINES) {
+          if (line.manual) continue;
           for (const slug of dayLines[line.line]) {
             const e = bySlug.get(slug);
             if (!lineDay(day.d) || !schLineMatches(line, get(slug, day.d))) {

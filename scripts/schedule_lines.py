@@ -3,7 +3,7 @@ import calendar
 from collections import OrderedDict
 from datetime import date
 
-LINE_NAMES = ("L0", "L1.1", "L2.2", "L2.1", "L2.3", "L2.4", "L3", "ночной", "L1.2 (3-я смена)")
+LINE_NAMES = ("L0", "L1.1", "L1.2", "L2.2", "L2.1", "L2.3", "L2.4", "L3", "ночной", "L1.2 (3-я смена)")
 
 
 def assignment_names(cell, employees):
@@ -29,8 +29,7 @@ def published_lines(month, cell, employees):
         for line, names in lines.items():
             if not names:
                 continue
-            key = "L1.2" if line == "L1.2 (3-я смена)" else line
-            entry = result.setdefault(key, {"title": line, "labels": [], "weeks": []})
+            entry = result.setdefault(line, {"title": line, "labels": [], "weeks": []})
             label = f"{int(day):02d}.{month[5:]} - {int(day):02d}.{month[5:]}"
             entry["labels"].append(label)
             entry["weeks"].append(names)
