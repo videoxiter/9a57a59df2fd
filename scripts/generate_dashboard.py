@@ -59,9 +59,10 @@ PAGES = [
     ("development", "Развитие отдела", "rocket-launch", ["grow"]),
     ("settings", "Настройки", "sliders", ["settings"]),
     ("staff", "Админка", "identification-card", ["staff"]),
+    ("results", "Итоги месяца", "receipt", ["monthly-results-sec"]),
     ("schedule", "График на месяц", "calendar-plus", ["schedule-sec"]),
 ]
-NAV_LABEL = {"": "Моя команда", "hours": "Журнал", "dynamics": "Динамика", "people": "Специалисты", "duties": "График отдела", "development": "Развитие", "settings": "Настройки", "staff": "Админка", "schedule": "График на месяц"}
+NAV_LABEL = {"": "Моя команда", "hours": "Журнал", "dynamics": "Динамика", "people": "Специалисты", "duties": "График отдела", "development": "Развитие", "settings": "Настройки", "staff": "Админка", "schedule": "График на месяц", "results": "Итоги месяца"}
 
 BEST_SECTION = '''  <!-- ===== КТО ЛУЧШЕ ===== -->
   <section class="section" id="best" style="padding-top:8px">
@@ -147,12 +148,16 @@ def build_pages():
     sections["best"] = BEST_SECTION.strip()
     sections["duties"] = DUTIES_SECTION.strip()
     sections["schedule-sec"] = SCHEDULE_SECTION.strip()
+    sections["monthly-results-sec"] = '<section class="section"><div class="wrap" id="monthly-results">Загружаем итоги месяца…</div></section>'
 
     for path, title, icon, ids in PAGES:
         depth = 0 if path == "" else 1
         # дашборд живёт в своём каталоге: до /assets — один уровень вверх, из подстраниц — два
         prefix = "../" if depth == 0 else "../../"
-        body = [head, '<body class="otp-shell" data-page="%s">' % (path or "home"), '<div class="bg-stage"></div>', '<div class="bg-grid"></div>']
+        page_head = head
+        if path == "results":
+            page_head = head.replace('</head>', f'<link rel="stylesheet" href="{prefix}assets/css/monthly-results.css?v={V}"></head>')
+        body = [page_head, '<body class="otp-shell" data-page="%s">' % (path or "home"), '<div class="bg-stage"></div>', '<div class="bg-grid"></div>']
         # шапка с разделами
         nav = []
         for p, label, ic, _ in PAGES:
@@ -186,12 +191,12 @@ def build_pages():
         # данные (data.js) больше не публикуются: boot-dashboard загружает их
         # с сервера после входа администратора, затем подключает модули дашборда
         for js in ("themes.js", "cloud-config.js", "auth.js"):
-            suffix = "&events=20261130&publication=1" if js == "auth.js" else ""
+            suffix = "&events=20261130&publication=1&monthly=1" if js == "auth.js" else ""
             body.append(f'  <script src="{prefix}assets/js/{js}?v={V}{suffix}"></script>')
         if path == "schedule":
             body.append(f'  <script src="{prefix}assets/js/calendar.js?v={V}"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}&live=20261130&l12=1&publication=1"></script>')
+        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}&live=20261130&l12=1&publication=1&monthly=1"></script>')
         body.append("</body>\n</html>\n")
 
         out_dir = os.path.join(DASH, path) if path else DASH

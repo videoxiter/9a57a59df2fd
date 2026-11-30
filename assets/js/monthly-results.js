@@ -1,0 +1,385 @@
+/* Итоги месяца: черновик, проверяемый импорт Jira и публикация редакции. */
+(function (scope) {
+  "use strict";
+  const keys = ["quality", "learnability", "initiative", "engagement", "discipline"];
+  const labels = ["Качество", "Обучаемость", "Инициатива", "Вовлечённость", "Требования к работе"];
+  const months = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const number = (v) => v === "" || v == null ? null : Number(String(v).replace(/\s/g, "").replace(",", "."));
+  const rub = (v) => v == null ? "не назначено" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(v) + " ₽";
+  const period = (m) => months[Number(m.slice(5)) - 1] + " " + m.slice(0, 4);
+  function csv(text) {
+    text = text.replace(/^\uFEFF/, "");
+    const header = text.split(/\r?\n/, 1)[0];
+    const sep = (header.match(/;/g) || []).length > (header.match(/,/g) || []).length ? ";" : ",";
+    const rows = []; let row = [], cell = "", quoted = false, closed = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+        else if (c === '"') { quoted = false; closed = true; }
+        else cell += c;
+      } else if (c === '"' && !cell && !closed) quoted = true;
+      else if (c === sep) { row.push(cell); cell = ""; closed = false; }
+      else if (c === "\r" || c === "\n") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell); if (row.some(Boolean)) rows.push(row);
+        row = []; cell = ""; closed = false;
+      } else {
+        if (closed && !/\s/.test(c)) throw new Error("Некорректные кавычки CSV");
+        if (!closed) cell += c;
+      }
+    }
+    if (quoted) throw new Error("В CSV не закрыты кавычки");
+    row.push(cell); if (row.some(Boolean)) rows.push(row);
+    if (rows.length < 2) throw new Error("В файле нет задач");
+    const names = rows.shift();
+    rows.forEach((r, i) => { if (r.length !== names.length) throw new Error(`Запись ${i + 2}: число полей отличается от заголовка`); });
+    return rows.map((r) => {
+      const fields = {};
+      names.forEach((k, i) => { (fields[k] ||= []).push(r[i]); });
+      return fields;
+    });
+  }
+  function minutes(value) {
+    if (!value) return null;
+    const text = value.toLowerCase().replace(/,/g, "."); let total = 0, found = false;
+    for (const match of text.matchAll(/(\d+(?:\.\d+)?)\s*(час\w*|ч\b|мин\w*|м\b)/gu)) {
+      total += Number(match[1]) * (match[2].startsWith("ч") ? 60 : 1); found = true;
+    }
+    return found && Number.isInteger(total) ? total : null;
+  }
+  function duration(n) {
+    if (n == null) return "время не указано";
+    const word = (v, forms) => forms[v % 100 >= 11 && v % 100 <= 14 ? 2 : v % 10 === 1 ? 0 : v % 10 >= 2 && v % 10 <= 4 ? 1 : 2];
+    const hours = Math.floor(n / 60), mins = n % 60;
+    return [hours ? hours + " " + word(hours, ["час", "часа", "часов"]) : "", mins || !hours ? mins + " " + word(mins, ["минута", "минуты", "минут"]) : ""].filter(Boolean).join(" ");
+  }
+  function parseJira(text, kind) {
+    return csv(text).map((f) => {
+      const get = (name) => (f[name] || []).find((v) => v.trim())?.trim() || "";
+      const custom = (name) => get("Пользовательское поле (" + name + ")");
+      const key = get("Ключ проблемы");
+      if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) throw new Error("Не найден ключ задачи Jira");
+      if (!get("Исполнитель")) throw new Error(key + ": не указан исполнитель");
+      const type = get("Тип задачи"), status = get("Статус");
+      if (kind === "sale" && !/продаж/i.test(type)) throw new Error(key + ": это не продажа оборудования");
+      if (kind === "tania" && !/тания/i.test(type + " " + (f.Метки || []).join(" "))) throw new Error(key + ": отсутствует признак «Тании»");
+      if (kind === "sale" && !/завершени[ея] продажи|продан|закрыт/i.test(status)) throw new Error(key + ": продажа ещё не завершена");
+      if (kind === "tania" && !/закрыт|выполнен|реш[её]н|заверш[её]н/i.test(status)) throw new Error(key + ": задача «Тании» ещё не выполнена");
+      return { key, kind, assignee: get("Исполнитель"), title: get("Тема"), status,
+        resolved: get("Дата решения"), created: get("Cоздано") || get("Создано"),
+        model: custom("Фактическая модель"), inventory: custom("Инвентарный номер"),
+        price: Number.isFinite(number(custom("Цена"))) ? number(custom("Цена")) : null, minutes: minutes(custom("Затраченное время ОТП")),
+        work: custom("Результат работы/как решено"), office: custom("Отдел/офис"),
+        sourceComments: f.Комментарий || [] };
+    });
+  }
+  function kpiPay(pct) {
+    if (pct == null) return null;
+    const scale = [[150, 5000], [145, 4500], [140, 4000], [135, 3500], [130, 3000], [125, 2500], [120, 2000], [115, 1500], [110, 1000], [105, 500], [98, 0], [95, -250], [90, -500], [87, -1000], [80, -2500], [0, -5000]];
+    return scale.find(([from]) => pct >= from)?.[1] ?? null;
+  }
+  const slaPay = (sla) => sla == null ? null : sla < 80 ? 0 : sla < 85 ? 500 : sla < 90 ? 1000 : sla < 95 ? 1500 : 2000;
+  function calculation(person, draft) {
+    const scores = keys.map((k) => number(person[k]));
+    const avg = scores.every((v) => v != null) ? scores.reduce((s, v) => s + v, 0) / 5 : null;
+    const pct = person.mode === "none" ? null : person.mode === "manual" ? number(person.percent) : avg == null ? null : 50 + avg * 10;
+    const override = (key, value) => person[key] == null || person[key] === "" ? value : number(person[key]);
+    const night = override("night_override", Number(person.night_count || 0) * Number(draft.shiftRate));
+    const day = override("day_override", Number(person.day_count || 0) * Number(person.day_rate ?? draft.shiftRate));
+    const kpi = override("kpi_override", person.mode === "none" ? 0 : kpiPay(pct));
+    const sla = override("sla_override", slaPay(number(draft.sla)));
+    const items = draft.items.filter((x) => x.employee === person.id && x.included !== false);
+    const sale = items.filter((x) => x.kind === "sale").reduce((s, x) => s + (number(x.amount) || 0), 0);
+    const extra = items.filter((x) => x.kind !== "sale").reduce((s, x) => s + (number(x.amount) || 0), 0);
+    const complete = [night, day, kpi, sla].every((v) => v != null) && items.every((x) => number(x.amount) != null);
+    const total = complete ? [night, day, kpi, sla, ...items.map((x) => number(x.amount))].reduce((s, value) => s + Math.round(value * 100), 0) / 100 : null;
+    const divisor = Number(draft.divisor);
+    const denominator = Math.round(divisor * 10000);
+    const gross = total != null && denominator > 0 && divisor <= 1 ? Math.floor((Math.round(total * 100) * 100 + denominator - 1) / denominator) : null;
+    return { avg, pct, night, day, kpi, sla, sale, extra, total, gross, complete };
+  }
+  function itemText(item) {
+    const amount = number(item.amount);
+    const prefix = amount == null ? "[сумма не назначена]" : (amount >= 0 ? "+" : "") + amount;
+    if (item.textEdited) return prefix + " - " + (item.text || "").replace(/^\s*(?:[+-]?\d[\d\s]*(?:[.,]\d+)?|\[сумма не назначена\])\s*[-–—]\s*/u, "");
+    if (item.kind === "sale") return `${prefix} - Продажа оборудования "${item.model || "[указать модель]"}${item.inventory ? " (" + item.inventory + ")" : ""}" за ${item.price ?? "[указать цену]"} руб. - ${item.key}`;
+    if (item.kind === "tania") return `${prefix} - ООО МКК "Тания" (${duration(item.minutes)}) - ${item.work || "[указать выполненную работу]"}${item.office ? ' на оф. "' + item.office + '"' : ""} (${item.key})`;
+    return `${prefix} - ${item.text || "[указать основание]"}`;
+  }
+  function taniaText(draft) {
+    const parts = [period(draft.month).toUpperCase()]; let allMinutes = 0, allAmount = 0, incomplete = false;
+    const people = [...draft.people, { id: "", name: "Не назначен сотрудник" }];
+    const cash = (v, decimals = 0) => new Intl.NumberFormat("ru-RU", { minimumFractionDigits: decimals, maximumFractionDigits: 2 }).format(v) + " руб.";
+    for (const person of people) {
+      const items = draft.items.filter((x) => x.employee === person.id && x.kind === "tania" && x.included !== false);
+      if (!items.length) continue;
+      let sum = 0, mins = 0, missing = false;
+      const names = person.name.split(/\s+/);
+      const name = names.length >= 3 && !names[1].includes(".") ? names[0] + " " + names.slice(1).map((s) => s[0] + ".").join("") : person.name;
+      parts.push("", name + ":");
+      for (const item of items) {
+        parts.push(itemText(item) + ";");
+        sum += number(item.amount) || 0; mins += item.minutes || 0;
+        missing ||= number(item.amount) == null || item.minutes == null;
+      }
+      missing ||= !person.id;
+      parts.push(`ВСЕГО – ${duration(mins)} = ${cash(sum)}${missing ? " (расчёт не завершён)" : ""}`);
+      allMinutes += mins; allAmount += sum; incomplete ||= missing;
+    }
+    parts.push("", `ВСЕГО: ${duration(allMinutes)} = ${cash(allAmount, 2)}${incomplete ? " (расчёт не завершён)" : ""}`);
+    return parts.join("\n");
+  }
+  const core = { csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText };
+  if (typeof module !== "undefined") module.exports = core;
+  scope.OTP_MONTHLY = core;
+  if (typeof document === "undefined") return;
+  async function start() {
+    const host = document.getElementById("monthly-results"); if (!host) return;
+    const A = scope.OTP_AUTH, D = scope.OTP_DATA;
+    let draft, version = 0, dirty = false, pending = [], job = null, timer = null, busy = false;
+    let pointerDown = false, redrawPending = false, renderTimer = null, lastMessage = "", lastMessageBad = false;
+    let selected = "", loadSequence = 0, seenIssues = {};
+    const currentMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit" }).format(new Date());
+    const [currentYear, currentNumber] = currentMonth.split("-").map(Number);
+    let activeMonth = new Date(Date.UTC(currentYear, currentNumber - 2, 1)).toISOString().slice(0, 7);
+    const staff = await A.staffList();
+    const known = (D.employees || []).filter((p) => p.status !== "left");
+    const roster = staff.filter((p) => p.active !== false).map((s) => {
+      const e = known.find((x) => x.id === s.slug);
+      return { id: s.slug, name: s.fio || e?.fullName || s.slug, login: s.login || "", mode: ["admin", "frolov"].includes(s.slug) ? "manual" : "auto", night_count: 0, day_count: 0, day_rate: s.slug === "admin" ? 3000 : null };
+    });
+    if (!roster.length) { host.textContent = "Не удалось прочитать сотрудников. Обновите страницу после входа руководителя."; return; }
+    const templateOrder = ["admin", "frolov", "bolgov", "melnikov", "khasanov", "pestovsky", "eliseev", "zavyalov", "yuryev", "agarov", "pospelova"];
+    roster.sort((a, b) => (templateOrder.indexOf(a.id) < 0 ? 100 : templateOrder.indexOf(a.id)) - (templateOrder.indexOf(b.id) < 0 ? 100 : templateOrder.indexOf(b.id)));
+    function fresh(month) { return { month, sla: null, shiftRate: 4000, salePercent: 10, divisor: 0.87,
+      rulesVersion: 1, memoDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date()),
+      people: structuredClone(roster), items: [], imports: [], aliases: {} }; }
+    function message(text, bad) { lastMessage = text; lastMessageBad = !!bad; const el = host.querySelector("#mr-message"); if (el) { el.textContent = text; el.classList.toggle("mr-error", !!bad); } }
+    const input = (label, field, value, options = "", attrs = "") => `<label>${label}<input data-field="${field}" value="${esc(value)}" ${options} ${attrs}></label>`;
+    function checks() {
+      const errors = [];
+      if (number(draft.sla) == null || number(draft.sla) < 0 || number(draft.sla) > 100) errors.push("Укажите SLA от 0 до 100%");
+      if (!(number(draft.divisor) > 0 && number(draft.divisor) <= 1)) errors.push("Коэффициент СЗ должен быть больше 0 и не больше 1");
+      if (Math.abs(number(draft.divisor) * 10000 - Math.round(number(draft.divisor) * 10000)) > 1e-6) errors.push("Коэффициент СЗ: не больше четырёх знаков после запятой");
+      if (!Number.isFinite(number(draft.shiftRate)) || number(draft.shiftRate) < 0 || number(draft.shiftRate) > 1000000) errors.push("Укажите ставку смены от 0 до 1 000 000 ₽");
+      if (Math.abs(number(draft.shiftRate) * 100 - Math.round(number(draft.shiftRate) * 100)) > 1e-6) errors.push("Ставка смены задаётся в рублях и копейках");
+      if (!/^20\d{2}-\d{2}-\d{2}$/.test(draft.memoDate || "")) errors.push("Укажите дату служебной записки");
+      for (const p of draft.people) {
+        const c = calculation(p, draft);
+        if (!c.complete) errors.push(p.name + ": расчёт не завершён");
+        if (p.mode === "auto" && keys.some((k) => number(p[k]) == null || !Number.isInteger(number(p[k])) || number(p[k]) < 0 || number(p[k]) > 10)) errors.push(p.name + ": нужны пять целых оценок от 0 до 10");
+        if (c.total != null && c.total < 0) errors.push(p.name + ": отрицательный итог требует корректировки начислений");
+        if (p.mode === "manual" && (!Number.isInteger(number(p.percent)) || number(p.percent) < 0 || number(p.percent) > 1000)) errors.push(p.name + ": укажите целый процент KPI от 0 до 1000");
+        for (const key of ["night_count", "day_count"]) if (!Number.isInteger(number(p[key])) || number(p[key]) < 0 || number(p[key]) > 62) errors.push(p.name + ": число смен должно быть целым от 0 до 62");
+        for (const key of ["night_override", "day_override", "kpi_override", "sla_override", "day_rate"]) {
+          const value = number(p[key]);
+          if (value != null && (!Number.isFinite(value) || Math.abs(value) > 1000000 || Math.abs(value * 100 - Math.round(value * 100)) > 1e-6)) errors.push(p.name + ": выплаты задаются в рублях и копейках, не больше 1 000 000 ₽");
+          if (key === "day_rate" && value != null && value < 0) errors.push(p.name + ": ставка смены не может быть отрицательной");
+        }
+      }
+      for (const x of draft.items.filter((i) => i.included !== false)) {
+        if (!draft.people.some((p) => p.id === x.employee)) errors.push((x.key || "Доплата") + ": выберите сотрудника");
+        if (!itemText(x).trim() || /\[указать|\[сумма/.test(itemText(x))) errors.push((x.key || "Доплата") + ": дополните основание и сумму");
+        if (x.kind === "tania" && (!Number.isInteger(x.minutes) || x.minutes < 0 || x.minutes > 1000000)) errors.push(x.key + ": укажите целое число минут работы");
+        if (number(x.amount) != null && (!Number.isFinite(number(x.amount)) || Math.abs(number(x.amount)) > 1000000 || Math.abs(number(x.amount) * 100 - Math.round(number(x.amount) * 100)) > 1e-6)) errors.push((x.key || "Доплата") + ": укажите сумму в рублях и копейках");
+        if (x.key && seenIssues[x.key]?.length && !x.allowRepeat) errors.push(x.key + ": задача уже учтена в другом месяце; проверьте повторное начисление при импорте");
+      }
+      return [...new Set(errors)];
+    }
+    function render() {
+      redrawPending = false; clearTimeout(renderTimer);
+      const active = document.activeElement;
+      const focus = active && host.contains(active) ? active.dataset.field ? `[data-field="${active.dataset.field}"]`
+        : active.dataset.itemField ? `[data-item="${active.closest("[data-item]").dataset.item}"] [data-item-field="${active.dataset.itemField}"]`
+        : active.id ? "#" + active.id : null : null;
+      const selection = active && (active.tagName === "TEXTAREA" || ["text", "search"].includes(active.type)) ? [active.selectionStart, active.selectionEnd] : null;
+      const p = draft.people.find((x) => x.id === selected) || draft.people[0]; selected = p.id;
+      const c = calculation(p, draft), errors = checks();
+      const published = job?.status === "published" && job.draft_version === version && !dirty;
+      host.innerHTML = `<div class="mr-toolbar card"><label>Месяц<input type="month" id="mr-month" value="${esc(activeMonth)}"></label>
+        <span id="mr-save-state">${dirty ? "Есть несохранённые изменения" : version ? "Черновик сохранён" : "Новый черновик"}</span>
+        <button class="btn btn-ghost" id="mr-save" ${busy ? "disabled" : ""}>Сохранить черновик</button>
+        <button class="btn btn-primary" id="mr-publish" ${busy || errors.length || job?.status === "working" || job?.status === "queued" ? "disabled" : ""}>Опубликовать результаты</button></div>
+        <p id="mr-message" class="${lastMessageBad ? "mr-error" : ""}" role="status" aria-live="polite">${esc(lastMessage)}</p>
+        <details class="card mr-settings"><summary>Правила расчёта и служебная записка</summary><div class="mr-grid" data-scope="draft">
+        ${input("SLA команды, %", "sla", draft.sla, 'type="number" min="0" max="100" step="0.01"')}
+        ${input("Ставка смены, ₽", "shiftRate", draft.shiftRate, 'type="number" min="0" step="0.01"')}
+        ${input("Продажа, % (для новых задач)", "salePercent", draft.salePercent, 'type="number" min="0" max="100" step="0.01"')}
+        ${input("Коэффициент СЗ", "divisor", draft.divisor, 'type="number" min="0.0001" max="1" step="0.0001"')}
+        ${input("Дата СЗ", "memoDate", draft.memoDate, 'type="date"')}</div><p class="staff-hint">SLA: ниже 80% — 0 ₽; от 80% — 500 ₽; от 85% — 1000 ₽; от 90% — 1500 ₽; от 95% — 2000 ₽. Любую выплату можно изменить в рублях.</p></details>
+        <section class="card mr-import"><h3>Выгрузки Jira</h3><div class="mr-actions"><label class="btn btn-ghost">Загрузить продажи<input type="file" id="mr-sale" accept=".csv" hidden></label><label class="btn btn-ghost">Загрузить «Танию»<input type="file" id="mr-tania" accept=".csv" hidden></label></div>
+        <p class="staff-hint">Задачи относятся к выбранному месяцу после проверки. Повторный импорт не удваивает начисления.</p><div id="mr-import-preview"></div>
+        <p>${draft.imports.length ? draft.imports.map((i) => `${esc(i.name)}: ${i.count} задач`).join("<br>") : "Выгрузки пока не добавлены"}</p></section>
+        <div class="mr-editor"><section class="card"><label>Сотрудник<select id="mr-person">${draft.people.map((x) => `<option value="${esc(x.id)}" ${x.id === selected ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+        <div class="mr-actions"><button class="btn btn-ghost" id="mr-up">Выше в таблице</button><button class="btn btn-ghost" id="mr-down">Ниже в таблице</button><button class="btn btn-ghost" id="mr-remove">Убрать из месяца</button></div>
+        ${roster.some((person) => !draft.people.some((x) => x.id === person.id)) ? `<label>Добавить в месяц<select id="mr-roster"><option value="">Выберите сотрудника</option>${roster.filter((person) => !draft.people.some((x) => x.id === person.id)).map((person) => `<option value="${esc(person.id)}">${esc(person.name)}</option>`).join("")}</select></label>` : ""}
+        <div data-scope="person">${input("ФИО для таблицы и СЗ", "name", p.name, 'type="text" maxlength="200"')}<div class="mr-grid"><label>Оценка KPI<select data-field="mode"><option value="auto" ${p.mode === "auto" ? "selected" : ""}>Пять оценок</option><option value="manual" ${p.mode === "manual" ? "selected" : ""}>Процент вручную</option><option value="none" ${p.mode === "none" ? "selected" : ""}>Без оценки / испытательный срок</option></select></label>
+        ${p.mode === "auto" ? keys.map((k, i) => input(labels[i], k, p[k], 'type="number" min="0" max="10" step="1"')).join("") : p.mode === "manual" ? input("KPI, %", "percent", p.percent, 'type="number" min="0" max="1000" step="1"') : input("Причина отсутствия оценки", "noKpiReason", p.noKpiReason || "На испытательном сроке")}
+        </div><p class="mr-calculation">Среднее: ${c.avg ?? "—"}. KPI: ${c.pct == null ? "без оценки" : c.pct + "%"}. Начисление: ${rub(c.kpi)}.</p>
+        <div class="mr-grid">${input("Ночные смены", "night_count", p.night_count, 'type="number" min="0" step="1"')}${input("Дневные смены", "day_count", p.day_count, 'type="number" min="0" step="1"')}
+        ${input("Личная ставка дневной смены, ₽", "day_rate", p.day_rate, 'type="number" min="0" step="0.01"', `placeholder="Общая ставка: ${esc(draft.shiftRate)}"`)}
+        ${[["Ночные, ₽", "night_override", c.night], ["Дневные, ₽", "day_override", c.day], ["KPI, ₽", "kpi_override", c.kpi], ["SLA, ₽", "sla_override", c.sla]].map(([l, k, v]) => input(l + " (вручную)", k, p[k], 'type="number" step="0.01"', `placeholder="${esc(rub(v))}"`)).join("")}</div>
+        <p class="staff-hint">Пустое ручное поле — расчёт по правилу. Ноль — назначенная нулевая выплата.</p>
+        <details><summary>Изменить основания основных выплат</summary><div class="mr-grid">${[["Ночные смены", "night_reason"], ["Дневные смены", "day_reason"], ["Выплата KPI", "kpi_reason"], ["Выплата SLA", "sla_reason"]].map(([label, key]) => input(label, key, p[key], 'type="text" maxlength="2000"')).join("")}</div><p class="staff-hint">Пустое поле оставляет стандартное основание. Изменённый текст попадёт на сайт и в комментарий таблицы.</p></details>
+        ${[["Достижения (по одному на строку)", "positives"], ["Зоны роста (по одной на строку)", "negatives"], ["Рекомендации и план на следующий месяц", "recommendations"], ["Напутствие", "mentor"], ["Служебная заметка (только руководителю)", "privateNote"]].map(([l, k]) => `<label class="mr-text">${l}<textarea data-field="${k}" rows="3">${esc(p[k])}</textarea></label>`).join("")}
+        </div></section><section class="card"><h3>Начисления и основания</h3><div class="mr-actions"><button class="btn btn-ghost" id="mr-add">Добавить доплату</button></div>
+        ${draft.items.map((x, i) => ({ x, i })).filter(({ x }) => x.employee === p.id || !x.employee).map(({ x, i }) => `<div class="mr-item" data-item="${i}"><div class="mr-grid"><label>Сотрудник<select data-item-field="employee">${draft.people.map((e) => `<option value="${esc(e.id)}" ${x.employee === e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}<option value="" ${!x.employee ? "selected" : ""}>Выберите сотрудника</option></select></label><label>Сумма, ₽<input type="number" step="0.01" data-item-field="amount" value="${esc(x.amount)}"></label>${x.kind === "tania" ? `<label>Минуты работы<input type="number" min="0" step="1" data-item-field="minutes" value="${esc(x.minutes)}"></label>` : ""}</div>
+        <label class="mr-text">Текст для сайта и комментария Excel<textarea data-item-field="text" rows="4">${esc(itemText(x))}</textarea></label>
+        <label><input type="checkbox" data-item-field="included" ${x.included !== false ? "checked" : ""}> Учесть в расчёте</label>
+        ${x.key ? `<a href="https://jira.centrofinans.ru/browse/${encodeURIComponent(x.key)}" target="_blank" rel="noopener">${esc(x.key)}</a>` : ""}</div>`).join("") || "<p>Доплаты сотруднику пока не добавлены.</p>"}
+        <p><b>Всего: ${rub(c.total)}. В СЗ: ${rub(c.gross)}.</b></p></section></div>
+        <section class="card"><h3>Проверка итоговой таблицы</h3><div class="mr-table-wrap"><table class="mr-table"><thead><tr>${["Сотрудник", "Ночные, ₽", "Дневные, ₽", "KPI, %", "KPI, ₽", "SLA, ₽", "Продажи, ₽", "Допы, ₽", "Итого, ₽", "СЗ, ₽"].map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${draft.people.map((x) => { const r = calculation(x, draft); return `<tr><th>${esc(x.name)}</th>${[r.night, r.day, r.pct, r.kpi, r.sla, r.sale, r.extra, r.total, r.gross].map((v) => `<td>${v == null ? "—" : esc(new Intl.NumberFormat("ru-RU").format(v))}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>
+        ${errors.length ? `<ul class="mr-error">${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "<p>Расчёты заполнены. Можно публиковать.</p>"}</section>
+        <section class="card"><h3>Общий текст по «Тании»</h3><textarea id="mr-tania-text" rows="12" readonly>${esc(taniaText(draft))}</textarea><button class="btn btn-ghost" id="mr-copy">Копировать текст</button></section>
+        <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? "Результаты опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
+        <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников.</p></section>`;
+      wire(); renderPending();
+      if (busy) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
+      const target = focus && host.querySelector(focus);
+      if (target && !target.disabled) { target.focus({ preventScroll: true }); if (selection) target.setSelectionRange(...selection); }
+    }
+    function requestRender() {
+      redrawPending = true; clearTimeout(renderTimer);
+      renderTimer = setTimeout(() => { if (!pointerDown && redrawPending) render(); }, 0);
+    }
+    function markDirty() {
+      dirty = true;
+      const el = host.querySelector("#mr-save-state"); if (el) el.textContent = "Есть несохранённые изменения";
+      for (const id of ["mr-xlsx", "mr-docx"]) { const button = host.querySelector("#" + id); if (button) button.disabled = true; }
+    }
+    function changed() { markDirty(); lastMessage = ""; requestRender(); }
+    host.addEventListener("pointerdown", () => { pointerDown = true; });
+    document.addEventListener("pointerup", () => { pointerDown = false; if (redrawPending) requestRender(); });
+    document.addEventListener("pointercancel", () => { pointerDown = false; if (redrawPending) requestRender(); });
+    function wire() {
+      host.querySelectorAll("[data-field]").forEach((el) => {
+        const update = () => {
+        const obj = el.closest("[data-scope]").dataset.scope === "draft" ? draft : draft.people.find((p) => p.id === selected);
+          obj[el.dataset.field] = el.type === "number" ? number(el.value) : el.value;
+        };
+        el.addEventListener("input", () => { update(); markDirty(); });
+        el.addEventListener("change", () => { update(); changed(); });
+      });
+      host.querySelectorAll("[data-item-field]").forEach((el) => {
+        const update = () => {
+        const x = draft.items[Number(el.closest("[data-item]").dataset.item)], field = el.dataset.itemField;
+        x[field] = el.type === "checkbox" ? el.checked : el.type === "number" ? number(el.value) : el.value;
+          if (field === "text") x.textEdited = true;
+          if (field === "minutes") x.minutesEdited = true;
+        };
+        el.addEventListener("input", () => { update(); markDirty(); });
+        el.addEventListener("change", () => { update(); changed(); });
+      });
+      host.querySelector("#mr-month").addEventListener("change", async (ev) => {
+        if (dirty) { ev.target.value = activeMonth; message("Сначала сохраните черновик текущего месяца.", true); return; }
+        if (ev.target.value) await load(ev.target.value);
+      });
+      host.querySelector("#mr-person").addEventListener("change", (e) => { selected = e.target.value; render(); });
+      for (const [id, delta] of [["mr-up", -1], ["mr-down", 1]]) host.querySelector("#" + id).addEventListener("click", () => {
+        const index = draft.people.findIndex((person) => person.id === selected), target = index + delta;
+        if (target >= 0 && target < draft.people.length) { [draft.people[index], draft.people[target]] = [draft.people[target], draft.people[index]]; changed(); }
+      });
+      host.querySelector("#mr-remove").addEventListener("click", () => {
+        if (draft.people.length === 1) { message("В месяце должен остаться хотя бы один сотрудник", true); return; }
+        if (draft.items.some((x) => x.employee === selected && x.included !== false)) { message("Сначала исключите начисления этого сотрудника из расчёта", true); return; }
+        draft.people = draft.people.filter((person) => person.id !== selected); selected = draft.people[0].id; changed();
+      });
+      host.querySelector("#mr-roster")?.addEventListener("change", (e) => {
+        const person = roster.find((x) => x.id === e.target.value); if (person) { draft.people.push(structuredClone(person)); selected = person.id; changed(); }
+      });
+      host.querySelector("#mr-add").addEventListener("click", () => { draft.items.push({ id: crypto.randomUUID(), kind: "extra", employee: selected, amount: null, text: "", included: true }); changed(); });
+      host.querySelector("#mr-save").addEventListener("click", () => save().catch((e) => message(e.message, true)));
+      host.querySelector("#mr-publish").addEventListener("click", async () => {
+        try { if (checks().length) return; await save(); const r = await A.monthly("publish", activeMonth, version); job = r.job; render(); poll(); }
+        catch (e) { message(e.message, true); }
+      });
+      host.querySelector("#mr-retry")?.addEventListener("click", async () => {
+        try { const r = await A.monthly("retry", activeMonth, version); job = r.job; render(); poll(); } catch (e) { message(e.message, true); }
+      });
+      for (const kind of ["sale", "tania"]) host.querySelector("#mr-" + kind).addEventListener("change", (e) => importFile(e.target.files[0], kind).catch((err) => message(err.message, true)));
+      host.querySelector("#mr-copy").addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(taniaText(draft)); message("Текст по «Тании» скопирован"); }
+        catch (_) { const el = host.querySelector("#mr-tania-text"); el.focus(); el.select(); message("Текст выделен. Нажмите Ctrl+C."); }
+      });
+      for (const type of ["xlsx", "docx"]) host.querySelector("#mr-" + type).addEventListener("click", async () => {
+        try {
+          const r = await A.monthly("file", activeMonth, version, { type });
+          const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bytes], { type: r.mime })); const a = document.createElement("a");
+          a.href = url; a.download = r.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e) { message(e.message, true); }
+      });
+    }
+    async function importFile(file, kind) {
+      if (!file) return;
+      if (file.size > 15 * 1024 * 1024) throw new Error("Выгрузка больше 15 МБ. Разделите её на несколько файлов.");
+      const bytes = await file.arrayBuffer(); let text;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) { text = new TextDecoder("windows-1251").decode(bytes); }
+      const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((v) => v.toString(16).padStart(2, "0")).join("");
+      pending = parseJira(text, kind).map((x) => ({ ...x, employee: draft.aliases[x.assignee] || roster.find((p) => p.login.split("@")[0] === x.assignee || p.id === x.assignee)?.id || "", otherMonths: seenIssues[x.key] || [] }));
+      pending.file = { name: file.name, kind, hash, count: pending.length }; renderPending();
+    }
+    function renderPending() {
+      if (!pending.length) return;
+      const el = host.querySelector("#mr-import-preview");
+      el.innerHTML = `<p>Проверьте ${pending.length} задач перед добавлением за ${esc(period(activeMonth))}.</p>${pending.map((x, i) => `<div class="mr-import-row"><b>${esc(x.key)}</b><span>${esc(x.title)} (${esc(x.status)})</span><label>Исполнитель: ${esc(x.assignee)}<select data-mapping="${i}"><option value="">Выберите сотрудника</option>${draft.people.map((p) => `<option value="${esc(p.id)}" ${p.id === x.employee ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>${draft.items.some((old) => old.key === x.key && old.kind === x.kind) ? "<p>Задача уже добавлена. Обновятся сведения Jira; ручная сумма, исполнитель и текст сохранятся.</p>" : ""}${x.otherMonths.length ? `<label class="mr-error"><input type="checkbox" data-repeat="${i}"> Проверено повторное начисление: задача есть в ${esc(x.otherMonths.join(", "))}</label>` : ""}</div>`).join("")}<button class="btn btn-primary" id="mr-accept">Добавить проверенные задачи</button>`;
+      el.querySelectorAll("[data-mapping]").forEach((s) => s.addEventListener("change", () => { pending[Number(s.dataset.mapping)].employee = s.value; }));
+      el.querySelectorAll("[data-repeat]").forEach((s) => s.addEventListener("change", () => { pending[Number(s.dataset.repeat)].allowRepeat = s.checked; }));
+      el.querySelectorAll(".mr-import-row").forEach((row, i) => {
+        const previous = draft.items.find((item) => item.key === pending[i].key && item.kind === pending[i].kind);
+        if (!previous) return;
+        const label = document.createElement("label"), box = document.createElement("input"); box.type = "checkbox";
+        box.addEventListener("change", () => { pending[i].reassign = box.checked; });
+        label.append(box, document.createTextNode("Применить выбранного исполнителя к существующему начислению (сейчас: " + (draft.people.find((person) => person.id === previous.employee)?.name || "не назначен") + ")"));
+        row.appendChild(label);
+      });
+      el.querySelector("#mr-accept").addEventListener("click", () => {
+        if (pending.some((x) => !x.employee)) { message("Выберите сотрудников для всех импортируемых задач", true); return; }
+        if (pending.some((x) => x.otherMonths.length && !x.allowRepeat)) { message("Проверьте повторное начисление задач из других месяцев", true); return; }
+        let added = 0, updated = 0;
+        for (const x of pending) {
+          draft.aliases[x.assignee] = x.employee;
+          const existing = draft.items.find((i) => i.key === x.key && i.kind === x.kind);
+          if (existing) {
+            const manual = { id: existing.id, employee: x.reassign ? x.employee : existing.employee, amount: existing.amount, text: existing.text, textEdited: existing.textEdited, included: existing.included, minutesEdited: existing.minutesEdited,
+              ...(existing.minutesEdited ? { minutes: existing.minutes } : {}) };
+            Object.assign(existing, x, manual); updated++; continue;
+          }
+          draft.items.push({ ...x, id: crypto.randomUUID(), amount: x.kind === "sale" && x.price != null ? Math.round(x.price * Number(draft.salePercent)) / 100 : null, text: "", included: true }); added++;
+        }
+        if (!draft.imports.some((i) => i.hash === pending.file.hash)) draft.imports.push(pending.file);
+        pending = []; changed(); message(`Добавлено задач: ${added}. Обновлено: ${updated}. Ручные суммы и тексты сохранены.`);
+      });
+    }
+    async function save() {
+      if (busy) throw new Error("Сохранение уже выполняется");
+      busy = true; render();
+      const saved = JSON.stringify(draft);
+      try { const r = await A.monthly("save", activeMonth, version, JSON.parse(saved)); version = r.version; dirty = JSON.stringify(draft) !== saved; }
+      finally { busy = false; render(); }
+      message("Черновик сохранён");
+    }
+    async function load(month) {
+      clearTimeout(timer); pending = []; const sequence = ++loadSequence;
+      const r = await A.monthly("get", month); if (sequence !== loadSequence) return;
+      activeMonth = month; seenIssues = r.seenIssues || {}; draft = r.draft || fresh(month); version = r.version || 0; job = r.job || null; dirty = false; lastMessage = "";
+      render(); if (job?.status === "working" || job?.status === "queued") poll();
+    }
+    function poll() {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const r = await A.monthly("get", activeMonth); job = r.job || null;
+          if (!dirty) render(); else { const el = host.querySelector("#mr-job"); if (el) el.textContent = job?.message || "Нет задания"; }
+          if (["queued", "working"].includes(job?.status)) poll();
+        } catch (_) { message("Нет связи со статусом публикации. Проверяем повторно…", true); poll(); }
+      }, 5000);
+    }
+    scope.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+    try { await load(activeMonth); } catch (e) { host.textContent = "Не удалось загрузить итоги: " + e.message; }
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})(typeof window !== "undefined" ? window : globalThis);

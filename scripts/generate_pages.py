@@ -19,6 +19,7 @@ import subprocess
 import sys
 
 from workspace_nav import workspace_nav
+from public_cloud_config import public_payload
 
 # вывод в консоли (Windows cp1251 не знает → и ×)
 if hasattr(sys.stdout, "reconfigure"):
@@ -78,7 +79,7 @@ def load_data():
     raw = open(os.path.join(ROOT, "assets", "js", "data.js"), encoding="utf-8").read()
     start = raw.index("window.OTP_DATA = ") + len("window.OTP_DATA = ")
     payload = raw[start:].strip().rstrip(";")
-    return json.loads(payload)
+    return public_payload(json.loads(payload))
 
 
 TEMPLATE = """<!DOCTYPE html>
@@ -129,7 +130,7 @@ __SECNAV__
   <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__&events=20261130&live=20261130"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1"></script>
 </body>
 </html>
 """

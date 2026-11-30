@@ -25,6 +25,11 @@ jobs:
       - name: Автосборка графика и пожелания
         run: node scripts/test-schedule-editor.js
 
+      - name: Импорт Jira и расчёты итогов месяца
+        run: |
+          node scripts/test-monthly-results.js
+          python scripts/test_monthly_results.py
+
       - name: Публикация, этапы Confluence и уведомление приложения
         run: |
           node scripts/test-publication.js

@@ -304,6 +304,12 @@ def main():
     if args.task_id:
         return 0
 
+    # Финансовая очередь закрыта от анонимного REST и не использует otp_tasks.
+    try:
+        run("publish_monthly_results.py")
+    except Exception as error:
+        log("Итоги месяца: публикация не выполнена:", safe_error(error))
+
     if args.if_requested:
         flag = read_flag()
         if not flag:

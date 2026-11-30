@@ -266,6 +266,15 @@
         .catch(function () { return null; });
     },
     /* v26: KPI сохраняются только через админ-сессию */
+    monthly: function (action, month, version, data) {
+      return rpc("otp_monthly_admin", { p_token: tok("admin"), p_action: action,
+        p_month: month, p_version: version == null ? null : version, p_data: data || {} }).then(function (res) {
+        if (res && res.ok) return res;
+        var messages = { forbidden: "Нужен вход руководителя", conflict: "Черновик изменён в другой вкладке. Сохраните введённое отдельно и обновите страницу.",
+          unpublished: "Сначала опубликуйте текущую редакцию результатов", busy: "Публикация ещё выполняется", invalid: "Не все данные расчёта заполнены" };
+        throw new Error(messages[res && res.error] || (res && res.message) || "Не удалось выполнить действие");
+      });
+    },
     kpiSet: function (row) {
       return rpc("otp_kpi_set", {
         p_token: tok("admin"), p_slug: row.emp_slug, p_month: row.month,

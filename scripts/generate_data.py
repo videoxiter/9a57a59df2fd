@@ -6,6 +6,7 @@
 Запуск: PYTHONUTF8=1 python scripts/generate_data.py
 """
 import json, os, re, sys
+from public_cloud_config import public_cloud
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT = os.path.join(ROOT, "scripts", "extracted.json")
@@ -965,7 +966,7 @@ def _cloud():
     try:
         cfg = json.load(open(path, encoding="utf-8"))
         cfg.setdefault("provider", "offline")
-        return cfg
+        return public_cloud(cfg)
     except Exception:
         return {"provider": "offline"}
 

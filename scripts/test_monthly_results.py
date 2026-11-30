@@ -1,0 +1,152 @@
+"""Проверки денег, проекций и сохранения эталонных пакетов; без записи в базу."""
+import copy
+import io
+import json
+import unittest
+import zipfile
+from decimal import Decimal
+from pathlib import Path
+
+from monthly_results import KEYS, NS, calculate, export_docx, export_xlsx, item_text, xml
+from publish_monthly_results import DEFAULT_TEMPLATES, project
+from public_cloud_config import public_cloud, public_payload
+
+
+def fixture():
+    return {"month": "2026-11", "memoDate": "2026-11-30", "sla": 57, "shiftRate": 4000, "divisor": 0.87,
+            "people": [{"id": "example", "name": "Тестов Тест Тестович", "mode": "auto", "night_count": 1,
+                        "day_count": 0, **dict.fromkeys(KEYS, 10), "privateNote": "Закрытая заметка <script>",
+                        "positives": "Проверяемый факт", "recommendations": "Обсудить план", "mentor": "<img src=x onerror=alert(1)>"}],
+            "items": [{"id": "test", "employee": "example", "kind": "tania", "key": "HELP-1", "amount": 100,
+                       "minutes": 5, "work": "Первичная диагностика", "office": "Тестовый офис"}]}
+
+
+class CalculationTest(unittest.TestCase):
+    def test_only_public_connection_fields_reach_profiles(self):
+        config = {"provider": "supabase", "url": "https://example.test", "key": "public-test", "agentSecret": "private-test", "extraSecret": "private-test"}
+        self.assertEqual(set(public_cloud(config)), {"provider", "url", "key"})
+        payload = {"hrRules": {"cloud": config}, "employee": {"id": "one"}}
+        self.assertNotIn("agentSecret", public_payload(payload)["hrRules"]["cloud"])
+        self.assertIn("agentSecret", payload["hrRules"]["cloud"])
+
+    def test_examples_and_sla_edges(self):
+        d = fixture(); p = d["people"][0]
+        for score, percent in ((9, 140), (8, 130)):
+            p.update(dict.fromkeys(KEYS, score))
+            self.assertEqual(calculate(p, d)["percent"], percent)
+        p.update(dict(zip(KEYS, [7, 6, 6, 6, 6])))
+        self.assertEqual(calculate(p, d)["percent"], 112)
+        for sla, pay in ((79.99, 0), (80, 500), (84.99, 500), (85, 1000), (90, 1500), (95, 2000), (100, 2000)):
+            d["sla"] = sla
+            self.assertEqual(calculate(p, d)["sla"], pay)
+
+    def test_memo_rounding_and_manual_zero(self):
+        d = fixture(); p = d["people"][0]
+        p.update(mode="manual", percent=152, night_override=0, day_override=0, kpi_override=7000, sla_override=0)
+        d["items"] = []
+        self.assertEqual(calculate(p, d)["gross"], 8046)
+        p["kpi_override"] = 0
+        self.assertEqual(calculate(p, d)["total"], 0)
+        d["divisor"] = 1
+        p["kpi_override"] = 100.01
+        self.assertEqual(calculate(p, d)["gross"], 101)
+
+    def test_confirmed_129_and_personal_day_rate(self):
+        d = fixture(); p = d["people"][0]
+        p.update(mode="manual", percent=129, day_count=1, day_rate=3000)
+        r = calculate(p, d)
+        self.assertEqual(r["kpi"], 2500)
+        self.assertEqual(r["day"], 3000)
+
+    def test_missing_is_not_zero(self):
+        d = fixture(); d["items"][0]["amount"] = None
+        with self.assertRaises(ValueError): calculate(d["people"][0], d)
+        d["items"][0]["amount"] = 0
+        self.assertEqual(calculate(d["people"][0], d)["extra"], 0)
+
+    def test_manual_text_keeps_current_amount(self):
+        d = fixture(); x = d["items"][0]
+        x.update(textEdited=True, text="+100 - Исправленный текст", amount=200)
+        self.assertEqual(item_text(x), "+200 - Исправленный текст")
+
+    def test_projection_private_data_and_new_month(self):
+        d = fixture()
+        base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example",
+                                "history": [], "status": "active"}]}
+        result = project(base, d)
+        row = result["employees"]["example"]["history"][0]
+        self.assertEqual(row["bonus"], 9100)
+        self.assertEqual(row["kpiPercent"], 150)
+        self.assertNotIn("Закрытая заметка", json.dumps(result, ensure_ascii=False))
+        self.assertNotIn("<img", row["mentor"][0])
+        self.assertEqual(sum(x["amount"] for x in row["money"]), row["bonus"])
+        self.assertEqual(base["employees"][0]["history"], [])
+
+    def test_removed_employee_loses_previous_published_month(self):
+        d = fixture()
+        base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
+        first = project(base, d)
+        base["employees"][0].update(first["employees"]["example"])
+        d["people"] = [dict(d["people"][0], id="admin", mode="manual", percent=150)]
+        d["items"] = []
+        updated = project(base, d)["employees"]["example"]
+        row = next(h for h in updated["history"] if h["key"] == d["month"])
+        self.assertIsNone(row["bonus"])
+        self.assertTrue(all(row[key] is None for key in KEYS))
+        self.assertIsNone(updated["current"])
+
+
+class TemplateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.xlsx = next(DEFAULT_TEMPLATES.glob("Ежемесячные*.xlsx"), None)
+        cls.docx = next(DEFAULT_TEMPLATES.glob("Служебная*.docx"), None)
+        if not cls.xlsx or not cls.docx:
+            raise unittest.SkipTest("Локальные эталоны не найдены")
+
+    def test_xlsx_preserves_unrelated_parts_and_notes(self):
+        d = fixture()
+        for i in range(12):
+            p = copy.deepcopy(d["people"][0]); p.update(id=f"employee{i}", name=f"Сотрудник{i} Тест Тестович")
+            d["people"].append(p)
+        generated = export_xlsx(self.xlsx, d)
+        with zipfile.ZipFile(self.xlsx) as original, zipfile.ZipFile(io.BytesIO(generated)) as result:
+            allowed = {"xl/workbook.xml", "xl/worksheets/sheet116.xml", "xl/comments111.xml", "xl/threadedComments/threadedComment118.xml", "xl/drawings/vmlDrawing111.vml", "xl/calcChain.xml"}
+            self.assertEqual(original.namelist(), result.namelist())
+            for name in original.namelist():
+                if name not in allowed: self.assertEqual(original.read(name), result.read(name), name)
+            sheet = xml(result.read("xl/worksheets/sheet116.xml"))
+            self.assertEqual(sheet.find("s:sheetData/s:row[@r='16']/s:c[@r='M16']/s:v", NS).text, "117100")
+            threads = xml(result.read("xl/threadedComments/threadedComment118.xml"))
+            comments = xml(result.read("xl/comments111.xml"))
+            self.assertEqual(len(threads), 1)
+            self.assertIn("+100 -", "".join(threads[0].itertext()))
+            self.assertEqual(comments.find("s:authors/s:author", NS).text, "tc=" + threads[0].get("id"))
+            for name in result.namelist():
+                if name.endswith(".xml"): xml(result.read(name))
+
+    def test_docx_preserves_styles_and_updates_month(self):
+        generated = export_docx(self.docx, fixture())
+        with zipfile.ZipFile(self.docx) as original, zipfile.ZipFile(io.BytesIO(generated)) as result:
+            for name in original.namelist():
+                if name != "word/document.xml": self.assertEqual(original.read(name), result.read(name), name)
+            root = xml(result.read("word/document.xml")); text = "".join(root.itertext())
+            self.assertIn("ноябрь 2026", text)
+            self.assertIn("«30» ноября 2026", text)
+            self.assertEqual(len(root.findall(".//w:tbl/w:tr", NS)), 1)
+            self.assertEqual(root.find(".//w:sectPr", NS).attrib, xml(original.read("word/document.xml")).find(".//w:sectPr", NS).attrib)
+
+    def test_existing_row_styles_unchanged(self):
+        d = fixture(); d["items"] = []
+        d["people"] = [dict(d["people"][0], id=f"person{i}") for i in range(11)]
+        with zipfile.ZipFile(self.xlsx) as original, zipfile.ZipFile(io.BytesIO(export_xlsx(self.xlsx, d))) as output:
+            before = xml(original.read("xl/worksheets/sheet116.xml"))
+            after = xml(output.read("xl/worksheets/sheet116.xml"))
+            for row in range(1, 15):
+                old_styles = {c.get("r"): c.get("s") for c in before.findall(f"s:sheetData/s:row[@r='{row}']/s:c", NS)}
+                new_styles = {c.get("r"): c.get("s") for c in after.findall(f"s:sheetData/s:row[@r='{row}']/s:c", NS)}
+                self.assertEqual(old_styles, new_styles, row)
+
+
+if __name__ == "__main__":
+    unittest.main()

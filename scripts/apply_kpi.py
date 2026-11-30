@@ -47,6 +47,20 @@ def sb_get(path):
         return json.loads(r.read().decode("utf-8") or "null")
 
 
+def private_rows():
+    c = cloud()
+    if not c or not c.get("agentSecret"):
+        raise RuntimeError("Не настроен доступ локального агента")
+    request = urllib.request.Request(c["url"].rstrip("/") + "/rest/v1/rpc/otp_kpi_agent_list",
+                                     data=json.dumps({"p_secret": c["agentSecret"]}).encode(), method="POST",
+                                     headers={"apikey": c["key"], "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        result = json.load(response)
+    if not result.get("ok"):
+        raise RuntimeError("Чтение прежних KPI отклонено сервером")
+    return result["rows"]
+
+
 def load_data():
     raw = open(DATA, encoding="utf-8").read()
     head = raw[:raw.index(MARK)]
@@ -120,7 +134,7 @@ def main():
     args = ap.parse_args()
 
     try:
-        rows = sb_get("otp_kpi?select=*&order=month.asc") or []
+        rows = private_rows()
     except Exception as e:
         print("не удалось прочитать otp_kpi:", e)
         return 1
