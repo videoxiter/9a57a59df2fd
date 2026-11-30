@@ -1563,7 +1563,12 @@
       <div class="staff-add-grid">
         <label>Месяц<input id="sch-month" type="month" value="${nextMonth}"></label>
         <label>День для отметки<input id="sch-flag-day" type="number" min="1" max="31" value="1"></label>
+        <label>Приоритет пожеланий<select id="sch-wish-priority">
+          <option value="">Общий порядок</option>
+          ${emps.map((e) => `<option value="${escNow(e.slug)}">${escNow(e.fio || e.fullName || e.slug)}</option>`).join("")}
+        </select></label>
       </div>
+      <p class="staff-hint">Пожелания выбранного сотрудника выполняются первыми с учётом отпусков, допусков и ограничений смен.</p>
       <div class="sch-toolbar">
         <label>Заполнение <select id="sch-fill-period" aria-label="Период заполнения"></select></label>
         ${SCH_SYMBOLS.map((s, i) => `<button type="button" class="sch-sym${i === 0 ? " is-on" : ""}" data-sym="${s}">${s}</button>`).join("")}
@@ -1656,6 +1661,7 @@
     };
 
     const render = () => {
+      box.querySelector("#sch-wish-priority").value = cell.__wishPriority || "";
       const days = schMonthDays(month);
       const weeks = schWorkingWeeks(month);
       const periodSelect = box.querySelector("#sch-fill-period");
@@ -2013,6 +2019,11 @@
 
       const byAnswer = new Map((poll.list || []).map((r) => [r.emp_slug, r.answers || {}]));
       const answer = (e) => byAnswer.get(e.slug) || byAnswer.get(e.alias) || {};
+      const prioritySlug = cell.__wishPriority || "";
+      const priority = emps.find((e) => e.slug === prioritySlug);
+      const isPriority = (e) => e === priority;
+      const wishesWeekend = (e, d) => !answer(e).weekend_none
+        && (answer(e).weekend_dates || []).map(Number).includes(d);
       const offDay = (e, d) => (answer(e).off_dates || []).map(Number).includes(d);
       const consec = new Map();
       const load = new Map();
@@ -2048,8 +2059,14 @@
       }
 
       pushUndo();
-      cell = {};
+      cell = priority ? { __wishPriority: priority.slug } : {};
       report = [];
+      if (priority) {
+        report.push(`Приоритет пожеланий — ${fio(priority.slug)}.`);
+        if (!byAnswer.has(priority.slug) && !byAnswer.has(priority.alias)) {
+          report.push(`${fio(priority.slug)} — ответы на опрос отсутствуют, приоритетные пожелания не заданы.`);
+        }
+      }
       vacations = vacationRes.list || [];
       flags = flagRes.list || [];
       if (overlap && !previousCell && !previousSource) report.push("График прошлого месяца отсутствует. Переходная неделя собрана по доступным пожеланиям.");
@@ -2083,7 +2100,8 @@
           const slots = [["05:00", "I"], ["08:00", "II"]];
           if (dec31) slots.push(["10:00", "III"]);
           const slotCandidates = (shift) => emps.filter((e) => available(e) && schCanWeekend(e)
-            && lastWeekend.get(e.slug) !== day.d - 1 && (shift === "I" || !nightOnly(e))).sort(byShift(shift));
+            && lastWeekend.get(e.slug) !== day.d - 1 && (shift === "I" || !nightOnly(e)))
+            .sort((a, b) => Number(isPriority(b)) - Number(isPriority(a)) || byShift(shift)(a, b));
           const open = [];
           for (const [time, shift] of slots) {
             const volunteer = slotCandidates(shift).find((e) => {
@@ -2095,7 +2113,16 @@
             else open.push([time, shift]);
           }
           for (const [time, shift] of open) {
-            const picked = slotCandidates(shift)[0];
+            const tomorrow = days[day.d];
+            const protectsTomorrow = (e) => isPriority(e) && tomorrow && !tomorrow.noShifts
+              && flagOf(tomorrow.d) !== "holiday" && (tomorrow.holiday || tomorrow.wd === 0 || tomorrow.wd === 6)
+              && wishesWeekend(e, tomorrow.d) && !onVacation(e, tomorrow.d) && !offDay(e, tomorrow.d)
+              && (schWeekendTime(answer(e), tomorrow.d) === "05:00"
+                || (!nightOnly(e) && (schWeekendTime(answer(e), tomorrow.d) === "08:00"
+                  || (selected.endsWith("-12") && tomorrow.d === 31 && schWeekendTime(answer(e), tomorrow.d) === "10:00"))));
+            const picked = slotCandidates(shift).filter((e) => !protectsTomorrow(e))
+              .sort((a, b) => Number(isPriority(a) && answer(a).weekend_none)
+                - Number(isPriority(b) && answer(b).weekend_none) || byShift(shift)(a, b))[0];
             if (picked) {
               assign(picked, day, shift);
               report.push(`${day.d}-е: выходная смена ${time} — назначен без пожелания: ${fio(picked.slug)}`);
@@ -2133,6 +2160,8 @@
             const pinned = (e) => decemberLastWeek && schInLine(["b778327bcb2f", "vtorygin", "вторыгин"], e);
             const candidates = emps.filter(schCanThird)
               .sort((a, b) => Number(pinned(b)) - Number(pinned(a))
+                || Number(isPriority(b) && wantThird(b)) - Number(isPriority(a) && wantThird(a))
+                || Number(isPriority(a) && answer(a).third_none) - Number(isPriority(b) && answer(b).third_none)
                 || workdays.filter((x) => canThird(b, x.d)).length - workdays.filter((x) => canThird(a, x.d)).length
                 || Number(transition && carried.get(b.slug) === "3") - Number(transition && carried.get(a.slug) === "3")
                 || Number(wantThird(b)) - Number(wantThird(a)) || byShift("3")(a, b));
@@ -2160,7 +2189,10 @@
             if (!wantThird(e)) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(e.slug)} (на рабочую неделю)`);
           }
           if (thirdCount < thirdTeam.length) {
-            const candidates = emps.filter((e) => eligibleDay(e) && schCanThird(e)).sort(byShift("3"));
+            const candidates = emps.filter((e) => eligibleDay(e) && schCanThird(e))
+              .sort((a, b) => Number(isPriority(b) && wantThird(b)) - Number(isPriority(a) && wantThird(a))
+                || Number(isPriority(a) && answer(a).third_none) - Number(isPriority(b) && answer(b).third_none)
+                || byShift("3")(a, b));
             for (const third of candidates.slice(0, thirdTeam.length - thirdCount)) {
               assign(third, day, "3");
               thirdCount++;
@@ -2194,6 +2226,24 @@
             increment(consec, e.slug);
           } else {
             consec.set(e.slug, 0);
+          }
+        }
+      }
+      if (priority) {
+        const a = answer(priority);
+        for (const day of days) {
+          const shift = get(priority.slug, day.d);
+          const weekendShift = ["I", "II", "III"].includes(shift);
+          const wantedShift = { "05:00": "I", "08:00": "II", "10:00": "III" }[schWeekendTime(a, day.d)];
+          if (wishesWeekend(priority, day.d) && shift !== wantedShift) {
+            report.push(`${day.d}-е: пожелание ${fio(priority.slug)} на ${schWeekendTime(a, day.d)} не выполнено — ограничения графика или доступных смен.`);
+          }
+          if (a.weekend_none && weekendShift) report.push(`${day.d}-е: ${fio(priority.slug)} назначен вопреки просьбе без выходных смен — другие кандидаты недоступны.`);
+          if (a.third_none && shift === "3") report.push(`${day.d}-е: ${fio(priority.slug)} назначен вопреки просьбе без 3-й смены — другие кандидаты недоступны.`);
+          const weekStart = day.d - ((day.wd + 6) % 7);
+          if (!day.holiday && day.wd >= 1 && day.wd <= 5 && !a.third_none
+            && (a.third_weeks || []).map(Number).includes(weekStart) && shift !== "3") {
+            report.push(`${day.d}-е: пожелание ${fio(priority.slug)} на 3-ю смену не выполнено — ограничения графика.`);
           }
         }
       }
@@ -2241,6 +2291,13 @@
     box.querySelector("#sch-fill-period").addEventListener("change", (event) => {
       fillPeriod = event.target.value;
       setMsg(fillPeriod === "day" ? "Нажмите на нужную ячейку." : "Нажмите на строку сотрудника в таблице — заполнится выбранный период будней.");
+    });
+    box.querySelector("#sch-wish-priority").addEventListener("change", (event) => {
+      pushUndo();
+      if (bySlug.has(event.target.value)) cell.__wishPriority = event.target.value;
+      else delete cell.__wishPriority;
+      render();
+      setMsg("Приоритет изменён. Нажмите «Авто по пожеланиям», чтобы пересобрать график.");
     });
     const btnAuto = box.querySelector("#sch-auto");
     btnAuto.addEventListener("click", async () => {

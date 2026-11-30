@@ -319,5 +319,40 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(oldRest.saved(), "agarov", 1), "X");
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
   assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
+  const prioritized = await setup({
+    answers: [
+      answer("agarov", { weekend_dates: [6], weekend_times: { 6: "05:00" }, third_weeks: [7] }),
+      answer("another", { weekend_dates: [6], weekend_times: { 6: "05:00" }, third_weeks: [7] }),
+    ],
+  });
+  const choosePriority = (app, value) => app.select("#sch-wish-priority").listeners.change({ target: { value } });
+  choosePriority(prioritized, "profile-another");
+  const priorityPlan = await prioritized.auto();
+  assert.equal(priorityPlan.__wishPriority, "profile-another");
+  assert.equal(at(priorityPlan, "another", 5), "В");
+  assert.equal(at(priorityPlan, "another", 6), "I");
+  for (const day of [7,8,9,10,11]) assert.equal(at(priorityPlan, "another", day), "3");
+  assert.match(prioritized.select("#sch-report-list").html, /Приоритет пожеланий.*another/);
+  const reloadPriority = await setup({ currentCell: priorityPlan });
+  await reloadPriority.click("sch-load");
+  assert.equal(reloadPriority.select("#sch-wish-priority").value, "profile-another");
+  choosePriority(reloadPriority, "");
+  assert.equal(reloadPriority.select("#sch-wish-priority").value, "");
+  await reloadPriority.click("sch-undo");
+  assert.equal(reloadPriority.select("#sch-wish-priority").value, "profile-another");
+  const blockedPriority = await setup({
+    answers: [answer("another", { weekend_dates: [6], third_weeks: [7] })],
+    vacations: [{ emp_slug: "another", from_day: 6, to_day: 11 }],
+  });
+  choosePriority(blockedPriority, "profile-another");
+  const blockedPriorityPlan = await blockedPriority.auto();
+  for (const day of [6,7,8,9,10,11]) assert.equal(at(blockedPriorityPlan, "another", day), "О");
+  assert.match(blockedPriority.select("#sch-report-list").html, /пожелание.*another.*не выполнено/);
+  const withoutShifts = await setup({
+    answers: [answer("another", { weekend_none: true, third_none: true })],
+  });
+  choosePriority(withoutShifts, "profile-another");
+  const withoutPlan = await withoutShifts.auto();
+  assert.ok(Object.values(withoutPlan["profile-another"]).every((shift) => !["I", "II", "III", "3"].includes(shift)));
   console.log("Автосборка, декабрьские смены, замены, пожелания и отметки календаря проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
