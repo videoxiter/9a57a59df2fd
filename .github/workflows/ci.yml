@@ -29,6 +29,7 @@ jobs:
         run: |
           node scripts/test-publication.js
           python scripts/test_publication.py
+          python scripts/test_publication_scope.py
 
       - name: Публикация назначений линий
         run: python scripts/test_schedule_lines.py

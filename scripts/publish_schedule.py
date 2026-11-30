@@ -16,7 +16,7 @@ import sys
 import urllib.request
 
 from schedule_lines import published_lines
-from task_progress import report, fail, wait_public_file
+from task_progress import report, fail, wait_public_file, publish_files
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
@@ -130,15 +130,8 @@ def main():
 
     if not args.no_push:
         report("git", 80, "Отправка файлов сайта в GitHub")
-        subprocess.run(["git", "-C", ROOT, "add", "-A"], check=True)
-        st = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True)
-        if st.stdout.strip():
-            subprocess.run(["git", "-C", ROOT, "commit", "-m",
-                            f"schedule published: {args.month} (v{sch.get('version')})"], check=True)
-            subprocess.run(["git", "-C", ROOT, "push", "origin", "main"], check=True)
-            print("опубликовано на сайт")
-        else:
-            print("изменений нет")
+        publish_files(ROOT, ["team", "1bceb335668c", "assets/data/schedule.json"],
+                      f"schedule published: {args.month} (v{sch.get('version')})")
     if not args.no_push:
         report("deploy", 90, "Проверка готовности опубликованного сайта")
         name = "1bceb335668c/schedule/index.html"

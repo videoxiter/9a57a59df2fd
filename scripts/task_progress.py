@@ -4,6 +4,7 @@ import re
 import urllib.error
 import urllib.request
 import time
+import subprocess
 
 PREFIX = "OTP_PROGRESS "
 last_stage = "load"
@@ -52,3 +53,16 @@ def wait_public_file(relative_path, expected, normalize_text=False):
             pass
         time.sleep(min(5, max(0, deadline-time.monotonic())))
     raise RuntimeError("Файлы отправлены в GitHub, но сайт пока не подтвердил обновление. Проверьте развёртывание GitHub Pages.")
+
+
+def publish_files(root, paths, message):
+    """Включает в коммит только результат задания, сохраняя посторонний индекс."""
+    command = ["git", "-C", root]
+    subprocess.run(command + ["add", "--", *paths], check=True)
+    changes = subprocess.run(command + ["diff", "--cached", "--name-only", "--", *paths],
+                             check=True, capture_output=True, text=True)
+    if not changes.stdout.strip():
+        return False
+    subprocess.run(command + ["commit", "--only", "-m", message, "--", *paths], check=True)
+    subprocess.run(command + ["push", "origin", "main"], check=True)
+    return True

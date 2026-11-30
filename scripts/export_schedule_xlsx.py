@@ -7,12 +7,11 @@
 
 Запуск: python scripts/export_schedule_xlsx.py --month 2026-12 [--no-push]
 """
-from task_progress import report, fail, wait_public_file
+from task_progress import report, fail, wait_public_file, publish_files
 import argparse
 from calendar import monthrange
 import json
 import os
-import subprocess
 import sys
 import urllib.request
 
@@ -178,12 +177,7 @@ def main():
 
     if not args.no_push:
         report("git", 80, "Публикация XLSX на сайте")
-        subprocess.run(["git", "-C", ROOT, "add", "downloads"], check=True)
-        st = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True)
-        if st.stdout.strip():
-            subprocess.run(["git", "-C", ROOT, "commit", "-m", f"schedule xlsx {args.month}"], check=True)
-            subprocess.run(["git", "-C", ROOT, "push", "origin", "main"], check=True)
-            print("ссылка:", f"{PAGES}/downloads/grafik-{args.month}.xlsx")
+        publish_files(ROOT, [f"downloads/grafik-{args.month}.xlsx"], f"schedule xlsx {args.month}")
     if not args.no_push:
         report("deploy", 90, "Проверка готовности XLSX на сайте")
         wait_public_file(f"downloads/grafik-{args.month}.xlsx", open(out, "rb").read())
