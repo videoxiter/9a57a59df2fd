@@ -5,6 +5,7 @@ import re
 from datetime import date
 
 from schedule_lines import weekly_lines
+from confluence_absences import build_absences
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
 OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
@@ -119,11 +120,7 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     intro += f'<p><strong>Выходных смен — {weekend_total}.</strong></p>'
     header = '<tr><th>ФИО</th>' + ''.join('<th style="text-align: center;">' + h + '</th>' for h in ['Раб.дней','Ночные вых.','Дневные вых.','Всего вых.см.','Всего смен']) + '</tr>'
     body = intro + table_open(0,57.3454) + '<tbody>' + header + ''.join(summary_rows) + '</tbody></table><p><br /></p>'
-    vacations = (schedule or {}).get('vacations', {}).get(str(year), {})
-    for name, periods in vacations.items():
-        for period in periods:
-            if period.get('from','')[:7] <= month <= period.get('to','')[:7]:
-                body += '<p><strong>' + person(name) + ' — отпуск с ' + html.escape(period['from']) + ' по ' + html.escape(period['to']) + '.</strong></p>'
+    body += build_absences(month, cell, ordered, schedule, person)
     def date_header(day):
         # Используем оформление заголовка образца, сохраняя отдельный стиль выходных.
         sample = next((item for item in date_cells if item.startswith('<th') == (day in rest)), None)

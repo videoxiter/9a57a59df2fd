@@ -72,9 +72,19 @@ def main():
     client = fc.Client() if not args.dry_run else None
     report("confluence_template", 20, "Чтение оформления месячного графика")
     template = client.body("452755676") if client else ""
+    schedule = dict(payload.get("schedule") or {})
+    schedule["vacations"] = dict(schedule.get("vacations") or {})
+    years = {int(args.month[:4])}
+    if args.month.endswith("-01"):
+        years.add(int(args.month[:4]) - 1)
+    if client:
+        for source in schedule.get("vacationYears", []):
+            year = int(source["year"])
+            if year in years:
+                schedule["vacations"][str(year)] = fc.parse_vacations(client, client.body(source["pageId"]), year)
     title, body = build_html(args.month, sch.get("cell") or {}, payload.get("employees") or [],
                              template=template, user_name=client.user if client else None,
-                             schedule=payload.get("schedule"), legend=fc.LEGEND)
+                             schedule=schedule, legend=fc.LEGEND)
 
     if args.dry_run:
         out = os.path.join(ROOT, "downloads", f"confluence-{args.month}.html")
