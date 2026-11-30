@@ -15,10 +15,11 @@ assets/data/schedule.json → страницы team/ и дашборд → git c
 на месте — он в .gitignore.
 """
 import argparse
+import glob
 from collections import deque
 import threading
 import urllib.parse
-from task_progress import PREFIX, safe_error
+from task_progress import PREFIX, safe_error, publish_files
 import datetime
 import json
 import os
@@ -268,14 +269,11 @@ def sync(tag):
     except Exception as e:
         log("отпуска не обновлены:", e)
     if not args.no_push:
-        git("add", "-A")
-        st = git("status", "--porcelain").stdout.strip()
-        if st:
-            git("commit", "-m", f"schedule sync: {datetime.date.today().isoformat()}")
-            pushed = git("push", "origin", "main")
-            if pushed.returncode != 0:
-                raise RuntimeError("git push не прошёл: " + (pushed.stderr or "")[-300:])
-            log("опубликовано:", len(st.splitlines()), "файлов")
+        paths = ["assets/data/schedule.json", "assets/js/cloud-config.js", "version.txt"]
+        paths += [os.path.relpath(p, ROOT) for pattern in ("team/**/index.html", "1bceb335668c/**/index.html")
+                  for p in glob.glob(os.path.join(ROOT, pattern), recursive=True)]
+        if publish_files(ROOT, paths, f"Обновить график и страницы: {datetime.date.today().isoformat()}"):
+            log("Сгенерированные файлы опубликованы")
         else:
             log("изменений нет — публиковать нечего")
     return "готово"

@@ -65,8 +65,8 @@
       const type = get("Тип задачи"), status = get("Статус");
       if (kind === "sale" && !/продаж/i.test(type)) throw new Error(key + ": это не продажа оборудования");
       if (kind === "tania" && !/тания/i.test(type + " " + (f.Метки || []).join(" "))) throw new Error(key + ": отсутствует признак «Тании»");
-      if (kind === "sale" && !/завершени[ея] продажи|продан|закрыт/i.test(status)) throw new Error(key + ": продажа ещё не завершена");
-      if (kind === "tania" && !/закрыт|выполнен|реш[её]н|заверш[её]н/i.test(status)) throw new Error(key + ": задача «Тании» ещё не выполнена");
+      if (kind === "sale" && !/^(?:завершени[ея] продажи|продан[ао]?|закрыт[ао]?)$/iu.test(status)) throw new Error(key + ": продажа ещё не завершена");
+      if (kind === "tania" && !/^(?:закрыт[ао]?|выполнен[ао]?|реш[её]н[ао]?|заверш[её]н[ао]?|готово)$/iu.test(status)) throw new Error(key + ": задача «Тании» ещё не выполнена");
       return { key, kind, assignee: get("Исполнитель"), title: get("Тема"), status,
         resolved: get("Дата решения"), created: get("Cоздано") || get("Создано"),
         model: custom("Фактическая модель"), inventory: custom("Инвентарный номер"),
@@ -131,7 +131,25 @@
     parts.push("", `ВСЕГО: ${duration(allMinutes)} = ${cash(allAmount, 2)}${incomplete ? " (расчёт не завершён)" : ""}`);
     return parts.join("\n");
   }
-  const core = { csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText };
+  function makeRoster(employees, staff) {
+    const active = employees.filter((person) => person.status !== "left");
+    const boss = active.find((person) => /^руководитель(?:\s|$)/iu.test(person.role || ""));
+    const admin = staff.find((person) => person.slug === "admin");
+    const used = new Set();
+    const rows = active.map((person) => {
+      const account = staff.find((s) => s.slug === person.id || s.page_hash && s.page_hash === person.slug) || (person === boss ? admin : null);
+      if (account) used.add(account.slug);
+      return { id: person.id, name: person.fullName, login: account?.login || "", staffSlug: account?.slug || person.id,
+        mode: person === boss || person.id === "frolov" ? "manual" : person.status === "adaptation" ? "none" : "auto",
+        night_count: 0, day_count: 0, day_rate: person === boss ? 3000 : null };
+    });
+    for (const account of staff.filter((s) => s.active !== false && !used.has(s.slug))) {
+      rows.push({ id: account.slug, name: account.fio || account.slug, login: account.login || "", staffSlug: account.slug,
+        mode: ["admin", "frolov"].includes(account.slug) ? "manual" : "auto", night_count: 0, day_count: 0, day_rate: account.slug === "admin" ? 3000 : null });
+    }
+    return rows;
+  }
+  const core = { csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster };
   if (typeof module !== "undefined") module.exports = core;
   scope.OTP_MONTHLY = core;
   if (typeof document === "undefined") return;
@@ -146,16 +164,17 @@
     let activeMonth = new Date(Date.UTC(currentYear, currentNumber - 2, 1)).toISOString().slice(0, 7);
     const staff = await A.staffList();
     const known = (D.employees || []).filter((p) => p.status !== "left");
-    const roster = staff.filter((p) => p.active !== false).map((s) => {
-      const e = known.find((x) => x.id === s.slug);
-      return { id: s.slug, name: s.fio || e?.fullName || s.slug, login: s.login || "", mode: ["admin", "frolov"].includes(s.slug) ? "manual" : "auto", night_count: 0, day_count: 0, day_rate: s.slug === "admin" ? 3000 : null };
-    });
+    const roster = makeRoster(known, staff);
     if (!roster.length) { host.textContent = "Не удалось прочитать сотрудников. Обновите страницу после входа руководителя."; return; }
-    const templateOrder = ["admin", "frolov", "bolgov", "melnikov", "khasanov", "pestovsky", "eliseev", "zavyalov", "yuryev", "agarov", "pospelova"];
+    const head = known.find((person) => /^руководитель(?:\s|$)/iu.test(person.role || ""));
+    const templateOrder = [head?.id || "admin", "frolov", "bolgov", "melnikov", "khasanov", "pestovsky", "eliseev", "zavyalov", "yuryev", "agarov", "pospelova"];
     roster.sort((a, b) => (templateOrder.indexOf(a.id) < 0 ? 100 : templateOrder.indexOf(a.id)) - (templateOrder.indexOf(b.id) < 0 ? 100 : templateOrder.indexOf(b.id)));
     function fresh(month) { return { month, sla: null, shiftRate: 4000, salePercent: 10, divisor: 0.87,
       rulesVersion: 1, memoDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date()),
-      people: structuredClone(roster), items: [], imports: [], aliases: {} }; }
+      people: structuredClone(roster).map((person) => {
+        const old = known.find((e) => e.id === person.id)?.history?.find((h) => h.key === month);
+        return { ...person, stars_ot: old?.stars_ot ?? null, stars_reason: old?.stars_reason || "", awardsText: (old?.awards_ot || []).join("\n") };
+      }), items: [], imports: [], aliases: {} }; }
     function message(text, bad) { lastMessage = text; lastMessageBad = !!bad; const el = host.querySelector("#mr-message"); if (el) { el.textContent = text; el.classList.toggle("mr-error", !!bad); } }
     const input = (label, field, value, options = "", attrs = "") => `<label>${label}<input data-field="${field}" value="${esc(value)}" ${options} ${attrs}></label>`;
     function checks() {
@@ -172,6 +191,10 @@
         if (p.mode === "auto" && keys.some((k) => number(p[k]) == null || !Number.isInteger(number(p[k])) || number(p[k]) < 0 || number(p[k]) > 10)) errors.push(p.name + ": нужны пять целых оценок от 0 до 10");
         if (c.total != null && c.total < 0) errors.push(p.name + ": отрицательный итог требует корректировки начислений");
         if (p.mode === "manual" && (!Number.isInteger(number(p.percent)) || number(p.percent) < 0 || number(p.percent) > 1000)) errors.push(p.name + ": укажите целый процент KPI от 0 до 1000");
+        if (p.stars_ot != null && (!Number.isInteger(p.stars_ot) || Math.abs(p.stars_ot) > 1000000000)) errors.push(p.name + ": решение по звёздам должно быть целым числом");
+        if (p.stars_ot && !(p.stars_reason || "").trim()) errors.push(p.name + ": укажите основание решения по звёздам");
+        const awards = (p.awardsText || "").split("\n").map((value) => value.trim()).filter(Boolean);
+        if (awards.some((title) => !(D.awardsCatalog || []).some((a) => a.title.toLowerCase() === title.toLowerCase()))) errors.push(p.name + ": название награды должно совпадать со справочником");
         for (const key of ["night_count", "day_count"]) if (!Number.isInteger(number(p[key])) || number(p[key]) < 0 || number(p[key]) > 62) errors.push(p.name + ": число смен должно быть целым от 0 до 62");
         for (const key of ["night_override", "day_override", "kpi_override", "sla_override", "day_rate"]) {
           const value = number(p[key]);
@@ -224,6 +247,7 @@
         <p class="staff-hint">Пустое ручное поле — расчёт по правилу. Ноль — назначенная нулевая выплата.</p>
         <details><summary>Изменить основания основных выплат</summary><div class="mr-grid">${[["Ночные смены", "night_reason"], ["Дневные смены", "day_reason"], ["Выплата KPI", "kpi_reason"], ["Выплата SLA", "sla_reason"]].map(([label, key]) => input(label, key, p[key], 'type="text" maxlength="2000"')).join("")}</div><p class="staff-hint">Пустое поле оставляет стандартное основание. Изменённый текст попадёт на сайт и в комментарий таблицы.</p></details>
         ${[["Достижения (по одному на строку)", "positives"], ["Зоны роста (по одной на строку)", "negatives"], ["Рекомендации и план на следующий месяц", "recommendations"], ["Напутствие", "mentor"], ["Служебная заметка (только руководителю)", "privateNote"]].map(([l, k]) => `<label class="mr-text">${l}<textarea data-field="${k}" rows="3">${esc(p[k])}</textarea></label>`).join("")}
+        ${p.id !== "admin" ? `<details class="mr-text"><summary>Звёзды и дополнительные награды руководителя</summary><div class="mr-grid">${input("Звёзды (+ или −)", "stars_ot", p.stars_ot, 'type="number" step="1"')}${input("За что", "stars_reason", p.stars_reason, 'type="text" maxlength="2000"')}</div><label>Названия наград, по одному на строку<textarea data-field="awardsText" rows="3">${esc(p.awardsText)}</textarea></label><p class="staff-hint">${esc((D.awardsCatalog || []).map((a) => a.title).join(", "))}</p></details>` : ""}
         </div></section><section class="card"><h3>Начисления и основания</h3><div class="mr-actions"><button class="btn btn-ghost" id="mr-add">Добавить доплату</button></div>
         ${draft.items.map((x, i) => ({ x, i })).filter(({ x }) => x.employee === p.id || !x.employee).map(({ x, i }) => `<div class="mr-item" data-item="${i}"><div class="mr-grid"><label>Сотрудник<select data-item-field="employee">${draft.people.map((e) => `<option value="${esc(e.id)}" ${x.employee === e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}<option value="" ${!x.employee ? "selected" : ""}>Выберите сотрудника</option></select></label><label>Сумма, ₽<input type="number" step="0.01" data-item-field="amount" value="${esc(x.amount)}"></label>${x.kind === "tania" ? `<label>Минуты работы<input type="number" min="0" step="1" data-item-field="minutes" value="${esc(x.minutes)}"></label>` : ""}</div>
         <label class="mr-text">Текст для сайта и комментария Excel<textarea data-item-field="text" rows="4">${esc(itemText(x))}</textarea></label>
@@ -234,7 +258,7 @@
         ${errors.length ? `<ul class="mr-error">${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "<p>Расчёты заполнены. Можно публиковать.</p>"}</section>
         <section class="card"><h3>Общий текст по «Тании»</h3><textarea id="mr-tania-text" rows="12" readonly>${esc(taniaText(draft))}</textarea><button class="btn btn-ghost" id="mr-copy">Копировать текст</button></section>
         <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? "Результаты опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
-        <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников.</p></section>`;
+        <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
       wire(); renderPending();
       if (busy) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
       const target = focus && host.querySelector(focus);

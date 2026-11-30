@@ -4117,7 +4117,7 @@ function robotMenuHtml() {
       }
       const dm = document.getElementById("detail-money");
       if (dm) dm.innerHTML = moneyRows(cur).length
-        ? moneyRows(cur).map((b) => `<div class="bonus-item"><span class="amt">+${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("") + `<div class="dm-total">Итого: <b>${cur.bonus != null ? otp.rub(cur.bonus) : "—"}</b></div>`
+      ? moneyRows(cur).map((b) => `<div class="bonus-item"><span class="amt">${b.amount > 0 ? "+" : ""}${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("") + `<div class="dm-total">Итого: <b>${cur.bonus != null ? otp.rub(cur.bonus) : "—"}</b></div>`
         : `<p class="muted">Детализация за ${cur.month} — в процессе разработки.</p>`;
       const da = document.getElementById("detail-awards");
       if (da) da.innerHTML = (cur.awards || []).length ? (cur.awards || []).map((x) => awardTile(x)).join("") : '<p class="muted">Наград за этот месяц нет.</p>';

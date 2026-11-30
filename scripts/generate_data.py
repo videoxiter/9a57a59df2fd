@@ -721,7 +721,7 @@ def compute_stars(history, eid):
     средний KPI ниже LOW_KPI_THRESHOLD, решение руководителя.
     """
     # месяцы, которые вообще участвуют: с KPI или с наградами (у руководителя KPI может не быть)
-    work = [h for h in history if h.get("quality") is not None or h.get("awards")]
+    work = [h for h in history if h.get("quality") is not None or h.get("awards") or h.get("stars_ot") is not None]
     total, delta_month, log = 0, 0, []
     if not work:
         return total, delta_month, log

@@ -295,6 +295,8 @@ def replace_paragraph(paragraph, text: str):
 
 
 def export_docx(template: Path, draft: dict) -> bytes:
+    if not any(calculate(person, draft)["gross"] > 0 for person in draft["people"]):
+        raise ValueError("В месяце нет ненулевых премий: служебная записка не требуется")
     with zipfile.ZipFile(template) as z:
         root = xml(z.read("word/document.xml"))
         table = root.find(".//w:tbl", NS)

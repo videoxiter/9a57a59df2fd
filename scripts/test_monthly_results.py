@@ -95,6 +95,31 @@ class CalculationTest(unittest.TestCase):
         self.assertTrue(all(row[key] is None for key in KEYS))
         self.assertIsNone(updated["current"])
 
+    def test_manual_stars_and_awards_are_not_lost(self):
+        d = fixture(); d["people"][0].update(stars_ot=2, stars_reason="Помощь <коллегам>", awardsText="Профи")
+        base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
+        result = project(base, d)["employees"]["example"]
+        self.assertEqual(result["starLog"][-1]["boss"], 2)
+        self.assertEqual(result["starLog"][-1]["boss_reason"], "Помощь &lt;коллегам&gt;")
+        self.assertTrue(any(a["title"] == "Профи" and a.get("byBoss") for a in result["history"][0]["awards"]))
+
+    def test_manual_kpi_can_receive_stars_without_metric_scores(self):
+        d = fixture(); d["people"][0].update(mode="manual", percent=152, stars_ot=2, stars_reason="Помощь команде", awardsText="")
+        base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
+        result = project(base, d)["employees"]["example"]
+        self.assertEqual(result["stars"], 2)
+        self.assertEqual(result["starLog"][-1]["boss"], 2)
+
+    def test_negative_stars_without_metrics(self):
+        for mode in ("manual", "none"):
+            d = fixture(); d["people"][0].update(mode=mode, percent=152, stars_ot=2, stars_reason="Помощь команде", awardsText="")
+            base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
+            first = project(base, d)["employees"]["example"]; base["employees"][0].update(first)
+            d["month"] = "2026-12"; d["items"] = []; d["people"][0]["stars_ot"] = -1
+            result = project(base, d)["employees"]["example"]
+            self.assertEqual(result["stars"], 1)
+            self.assertEqual(result["starLog"][-1]["boss"], -1)
+
 
 class TemplateTest(unittest.TestCase):
     @classmethod
@@ -135,6 +160,12 @@ class TemplateTest(unittest.TestCase):
             self.assertIn("«30» ноября 2026", text)
             self.assertEqual(len(root.findall(".//w:tbl/w:tr", NS)), 1)
             self.assertEqual(root.find(".//w:sectPr", NS).attrib, xml(original.read("word/document.xml")).find(".//w:sectPr", NS).attrib)
+
+    def test_no_empty_premium_memo(self):
+        d = fixture(); d["items"] = []
+        d["people"][0].update(night_count=0, kpi_override=0)
+        with self.assertRaisesRegex(ValueError, "нет ненулевых"):
+            export_docx(self.docx, d)
 
     def test_existing_row_styles_unchanged(self):
         d = fixture(); d["items"] = []

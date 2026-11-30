@@ -13,11 +13,13 @@
   python scripts/apply_kpi.py --dry-run   # показать, что изменится
 """
 import argparse
+import glob
 import json
 import os
 import subprocess
 import sys
 import urllib.request
+from task_progress import publish_files
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
@@ -102,7 +104,8 @@ def apply_rows(payload, rows, dry=False):
                 if item[k] is not None:
                     item["kpi"][k] = item[k]
         changed += 1
-        print(f"  {emp.get('fullName')} · {month}: " +
+        if dry:
+            print(f"  {emp.get('fullName')} · {month}: " +
               ", ".join(f"{MNAMES[k]}={item[k]}" for k in MKEYS if item.get(k) is not None) +
               (f", бонус={item.get('bonus')}" if item.get("bonus") is not None else ""))
     if dry or not changed:
@@ -158,11 +161,10 @@ def main():
         subprocess.run([sys.executable, os.path.join(ROOT, "scripts", script)], cwd=ROOT, check=True)
 
     if not args.no_push:
-        subprocess.run(["git", "-C", ROOT, "add", "-A"], check=True)
-        st = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True)
-        if st.stdout.strip():
-            subprocess.run(["git", "-C", ROOT, "commit", "-m", "KPI: apply manual entries from admin"], check=True)
-            subprocess.run(["git", "-C", ROOT, "push", "origin", "main"], check=True)
+        paths = ["assets/js/cloud-config.js", "version.txt"]
+        paths += [os.path.relpath(p, ROOT) for pattern in ("team/**/index.html", "1bceb335668c/**/index.html")
+                  for p in glob.glob(os.path.join(ROOT, pattern), recursive=True)]
+        if publish_files(ROOT, paths, "Обновить страницы по прежним ручным KPI"):
             print("опубликовано")
         else:
             print("изменений для публикации нет")

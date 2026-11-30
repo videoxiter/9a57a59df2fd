@@ -32,9 +32,28 @@ alter table public.otp_monthly_revisions enable row level security;
 alter table public.otp_monthly_projection enable row level security;
 revoke all on public.otp_monthly_months, public.otp_monthly_revisions, public.otp_monthly_projection from anon, authenticated;
 
+-- Повтор учитывает действующее начисление и уже принятый снимок, даже если
+-- руководитель успел изменить черновик до следующей публикации.
+create or replace function public.otp_monthly_seen(p_month text) returns jsonb
+language sql stable security definer set search_path=public,pg_temp as $$
+  select coalesce(jsonb_object_agg(issue_key,months),'{}'::jsonb) from (
+    select item->>'key' as issue_key,jsonb_agg(distinct month) as months from (
+      select m.month,i.value as item from public.otp_monthly_months m
+        cross join lateral jsonb_array_elements(m.draft->'items') i where m.month<>p_month
+      union all
+      select r.month,i.value as item from public.otp_monthly_revisions r
+        join public.otp_monthly_months m on m.month=r.month
+        cross join lateral jsonb_array_elements(r.snapshot->'items') i
+        where r.month<>p_month and (r.id=m.published_id or r.status in ('queued','working'))
+    ) sources where item->>'key' is not null and item->>'included' is distinct from 'false'
+    group by item->>'key'
+  ) issues;
+$$;
+revoke all on function public.otp_monthly_seen(text) from public;
+
 create or replace function public.otp_monthly_validate(p_data jsonb) returns boolean
 language plpgsql set search_path = public, pg_temp as $$
-declare p jsonb; x jsonb; k text; v numeric; ids text[]:='{}';
+declare p jsonb; x jsonb; k text; v numeric; ids text[]:='{}'; seen jsonb;
 begin
   if p_data->>'rulesVersion' is not null and p_data->>'rulesVersion'<>'1' then return false; end if;
   if jsonb_typeof(p_data->'people') is distinct from 'array'
@@ -54,6 +73,10 @@ begin
        or length(coalesce(p->>'name','')) not between 2 and 200
        or coalesce(p->>'mode','') not in ('auto','manual','none') then return false; end if;
     ids:=array_append(ids,p->>'id');
+    if p->>'stars_ot' is not null then
+      v:=(p->>'stars_ot')::numeric;
+      if v<>trunc(v) or abs(v)>1000000000 or (v<>0 and length(trim(coalesce(p->>'stars_reason','')))=0) then return false; end if;
+    end if;
     if p->>'mode'='auto' then
       foreach k in array array['quality','learnability','initiative','engagement','discipline'] loop
         if (p->>k) is null then return false; end if;
@@ -75,6 +98,7 @@ begin
       end if;
     end loop;
   end loop;
+  seen:=public.otp_monthly_seen(p_data->>'month');
   for x in select value from jsonb_array_elements(p_data->'items') loop
     if x->>'included'='false' then continue; end if;
     if not coalesce(x->>'employee','')=any(ids) or (x->>'amount') is null
@@ -84,10 +108,7 @@ begin
     if x->>'kind' in ('sale','tania') and coalesce(x->>'key','') !~ '^[A-Z][A-Z0-9_]*-[0-9]+$' then return false; end if;
     if x->>'kind'='tania' and ((x->>'minutes') is null or (x->>'minutes')::numeric not between 0 and 1000000
        or (x->>'minutes')::numeric<>trunc((x->>'minutes')::numeric)) then return false; end if;
-    if x->>'key' is not null and coalesce(x->>'allowRepeat','false')<>'true' and exists(
-       select 1 from public.otp_monthly_months previous cross join lateral jsonb_array_elements(previous.draft->'items') other_item
-       where previous.month<>p_data->>'month' and other_item->>'key'=x->>'key' and other_item->>'included' is distinct from 'false'
-    ) then return false; end if;
+    if x->>'key' is not null and coalesce(x->>'allowRepeat','false')<>'true' and seen ? (x->>'key') then return false; end if;
   end loop;
   if exists(select 1 from jsonb_array_elements(p_data->'items') item where item->>'included' is distinct from 'false'
     and item->>'key' is not null group by item->>'key',item->>'kind' having count(*)>1) then return false; end if;
@@ -109,17 +130,12 @@ begin
   select * into m from public.otp_monthly_months where month=p_month for update;
   select * into r from public.otp_monthly_revisions where month=p_month order by draft_version desc limit 1;
   j:=case when r.id is null then null else jsonb_build_object('id',r.id,'draft_version',r.draft_version,
-    'status',r.status,'message',r.message,'updated_at',r.updated_at) end;
+    'status',r.status,'message',r.message,'updated_at',r.updated_at,'memo_available',r.files#>>'{docx,data}' is not null) end;
   if r.status='working' and r.updated_at<now()-interval '10 minutes' then
     j:=j||jsonb_build_object('status','error','message','Агент не отвечает. Можно повторить публикацию');
   end if;
   if p_action='get' then
-    select coalesce(jsonb_object_agg(issue_key,months),'{}'::jsonb) into seen from (
-      select other_item->>'key' as issue_key,jsonb_agg(distinct previous.month) as months
-      from public.otp_monthly_months previous cross join lateral jsonb_array_elements(previous.draft->'items') other_item
-      where previous.month<>p_month and other_item->>'key' is not null and other_item->>'included' is distinct from 'false'
-      group by other_item->>'key'
-    ) issues;
+    seen:=public.otp_monthly_seen(p_month);
     return jsonb_build_object('ok',true,'draft',m.draft,'version',coalesce(m.version,0),'job',j,'seenIssues',seen);
   end if;
   if p_action='save' then
@@ -146,6 +162,8 @@ begin
       on conflict(month,draft_version) do nothing;
     select * into r from public.otp_monthly_revisions where month=p_month and draft_version=m.version;
   elsif p_action='retry' then
+    if r.draft_version is distinct from m.version then return jsonb_build_object('ok',false,'error','conflict'); end if;
+    if not public.otp_monthly_validate(r.snapshot) then return jsonb_build_object('ok',false,'error','invalid'); end if;
     if r.status='working' and r.updated_at>now()-interval '10 minutes' then return jsonb_build_object('ok',false,'error','busy'); end if;
     update public.otp_monthly_revisions set status='queued',lease=null,message='Повторная публикация в очереди',updated_at=now()
       where id=r.id and (status='error' or (status='working' and updated_at<now()-interval '10 minutes')) returning * into r;
@@ -155,6 +173,7 @@ begin
     if p_data->>'type' not in ('xlsx','docx') then return jsonb_build_object('ok',false,'error','invalid'); end if;
     f:=r.files->(p_data->>'type');
     if f is null then return jsonb_build_object('ok',false,'error','unpublished'); end if;
+    if f->>'unavailable' is not null then return jsonb_build_object('ok',false,'error','unavailable','message',f->>'unavailable'); end if;
     return f || jsonb_build_object('ok',true);
   else return jsonb_build_object('ok',false,'error','invalid'); end if;
   return jsonb_build_object('ok',true,'job',jsonb_build_object('id',r.id,'draft_version',r.draft_version,
@@ -249,13 +268,14 @@ begin
     select epoch into epoch_now from public.otp_monthly_projection where id for update;
     if (p_data->>'expectedEpoch')::integer is distinct from epoch_now then raise exception 'Изменилась редакция результатов; повторите публикацию'; end if;
     if jsonb_typeof(p_data#>'{projection,employees}') is distinct from 'object'
-       or p_data#>>'{files,xlsx,data}' is null or p_data#>>'{files,docx,data}' is null then raise exception 'Не готовы кабинеты или файлы'; end if;
+       or p_data#>>'{files,xlsx,data}' is null or (p_data#>>'{files,docx,data}' is null and p_data#>>'{files,docx,unavailable}' is null) then raise exception 'Не готовы кабинеты или файлы'; end if;
     update public.otp_monthly_projection set epoch=epoch+1,payload=(p_data->'projection')||jsonb_build_object('epoch',epoch+1) where id;
     -- Проверяем фактическое чтение новой проекции каждого получателя в той же транзакции.
     for recipient in select value from jsonb_array_elements(r.snapshot->'people') loop
       if recipient->>'id'='admin' then continue; end if;
-      select pr.payload into personal from public.otp_staff st join public.otp_profiles pr
-        on pr.slug=coalesce(st.page_hash,st.slug) where st.slug=recipient->>'id';
+      select pr.payload into personal from public.otp_profiles pr
+        where pr.slug<>'__data' and pr.payload#>>'{employee,id}'=recipient->>'id'
+        order by (pr.slug=recipient->>'id') desc limit 1;
       if personal is null or personal#>>'{employee,id}' is distinct from recipient->>'id'
          or p_data#>array['projection','employees',recipient->>'id'] is null then
         raise exception 'Не готов личный профиль получателя';
@@ -274,6 +294,7 @@ revoke all on function public.otp_monthly_agent(text,text,uuid,uuid,jsonb) from 
 grant execute on function public.otp_monthly_agent(text,text,uuid,uuid,jsonb) to anon;
 -- Старые ручные KPI также не должны читаться напрямую анонимным клиентом.
 drop policy if exists "kpi read" on public.otp_kpi;
+alter table public.otp_kpi enable row level security;
 create or replace function public.otp_kpi_agent_list(p_secret text) returns jsonb
 language plpgsql security definer set search_path=public,pg_temp as $$
 declare secret_value text; rows jsonb;

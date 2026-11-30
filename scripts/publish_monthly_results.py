@@ -41,7 +41,7 @@ def project(base: dict, draft: dict) -> dict:
             employee["history"] = [row for row in employee["history"] if row["key"] != month]
     for person in draft["people"]:
         result = calculate(person, draft)
-        if person["id"] == "admin":
+        if person["id"] == "admin" and person["id"] not in by_id:
             continue  # собственная строка руководителя входит в файлы, не в чужой кабинет
         if person["id"] not in by_id:
             raise ValueError(person["name"] + ": сначала создайте личные страницы сотрудника в админке")
@@ -72,6 +72,20 @@ def project(base: dict, draft: dict) -> dict:
         row["planTxt"] = {"title": "План по итогам " + legacy.month_label(month),
                           "steps": [{"title": text, "text": "", "result": ""} for text in lines(person.get("recommendations"))]}
         row["recommendations"] = []
+        if "stars_ot" in person:
+            value = person["stars_ot"]
+            if value is not None and (not isinstance(value, int) or abs(value) > 1000000000):
+                raise ValueError("Решение по звёздам должно быть целым числом")
+            if value and not person.get("stars_reason", "").strip():
+                raise ValueError("Укажите основание решения по звёздам")
+            row["stars_ot"] = value
+            row["stars_reason"] = html.escape(person.get("stars_reason") or "")
+        if "awardsText" in person:
+            titles = [text.strip() for text in person["awardsText"].splitlines() if text.strip()]
+            if any(title.lower() not in legacy.AWARD_BY_TITLE for title in titles):
+                raise ValueError("Неизвестное название награды руководителя")
+            row["awards_ot"] = titles
+            row["awards"] = [a for a in row.get("awards", []) if not a.get("byBoss")]
         employee["history"] = sorted([h for h in employee["history"] if h["key"] != month] + [row], key=lambda h: h["key"])
     periods = sorted({h["key"] for e in data["employees"] for h in e["history"]} | {month})
     for employee in data["employees"]:
@@ -149,8 +163,11 @@ def process(config: dict, templates: Path = DEFAULT_TEMPLATES) -> bool:
             raise ValueError("Не найдены октябрьские эталоны XLSX и СЗ в папке итогов")
         projection = project(job["base"], snapshot)
         rpc(config, "progress", job, {"message": "Формируем таблицу и СЗ по октябрьским эталонам"})
-        excel = export_xlsx(xlsx, snapshot); memo = export_docx(docx, snapshot)
+        excel = export_xlsx(xlsx, snapshot)
+        memo = export_docx(docx, snapshot) if any(calculate(p, snapshot)["gross"] > 0 for p in snapshot["people"]) else None
         for content in (excel, memo):
+            if content is None:
+                continue
             with zipfile.ZipFile(io_bytes(content)) as archive:
                 if archive.testzip(): raise ValueError("Нарушена целостность выходного файла")
                 for name in archive.namelist():
@@ -168,7 +185,7 @@ def process(config: dict, templates: Path = DEFAULT_TEMPLATES) -> bool:
         label = MONTHS[int(snapshot["month"][5:])-1].capitalize() + " " + snapshot["month"][:4]
         rpc(config, "finish", job, {"expectedEpoch": job["epoch"], "projection": projection, "files": {
             "xlsx": file_payload(excel, "Ежемесячные бонусы ИТ ОТП - " + label + ".xlsx", "xlsx"),
-            "docx": file_payload(memo, "Служебная записка о начислении премии ФР - ОТП - " + label + ".docx", "docx")}})
+            "docx": file_payload(memo, "Служебная записка о начислении премии ФР - ОТП - " + label + ".docx", "docx") if memo else {"unavailable": "В месяце нет ненулевых премий: служебная записка не требуется"}}})
         print("Итоги месяца опубликованы, файлы доступны руководителю", flush=True)
         return True
     except Exception as error:
