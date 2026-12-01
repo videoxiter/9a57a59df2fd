@@ -307,6 +307,10 @@ function robotMenuHtml() {
       <div class="mentor-card" id="mentor-card" data-reveal></div>
     </section>
 
+    <section class="p-sec" id="plan-wrap" style="display:none">
+      <div class="sub-head"><i class="ph ph-target"></i> Рекомендации и план <span id="plan-when"></span></div>
+      <div class="card" id="plan-grid"></div>
+    </section>
     ${robotMenuHtml()}`;
   }
 
@@ -3843,7 +3847,7 @@ function robotMenuHtml() {
     const money = moneyRows(cur);
     const it = document.getElementById("bonus-items");
     if (it) it.innerHTML = money.length
-      ? money.map((b) => `<div class="bonus-item"><span class="amt">+${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("")
+      ? money.map((b) => `<div class="bonus-item"><span class="amt">${b.amount > 0 ? "+" : ""}${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("")
       : `<p class="muted">Детализация бонуса за ${cur.month} — в процессе разработки.</p>`;
 
     const sl = document.getElementById("strengths-list");
@@ -3891,6 +3895,8 @@ function robotMenuHtml() {
     const planSteps = planTxt && planTxt.steps ? planTxt.steps : [];
     const recs = cur.recommendations || [];
     const planGrid = document.getElementById("plan-grid");
+    const planWrap = document.getElementById("plan-wrap");
+    if (planWrap) planWrap.style.display = planSteps.length || recs.length ? "" : "none";
     if (planGrid) {
       const rawTitle = planTxt && planTxt.title ? String(planTxt.title) : "";
       const whenTxt = /^Твой план на\s*/i.test(rawTitle) ? rawTitle.replace(/^Твой план на\s*/i, "").trim() : "";
@@ -4111,7 +4117,7 @@ function robotMenuHtml() {
       }
       const dm = document.getElementById("detail-money");
       if (dm) dm.innerHTML = moneyRows(cur).length
-        ? moneyRows(cur).map((b) => `<div class="bonus-item"><span class="amt">+${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("") + `<div class="dm-total">Итого: <b>${cur.bonus != null ? otp.rub(cur.bonus) : "—"}</b></div>`
+      ? moneyRows(cur).map((b) => `<div class="bonus-item"><span class="amt">${b.amount > 0 ? "+" : ""}${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("") + `<div class="dm-total">Итого: <b>${cur.bonus != null ? otp.rub(cur.bonus) : "—"}</b></div>`
         : `<p class="muted">Детализация за ${cur.month} — в процессе разработки.</p>`;
       const da = document.getElementById("detail-awards");
       if (da) da.innerHTML = (cur.awards || []).length ? (cur.awards || []).map((x) => awardTile(x)).join("") : '<p class="muted">Наград за этот месяц нет.</p>';

@@ -6,6 +6,7 @@
 Запуск: PYTHONUTF8=1 python scripts/generate_data.py
 """
 import json, os, re, sys
+from public_cloud_config import public_cloud
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT = os.path.join(ROOT, "scripts", "extracted.json")
@@ -720,7 +721,7 @@ def compute_stars(history, eid):
     средний KPI ниже LOW_KPI_THRESHOLD, решение руководителя.
     """
     # месяцы, которые вообще участвуют: с KPI или с наградами (у руководителя KPI может не быть)
-    work = [h for h in history if h.get("quality") is not None or h.get("awards")]
+    work = [h for h in history if h.get("quality") is not None or h.get("awards") or h.get("stars_ot") is not None]
     total, delta_month, log = 0, 0, []
     if not work:
         return total, delta_month, log
@@ -965,7 +966,7 @@ def _cloud():
     try:
         cfg = json.load(open(path, encoding="utf-8"))
         cfg.setdefault("provider", "offline")
-        return cfg
+        return public_cloud(cfg)
     except Exception:
         return {"provider": "offline"}
 

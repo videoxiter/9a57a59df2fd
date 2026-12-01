@@ -1,0 +1,121 @@
+/* Реальная форма в Edge, изолированный API и фиктивные сотрудники. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium } = require(process.env.OTP_PLAYWRIGHT || "playwright");
+const base = process.cwd();
+const source = process.env.OTP_MONTHLY_SOURCE;
+const output = path.join(base, ".verify", "monthly");
+fs.mkdirSync(output, { recursive: true });
+const fake = () => {
+  const staff = [{ slug: "admin", fio: "Руководитель Тест Тестович", login: "e.yakovlev@example.test", active: true },
+    { slug: "melnikov", fio: "Специалист Тест Тестович", login: "a.melnikov@example.test", active: true }];
+  const data = { employees: [{ id: "melnikov", status: "active", fullName: staff[1].fio }] };
+  window.OTP_DATA = data;
+  let state = JSON.parse(localStorage.getItem("monthly-qa") || "null") || { draft: null, version: 0, job: null };
+  const persist = () => localStorage.setItem("monthly-qa", JSON.stringify(state));
+  window.OTP_AUTH = {
+    staffList: async () => staff,
+    monthly: async (action, month, version, input) => {
+      if (action === "get") {
+        if (state.job?.status === "queued") { state.job.status = "published"; persist(); }
+        return { ok: true, draft: state.draft, version: state.version, job: state.job, seenIssues: {} };
+      }
+      if (action === "save") {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        state.draft = structuredClone(input); state.version++; persist();
+        return { ok: true, version: state.version };
+      }
+      if (action === "publish") {
+        state.job = { id: "qa", status: "queued", message: "В очереди", draft_version: state.version }; persist();
+        return { ok: true, job: state.job };
+      }
+      if (action === "file") return { ok: true, name: "qa." + input.type, data: btoa("QA"), mime: "application/octet-stream" };
+      throw new Error("Неожиданное действие теста: " + action);
+    },
+  };
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.__copiedMonthly = text; } }, configurable: true });
+};
+
+async function run() {
+  const browser = await chromium.launch({ executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" });
+  try {
+    for (const width of [1440, 390]) {
+      const context = await browser.newContext({ viewport: { width, height: 960 }, timezoneId: "Europe/Moscow", reducedMotion: "reduce", acceptDownloads: true });
+      await context.addInitScript(fake);
+      await context.route("**/*", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.hostname !== "otp.test") return route.fulfill({ contentType: "application/json", body: "[]" });
+        if (url.pathname === "/assets/js/auth.js") return route.fulfill({ contentType: "text/javascript", body: "/* закрытый тестовый API */" });
+        if (url.pathname === "/assets/js/boot-dashboard.js") return route.fulfill({ contentType: "text/javascript", body: "var s=document.createElement('script');s.src='/assets/js/monthly-results.js';document.body.appendChild(s);" });
+        const file = path.resolve(base, decodeURIComponent(url.pathname.slice(1)));
+        if (!file.startsWith(base + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
+        return route.fulfill({ path: file });
+      });
+      const page = await context.newPage(); const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto("https://otp.test/1bceb335668c/results/index.html");
+      await page.locator("#mr-person").waitFor();
+      const field = async (name, value) => {
+        const selector = `[data-field="${name}"]`; await page.locator(selector).fill(String(value));
+        await page.locator(selector).dispatchEvent("change");
+      };
+      await page.locator(".mr-settings summary").click();
+      await field("sla", 57); await field("percent", 152);
+      await page.locator("#mr-person").selectOption("melnikov");
+      for (const name of ["quality", "learnability", "initiative", "engagement", "discipline"]) await field(name, 10);
+      await page.locator('[data-field="quality"]').fill("9");
+      await page.locator('[data-field="quality"]').press("Tab");
+      await page.waitForTimeout(100);
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.field), "learnability", "Tab теряет фокус при пересчёте");
+      await field("quality", 10);
+      if (source) {
+        for (const [kind, prefix] of [["sale", "Продажи"], ["tania", "Тания -"]]) {
+          const file = fs.readdirSync(source).find((name) => name.startsWith(prefix) && name.endsWith(".csv"));
+          await page.locator("#mr-" + kind).setInputFiles(path.join(source, file));
+          await page.locator("#mr-accept").waitFor({ timeout: 5000 }).catch(async () => { throw new Error(await page.locator("#mr-message").textContent()); });
+          await page.locator("#mr-accept").click();
+        }
+        let amount = page.locator('[data-item-field="amount"]');
+        await amount.fill("100"); await amount.dispatchEvent("change");
+        const text = page.locator('[data-item-field="text"]');
+        await text.fill("+100 - Проверенный текст по Тании"); await text.dispatchEvent("change");
+        amount = page.locator('[data-item-field="amount"]');
+        await amount.fill("200"); await amount.dispatchEvent("change");
+        assert.match(await page.locator('[data-item-field="text"]').inputValue(), /^\+200 - Проверенный/);
+        const time = page.locator('[data-item-field="minutes"]'); await time.fill("7"); await time.dispatchEvent("change");
+        const file = fs.readdirSync(source).find((name) => name.startsWith("Тания -") && name.endsWith(".csv"));
+        await page.locator("#mr-tania").setInputFiles(path.join(source, file)); await page.locator("#mr-accept").click();
+        assert.equal(await page.locator('[data-item-field="amount"]').inputValue(), "200");
+        assert.equal(await page.locator('[data-item-field="minutes"]').inputValue(), "7");
+      }
+      await page.locator("#mr-copy").click();
+      assert.match(await page.evaluate(() => window.__copiedMonthly), /ВСЕГО:/);
+      assert.equal(await page.locator("#mr-xlsx").isDisabled(), true);
+      await page.locator("#mr-save").click();
+      await page.waitForFunction(() => document.getElementById("mr-save-state").textContent === "Черновик сохранён");
+      await page.locator('[data-field="mentor"]').fill("Проверка сохранения без предварительного снятия фокуса");
+      await page.locator("#mr-save").click();
+      await page.waitForFunction(() => document.getElementById("mr-save-state").textContent === "Черновик сохранён");
+      assert.match(await page.evaluate(() => JSON.parse(localStorage.getItem("monthly-qa")).draft.people.find((p) => p.id === "melnikov").mentor), /без предварительного/);
+      await page.screenshot({ path: path.join(output, `ui-${width}.png`), fullPage: true });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, "Горизонтальный выход за экран");
+      await page.locator("#mr-publish").click();
+      await page.waitForFunction(() => !document.getElementById("mr-xlsx").disabled, undefined, { timeout: 10000 });
+      const download = page.waitForEvent("download"); await page.locator("#mr-xlsx").click();
+      assert.equal((await download).suggestedFilename(), "qa.xlsx");
+      await field("night_override", 123);
+      assert.equal(await page.locator("#mr-xlsx").isDisabled(), true, "Скачивание изменённого черновика не заблокировано");
+      await page.locator("#mr-save").click();
+      await page.waitForFunction(() => document.getElementById("mr-save-state").textContent === "Черновик сохранён");
+      await page.reload(); await page.locator("#mr-person").waitFor();
+      await page.locator("#mr-person").selectOption("melnikov");
+      assert.equal(await page.locator('[data-field="night_override"]').inputValue(), "123");
+      assert.equal(await page.locator("#mr-xlsx").isDisabled(), true);
+      assert.deepEqual(errors, []);
+      console.log(`Форма ${width}px: импорт, правки, повтор, сохранение, публикация, экспорт, перезагрузка — пройдены`);
+      await context.close();
+    }
+  } finally { await browser.close(); }
+}
+run().catch((e) => { console.error(e); process.exitCode = 1; });

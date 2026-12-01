@@ -13,11 +13,13 @@
   python scripts/apply_kpi.py --dry-run   # показать, что изменится
 """
 import argparse
+import glob
 import json
 import os
 import subprocess
 import sys
 import urllib.request
+from task_progress import publish_files
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
@@ -45,6 +47,20 @@ def sb_get(path):
     req = urllib.request.Request(url, headers={"apikey": c["key"], "Authorization": "Bearer " + c["key"]})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8") or "null")
+
+
+def private_rows():
+    c = cloud()
+    if not c or not c.get("agentSecret"):
+        raise RuntimeError("Не настроен доступ локального агента")
+    request = urllib.request.Request(c["url"].rstrip("/") + "/rest/v1/rpc/otp_kpi_agent_list",
+                                     data=json.dumps({"p_secret": c["agentSecret"]}).encode(), method="POST",
+                                     headers={"apikey": c["key"], "Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        result = json.load(response)
+    if not result.get("ok"):
+        raise RuntimeError("Чтение прежних KPI отклонено сервером")
+    return result["rows"]
 
 
 def load_data():
@@ -88,7 +104,8 @@ def apply_rows(payload, rows, dry=False):
                 if item[k] is not None:
                     item["kpi"][k] = item[k]
         changed += 1
-        print(f"  {emp.get('fullName')} · {month}: " +
+        if dry:
+            print(f"  {emp.get('fullName')} · {month}: " +
               ", ".join(f"{MNAMES[k]}={item[k]}" for k in MKEYS if item.get(k) is not None) +
               (f", бонус={item.get('bonus')}" if item.get("bonus") is not None else ""))
     if dry or not changed:
@@ -120,7 +137,7 @@ def main():
     args = ap.parse_args()
 
     try:
-        rows = sb_get("otp_kpi?select=*&order=month.asc") or []
+        rows = private_rows()
     except Exception as e:
         print("не удалось прочитать otp_kpi:", e)
         return 1
@@ -144,11 +161,10 @@ def main():
         subprocess.run([sys.executable, os.path.join(ROOT, "scripts", script)], cwd=ROOT, check=True)
 
     if not args.no_push:
-        subprocess.run(["git", "-C", ROOT, "add", "-A"], check=True)
-        st = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True)
-        if st.stdout.strip():
-            subprocess.run(["git", "-C", ROOT, "commit", "-m", "KPI: apply manual entries from admin"], check=True)
-            subprocess.run(["git", "-C", ROOT, "push", "origin", "main"], check=True)
+        paths = ["assets/js/cloud-config.js", "version.txt"]
+        paths += [os.path.relpath(p, ROOT) for pattern in ("team/**/index.html", "1bceb335668c/**/index.html")
+                  for p in glob.glob(os.path.join(ROOT, pattern), recursive=True)]
+        if publish_files(ROOT, paths, "Обновить страницы по прежним ручным KPI"):
             print("опубликовано")
         else:
             print("изменений для публикации нет")

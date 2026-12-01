@@ -112,6 +112,12 @@ async function run() {
           return root ? root.children.length > 0 : !!window.otp && !!window.OTP_DATA;
         }, undefined, { timeout: 8000 }).catch(() => issues.push({ ...current, error: "Содержимое не загрузилось" }));
         await page.waitForTimeout(120);
+        if (process.env.OTP_QA_MONTHLY_PROFILE === "1" && current.file === "team/3def188ccc72/index.html") {
+          assert.match(await page.locator("#plan-grid").textContent(), /Проверить личный план/);
+          assert.match(await page.locator("#growth-list").textContent(), /Проверить личную зону роста/);
+          assert.ok(!(await page.locator("#bonus-items").textContent()).includes("+-"));
+          assert.ok(!(await page.locator("#root").textContent()).includes("Закрытая заметка"));
+        }
         if (process.env.OTP_QA_SOURCES === "1" && current.file === "1bceb335668c/index.html") {
           await page.locator(".op-source").first().waitFor();
           const labels = await page.locator(".op-source").allTextContents();

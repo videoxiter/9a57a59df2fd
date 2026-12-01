@@ -14,6 +14,7 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+from public_cloud_config import public_payload
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROFILES = os.path.join(ROOT, "dist", "profiles")
@@ -31,6 +32,8 @@ def cloud():
 
 
 def rpc(name: str, payload: dict):
+    if isinstance(payload.get("p_payload"), dict):
+        payload = dict(payload, p_payload=public_payload(payload["p_payload"]))
     c = cloud()
     url = (c.get("url") or "").rstrip("/")
     key = c.get("key") or ""
