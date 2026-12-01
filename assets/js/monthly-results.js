@@ -81,13 +81,70 @@
     return scale.find(([from]) => pct >= from)?.[1] ?? null;
   }
   const slaPay = (sla) => sla == null ? null : sla < 80 ? 0 : sla < 85 ? 500 : sla < 90 ? 1000 : sla < 95 ? 1500 : 2000;
+  function weekendInfo(person, month, data) {
+    const shifts = data.schedule?.months?.[month]?.shifts;
+    const employee = (data.employees || []).find((p) => p.id === person.id);
+    const ids = [person.id, person.staffSlug, employee?.slug].filter(Boolean);
+    const mapped = (data.schedule?.people || []).filter((p) => p.slug && ids.includes(p.slug)).map((p) => p.fio);
+    const name = [...mapped, employee?.fullName, person.scheduleName].find((fio) => fio && shifts && Object.hasOwn(shifts, fio));
+    if (!name) return { count: null, days: [], nightCount: null };
+    const maxDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
+    const days = Object.entries(shifts[name]).filter(([day, info]) => {
+      const sym = String(typeof info === "string" ? info : info?.sym || "").trim().toUpperCase().replace(/P/g, "Р");
+      return /^\d{1,2}$/.test(day) && Number(day) >= 1 && Number(day) <= maxDay && ["I", "II", "III", "2Р", "3Р"].includes(sym);
+    }).map(([day]) => Number(day)).sort((a, b) => a - b);
+    const nightCount = days.filter((day) => { const info = shifts[name][String(day)]; return String(typeof info === "string" ? info : info?.sym || "").trim().toUpperCase() === "I"; }).length;
+    return { count: days.length, days, nightCount };
+  }
+  function syncWeekendCounts(draft, data, resetId) {
+    let changed = false;
+    for (const person of draft.people) {
+      const before = JSON.stringify(person), info = weekendInfo(person, draft.month, data);
+      person.weekend_auto_count = info.count; person.weekend_days = info.days;
+      if (person.id === resetId) person.weekend_count_manual = false;
+      if (!person.weekend_count_manual) person.weekend_count = info.count;
+      person.weekend_night_count = Math.min(number(person.weekend_count) || 0, info.nightCount ?? person.weekend_night_count ?? 0);
+      changed ||= before !== JSON.stringify(person);
+    }
+    return changed;
+  }
+  function unifyDraft(input, data, roster = []) {
+    const draft = structuredClone(input);
+    for (const person of draft.people) {
+      const original = roster.find((p) => p.id === person.id || p.staffSlug === person.id);
+      if (!person.scheduleName && original?.scheduleName) person.scheduleName = original.scheduleName;
+    }
+    if (Number(draft.rulesVersion || 1) === 1) {
+      for (const person of draft.people) {
+        const oldCount = (number(person.night_count) || 0) + (number(person.day_count) || 0);
+        person.weekend_count_manual = oldCount !== 0;
+        person.weekend_count = oldCount;
+        person.weekend_night_count = number(person.night_count) || 0;
+        if (number(person.night_override) != null || number(person.day_override) != null) {
+          person.weekend_override = (number(person.night_override) ?? (number(person.night_count) || 0) * Number(draft.shiftRate))
+            + (number(person.day_override) ?? (number(person.day_count) || 0) * (number(person.day_rate) ?? Number(draft.shiftRate)));
+        }
+        person.weekend_reason = [person.night_reason, person.day_reason].filter(Boolean).join("; ");
+      }
+    }
+    draft.rulesVersion = 2;
+    syncWeekendCounts(draft, data);
+    return draft;
+  }
   function calculation(person, draft) {
     const scores = keys.map((k) => number(person[k]));
     const avg = scores.every((v) => v != null) ? scores.reduce((s, v) => s + v, 0) / 5 : null;
     const pct = person.mode === "none" ? null : person.mode === "manual" ? number(person.percent) : avg == null ? null : 50 + avg * 10;
     const override = (key, value) => person[key] == null || person[key] === "" ? value : number(person[key]);
-    const night = override("night_override", Number(person.night_count || 0) * Number(draft.shiftRate));
-    const day = override("day_override", Number(person.day_count || 0) * Number(person.day_rate ?? draft.shiftRate));
+    const unified = Number(draft.rulesVersion || 1) === 2;
+    const weekendTotal = override("weekend_override", number(person.weekend_count) == null ? null : Number(person.weekend_count) * Number(draft.shiftRate));
+    const nightCount = number(person.weekend_night_count) || 0;
+    const weekendCents = Math.round(weekendTotal * 100), count = Number(person.weekend_count);
+    const night = unified ? weekendTotal == null ? null : number(person.weekend_override) == null ? nightCount * Number(draft.shiftRate)
+      : count > 0 ? Math.sign(weekendCents) * Math.floor((Math.abs(weekendCents) * nightCount + count / 2) / count) / 100 : 0
+      : override("night_override", Number(person.night_count || 0) * Number(draft.shiftRate));
+    const day = unified ? weekendTotal == null ? null : (Math.round(weekendTotal * 100) - Math.round(night * 100)) / 100 : override("day_override", Number(person.day_count || 0) * Number(person.day_rate ?? draft.shiftRate));
+    const weekend = night == null || day == null ? null : (Math.round(night * 100) + Math.round(day * 100)) / 100;
     const kpi = override("kpi_override", person.mode === "none" ? 0 : kpiPay(pct));
     const sla = override("sla_override", slaPay(number(draft.sla)));
     const items = draft.items.filter((x) => x.employee === person.id && x.included !== false);
@@ -98,7 +155,7 @@
     const divisor = Number(draft.divisor);
     const denominator = Math.round(divisor * 10000);
     const gross = total != null && denominator > 0 && divisor <= 1 ? Math.floor((Math.round(total * 100) * 100 + denominator - 1) / denominator) : null;
-    return { avg, pct, night, day, kpi, sla, sale, extra, total, gross, complete };
+    return { avg, pct, night, day, weekend, kpi, sla, sale, extra, total, gross, complete };
   }
   function itemText(item) {
     const amount = number(item.amount);
@@ -139,17 +196,17 @@
     const rows = active.map((person) => {
       const account = staff.find((s) => s.slug === person.id || s.page_hash && s.page_hash === person.slug) || (person === boss ? admin : null);
       if (account) used.add(account.slug);
-      return { id: person.id, name: person.fullName, login: account?.login || "", staffSlug: account?.slug || person.id,
+      return { id: person.id, name: person.fullName, scheduleName: person.fullName, login: account?.login || "", staffSlug: account?.slug || person.id,
         mode: person === boss || person.id === "frolov" ? "manual" : person.status === "adaptation" ? "none" : "auto",
-        night_count: 0, day_count: 0, day_rate: person === boss ? 3000 : null };
+        weekend_count: null, weekend_count_manual: false };
     });
     for (const account of staff.filter((s) => s.active !== false && !used.has(s.slug))) {
-      rows.push({ id: account.slug, name: account.fio || account.slug, login: account.login || "", staffSlug: account.slug,
-        mode: ["admin", "frolov"].includes(account.slug) ? "manual" : "auto", night_count: 0, day_count: 0, day_rate: account.slug === "admin" ? 3000 : null });
+      rows.push({ id: account.slug, name: account.fio || account.slug, scheduleName: account.fio || "", login: account.login || "", staffSlug: account.slug,
+        mode: ["admin", "frolov"].includes(account.slug) ? "manual" : "auto", weekend_count: null, weekend_count_manual: false });
     }
     return rows;
   }
-  const core = { csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster };
+  const core = { csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
   if (typeof module !== "undefined") module.exports = core;
   scope.OTP_MONTHLY = core;
   if (typeof document === "undefined") return;
@@ -170,7 +227,7 @@
     const templateOrder = [head?.id || "admin", "frolov", "bolgov", "melnikov", "khasanov", "pestovsky", "eliseev", "zavyalov", "yuryev", "agarov", "pospelova"];
     roster.sort((a, b) => (templateOrder.indexOf(a.id) < 0 ? 100 : templateOrder.indexOf(a.id)) - (templateOrder.indexOf(b.id) < 0 ? 100 : templateOrder.indexOf(b.id)));
     function fresh(month) { return { month, sla: null, shiftRate: 4000, salePercent: 10, divisor: 0.87,
-      rulesVersion: 1, memoDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date()),
+      rulesVersion: 2, memoDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date()),
       people: structuredClone(roster).map((person) => {
         const old = known.find((e) => e.id === person.id)?.history?.find((h) => h.key === month);
         return { ...person, stars_ot: old?.stars_ot ?? null, stars_reason: old?.stars_reason || "", awardsText: (old?.awards_ot || []).join("\n") };
@@ -195,8 +252,8 @@
         if (p.stars_ot && !(p.stars_reason || "").trim()) errors.push(p.name + ": укажите основание решения по звёздам");
         const awards = (p.awardsText || "").split("\n").map((value) => value.trim()).filter(Boolean);
         if (awards.some((title) => !(D.awardsCatalog || []).some((a) => a.title.toLowerCase() === title.toLowerCase()))) errors.push(p.name + ": название награды должно совпадать со справочником");
-        for (const key of ["night_count", "day_count"]) if (!Number.isInteger(number(p[key])) || number(p[key]) < 0 || number(p[key]) > 62) errors.push(p.name + ": число смен должно быть целым от 0 до 62");
-        for (const key of ["night_override", "day_override", "kpi_override", "sla_override", "day_rate"]) {
+        for (const key of Number(draft.rulesVersion || 1) === 2 ? ["weekend_count"] : ["night_count", "day_count"]) if (!Number.isInteger(number(p[key])) || number(p[key]) < 0 || number(p[key]) > 62) errors.push(p.name + ": укажите количество выходных смен от 0 до 62");
+        for (const key of Number(draft.rulesVersion || 1) === 2 ? ["weekend_override", "kpi_override", "sla_override"] : ["night_override", "day_override", "kpi_override", "sla_override", "day_rate"]) {
           const value = number(p[key]);
           if (value != null && (!Number.isFinite(value) || Math.abs(value) > 1000000 || Math.abs(value * 100 - Math.round(value * 100)) > 1e-6)) errors.push(p.name + ": выплаты задаются в рублях и копейках, не больше 1 000 000 ₽");
           if (key === "day_rate" && value != null && value < 0) errors.push(p.name + ": ставка смены не может быть отрицательной");
@@ -213,6 +270,7 @@
     }
     function render() {
       redrawPending = false; clearTimeout(renderTimer);
+      const openDetails = new Set([...host.querySelectorAll("details[open]")].map((el) => el.querySelector("summary")?.textContent));
       const active = document.activeElement;
       const focus = active && host.contains(active) ? active.dataset.field ? `[data-field="${active.dataset.field}"]`
         : active.dataset.itemField ? `[data-item="${active.closest("[data-item]").dataset.item}"] [data-item-field="${active.dataset.itemField}"]`
@@ -221,17 +279,19 @@
       const p = draft.people.find((x) => x.id === selected) || draft.people[0]; selected = p.id;
       const c = calculation(p, draft), errors = checks();
       const published = job?.status === "published" && job.draft_version === version && !dirty;
+      const legacyPublished = Number(draft.rulesVersion || 1) === 1 && job?.status === "published" && job.draft_version === version;
       host.innerHTML = `<div class="mr-toolbar card"><label>Месяц<input type="month" id="mr-month" value="${esc(activeMonth)}"></label>
         <span id="mr-save-state">${dirty ? "Есть несохранённые изменения" : version ? "Черновик сохранён" : "Новый черновик"}</span>
         <button class="btn btn-ghost" id="mr-save" ${busy ? "disabled" : ""}>Сохранить черновик</button>
         <button class="btn btn-primary" id="mr-publish" ${busy || errors.length || job?.status === "working" || job?.status === "queued" ? "disabled" : ""}>Опубликовать результаты</button></div>
         <p id="mr-message" class="${lastMessageBad ? "mr-error" : ""}" role="status" aria-live="polite">${esc(lastMessage)}</p>
+        ${legacyPublished ? '<div class="card"><p>Этот месяц опубликован по прежним правилам смен. Файлы сохранены. Для изменения расчёта перейдите на единые выходные смены; после правок потребуется новая публикация.</p><button class="btn btn-ghost" id="mr-upgrade">Перейти на единый расчёт смен</button></div>' : ""}
         <details class="card mr-settings"><summary>Правила расчёта и служебная записка</summary><div class="mr-grid" data-scope="draft">
         ${input("SLA команды, %", "sla", draft.sla, 'type="number" min="0" max="100" step="0.01"')}
-        ${input("Ставка смены, ₽", "shiftRate", draft.shiftRate, 'type="number" min="0" step="0.01"')}
+        ${input("Ставка выходной смены, ₽", "shiftRate", draft.shiftRate, 'type="number" min="0" step="0.01"')}
         ${input("Продажа, % (для новых задач)", "salePercent", draft.salePercent, 'type="number" min="0" max="100" step="0.01"')}
         ${input("Коэффициент СЗ", "divisor", draft.divisor, 'type="number" min="0.0001" max="1" step="0.0001"')}
-        ${input("Дата СЗ", "memoDate", draft.memoDate, 'type="date"')}</div><p class="staff-hint">SLA: ниже 80% — 0 ₽; от 80% — 500 ₽; от 85% — 1000 ₽; от 90% — 1500 ₽; от 95% — 2000 ₽. Любую выплату можно изменить в рублях.</p></details>
+        ${input("Дата СЗ", "memoDate", draft.memoDate, 'type="date"')}</div><p><a href="https://jira.centrofinans.ru/projects/HELP/reports/custom/338/timescale/2" target="_blank" rel="noopener">Открыть отчёт SLA в Jira</a></p><p class="staff-hint">В Jira выберите ${esc(period(activeMonth))} и перенесите процент в поле SLA. Автосинхронизация недоступна: отчёт требует корпоративного входа. SLA: ниже 80% — 0 ₽; от 80% — 500 ₽; от 85% — 1000 ₽; от 90% — 1500 ₽; от 95% — 2000 ₽. Любую выплату можно изменить в рублях.</p></details>
         <section class="card mr-import"><h3>Выгрузки Jira</h3><div class="mr-actions"><label class="btn btn-ghost">Загрузить продажи<input type="file" id="mr-sale" accept=".csv" hidden></label><label class="btn btn-ghost">Загрузить «Танию»<input type="file" id="mr-tania" accept=".csv" hidden></label></div>
         <p class="staff-hint">Задачи относятся к выбранному месяцу после проверки. Повторный импорт не удваивает начисления.</p><div id="mr-import-preview"></div>
         <p>${draft.imports.length ? draft.imports.map((i) => `${esc(i.name)}: ${i.count} задач`).join("<br>") : "Выгрузки пока не добавлены"}</p></section>
@@ -241,25 +301,27 @@
         <div data-scope="person">${input("ФИО для таблицы и СЗ", "name", p.name, 'type="text" maxlength="200"')}<div class="mr-grid"><label>Оценка KPI<select data-field="mode"><option value="auto" ${p.mode === "auto" ? "selected" : ""}>Пять оценок</option><option value="manual" ${p.mode === "manual" ? "selected" : ""}>Процент вручную</option><option value="none" ${p.mode === "none" ? "selected" : ""}>Без оценки / испытательный срок</option></select></label>
         ${p.mode === "auto" ? keys.map((k, i) => input(labels[i], k, p[k], 'type="number" min="0" max="10" step="1"')).join("") : p.mode === "manual" ? input("KPI, %", "percent", p.percent, 'type="number" min="0" max="1000" step="1"') : input("Причина отсутствия оценки", "noKpiReason", p.noKpiReason || "На испытательном сроке")}
         </div><p class="mr-calculation">Среднее: ${c.avg ?? "—"}. KPI: ${c.pct == null ? "без оценки" : c.pct + "%"}. Начисление: ${rub(c.kpi)}.</p>
-        <div class="mr-grid">${input("Ночные смены", "night_count", p.night_count, 'type="number" min="0" step="1"')}${input("Дневные смены", "day_count", p.day_count, 'type="number" min="0" step="1"')}
-        ${input("Личная ставка дневной смены, ₽", "day_rate", p.day_rate, 'type="number" min="0" step="0.01"', `placeholder="Общая ставка: ${esc(draft.shiftRate)}"`)}
-        ${[["Ночные, ₽", "night_override", c.night], ["Дневные, ₽", "day_override", c.day], ["KPI, ₽", "kpi_override", c.kpi], ["SLA, ₽", "sla_override", c.sla]].map(([l, k, v]) => input(l + " (вручную)", k, p[k], 'type="number" step="0.01"', `placeholder="${esc(rub(v))}"`)).join("")}</div>
+        <div class="mr-grid">${input("Количество выходных смен", "weekend_count", legacyPublished ? (number(p.night_count) || 0) + (number(p.day_count) || 0) : p.weekend_count, 'type="number" min="0" max="62" step="1"')}
+        ${[["Выходные смены, ₽", "weekend_override", c.weekend], ["KPI, ₽", "kpi_override", c.kpi], ["SLA, ₽", "sla_override", c.sla]].map(([l, k, v]) => input(l + " (вручную)", k, p[k], 'type="number" step="0.01"', `placeholder="${esc(rub(v))}"`)).join("")}</div>
+        <p id="mr-weekend-source" class="staff-hint">${p.weekend_auto_count == null ? "Нет строки графика за этот месяц — укажите количество вручную." : `По графику: ${esc(p.weekend_auto_count)} смен. ${p.weekend_days?.length ? "Даты: " + p.weekend_days.map((day) => String(day).padStart(2, "0") + "." + activeMonth.slice(5)).join(", ") + "." : ""}`} ${p.weekend_count_manual ? "Количество исправлено вручную." : "Количество взято из графика."}</p><button class="btn btn-ghost" type="button" id="mr-weekend-reset">Взять количество из графика</button>
         <p class="staff-hint">Пустое ручное поле — расчёт по правилу. Ноль — назначенная нулевая выплата.</p>
-        <details><summary>Изменить основания основных выплат</summary><div class="mr-grid">${[["Ночные смены", "night_reason"], ["Дневные смены", "day_reason"], ["Выплата KPI", "kpi_reason"], ["Выплата SLA", "sla_reason"]].map(([label, key]) => input(label, key, p[key], 'type="text" maxlength="2000"')).join("")}</div><p class="staff-hint">Пустое поле оставляет стандартное основание. Изменённый текст попадёт на сайт и в комментарий таблицы.</p></details>
+        <details><summary>Изменить основания основных выплат</summary><div class="mr-grid">${[["Выходные смены", "weekend_reason"], ["Выплата KPI", "kpi_reason"], ["Выплата SLA", "sla_reason"]].map(([label, key]) => input(label, key, p[key], 'type="text" maxlength="2000"')).join("")}</div><p class="staff-hint">Пустое поле оставляет стандартное основание. Изменённый текст попадёт на сайт и в комментарий таблицы.</p></details>
         ${[["Достижения (по одному на строку)", "positives"], ["Зоны роста (по одной на строку)", "negatives"], ["Рекомендации и план на следующий месяц", "recommendations"], ["Напутствие", "mentor"], ["Служебная заметка (только руководителю)", "privateNote"]].map(([l, k]) => `<label class="mr-text">${l}<textarea data-field="${k}" rows="3">${esc(p[k])}</textarea></label>`).join("")}
-        ${p.id !== "admin" ? `<details class="mr-text"><summary>Звёзды и дополнительные награды руководителя</summary><div class="mr-grid">${input("Звёзды (+ или −)", "stars_ot", p.stars_ot, 'type="number" step="1"')}${input("За что", "stars_reason", p.stars_reason, 'type="text" maxlength="2000"')}</div><label>Названия наград, по одному на строку<textarea data-field="awardsText" rows="3">${esc(p.awardsText)}</textarea></label><p class="staff-hint">${esc((D.awardsCatalog || []).map((a) => a.title).join(", "))}</p></details>` : ""}
-        </div></section><section class="card"><h3>Начисления и основания</h3><div class="mr-actions"><button class="btn btn-ghost" id="mr-add">Добавить доплату</button></div>
-        ${draft.items.map((x, i) => ({ x, i })).filter(({ x }) => x.employee === p.id || !x.employee).map(({ x, i }) => `<div class="mr-item" data-item="${i}"><div class="mr-grid"><label>Сотрудник<select data-item-field="employee">${draft.people.map((e) => `<option value="${esc(e.id)}" ${x.employee === e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}<option value="" ${!x.employee ? "selected" : ""}>Выберите сотрудника</option></select></label><label>Сумма, ₽<input type="number" step="0.01" data-item-field="amount" value="${esc(x.amount)}"></label>${x.kind === "tania" ? `<label>Минуты работы<input type="number" min="0" step="1" data-item-field="minutes" value="${esc(x.minutes)}"></label>` : ""}</div>
+        ${p.id !== "admin" ? `<details class="mr-text"><summary>Звёзды и дополнительные награды руководителя</summary><div class="mr-grid">${input("Звёзды (+ или −)", "stars_ot", p.stars_ot, 'type="number" step="1"')}${input("За что", "stars_reason", p.stars_reason, 'type="text" maxlength="2000"')}</div><label>Названия наград, по одному на строку<textarea data-field="awardsText" rows="3">${esc(p.awardsText)}</textarea></label><details class="mr-award-help"><summary>Что означает каждая награда</summary><label>Награда<select id="mr-award"><option value="">Выберите награду</option>${(D.awardsCatalog || []).map((a, i) => `<option value="${i}">${esc(a.title)}</option>`).join("")}</select></label><p id="mr-award-description" class="staff-hint" aria-live="polite">Выберите название, чтобы увидеть условие получения.</p><button class="btn btn-ghost" type="button" id="mr-award-add" disabled>Добавить награду в список</button></details></details>` : ""}
+        </div></section><section class="card mr-accruals"><h3>Начисления и основания</h3><p class="staff-hint">Продажи, «Тания» и доплаты выбранного сотрудника: ${esc(p.name)}. Каждую строку можно включить или исключить, изменить сумму и текст.</p><div class="mr-actions"><button class="btn btn-ghost" id="mr-add">Добавить доплату</button></div>
+        ${[["sale", "Продажи"], ["tania", "Тания"], ["extra", "Другие доплаты"]].map(([kind, title]) => `<section class="mr-item-group" data-kind="${kind}"><h4>${title}</h4>${draft.items.map((x, i) => ({ x, i })).filter(({ x }) => x.kind === kind && (x.employee === p.id || !x.employee)).map(({ x, i }) => `<div class="mr-item" data-item="${i}"><p><b>${esc(x.key || "Доплата")}</b>${x.title ? " · " + esc(x.title) : ""}</p><div class="mr-grid"><label>Сотрудник<select data-item-field="employee">${draft.people.map((e) => `<option value="${esc(e.id)}" ${x.employee === e.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}<option value="" ${!x.employee ? "selected" : ""}>Выберите сотрудника</option></select></label><label>Сумма, ₽<input type="number" step="0.01" data-item-field="amount" value="${esc(x.amount)}"></label>${x.kind === "tania" ? `<label>Минуты работы<input type="number" min="0" step="1" data-item-field="minutes" value="${esc(x.minutes)}"></label>` : ""}</div>
         <label class="mr-text">Текст для сайта и комментария Excel<textarea data-item-field="text" rows="4">${esc(itemText(x))}</textarea></label>
         <label><input type="checkbox" data-item-field="included" ${x.included !== false ? "checked" : ""}> Учесть в расчёте</label>
-        ${x.key ? `<a href="https://jira.centrofinans.ru/browse/${encodeURIComponent(x.key)}" target="_blank" rel="noopener">${esc(x.key)}</a>` : ""}</div>`).join("") || "<p>Доплаты сотруднику пока не добавлены.</p>"}
+        ${x.key ? `<a href="https://jira.centrofinans.ru/browse/${encodeURIComponent(x.key)}" target="_blank" rel="noopener">Открыть задачу ${esc(x.key)}</a>` : ""}</div>`).join("") || '<p class="staff-hint">Нет начислений в этой группе.</p>'}</section>`).join("")}
         <p><b>Всего: ${rub(c.total)}. В СЗ: ${rub(c.gross)}.</b></p></section></div>
-        <section class="card"><h3>Проверка итоговой таблицы</h3><div class="mr-table-wrap"><table class="mr-table"><thead><tr>${["Сотрудник", "Ночные, ₽", "Дневные, ₽", "KPI, %", "KPI, ₽", "SLA, ₽", "Продажи, ₽", "Допы, ₽", "Итого, ₽", "СЗ, ₽"].map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${draft.people.map((x) => { const r = calculation(x, draft); return `<tr><th>${esc(x.name)}</th>${[r.night, r.day, r.pct, r.kpi, r.sla, r.sale, r.extra, r.total, r.gross].map((v) => `<td>${v == null ? "—" : esc(new Intl.NumberFormat("ru-RU").format(v))}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>
+        <section class="card"><h3>Проверка итоговой таблицы</h3><div class="mr-table-wrap"><table class="mr-table"><thead><tr>${["Сотрудник", "Вых. смен", "Смены, ₽", "KPI, %", "KPI, ₽", "SLA, ₽", "Продажи, ₽", "Допы, ₽", "Итого, ₽", "СЗ, ₽"].map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${draft.people.map((x) => { const r = calculation(x, draft); return `<tr><th>${esc(x.name)}</th>${[legacyPublished ? (number(x.night_count) || 0) + (number(x.day_count) || 0) : x.weekend_count, r.weekend, r.pct, r.kpi, r.sla, r.sale, r.extra, r.total, r.gross].map((v) => `<td>${v == null ? "—" : esc(new Intl.NumberFormat("ru-RU").format(v))}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>
         ${errors.length ? `<ul class="mr-error">${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "<p>Расчёты заполнены. Можно публиковать.</p>"}</section>
         <section class="card"><h3>Общий текст по «Тании»</h3><textarea id="mr-tania-text" rows="12" readonly>${esc(taniaText(draft))}</textarea><button class="btn btn-ghost" id="mr-copy">Копировать текст</button></section>
         <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? "Результаты опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
         <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
       wire(); renderPending();
+      host.querySelectorAll("details").forEach((el) => { if (openDetails.has(el.querySelector("summary")?.textContent)) el.open = true; });
+      if (legacyPublished) host.querySelectorAll('[data-field], [data-item-field], #mr-sale, #mr-tania, #mr-add, #mr-up, #mr-down, #mr-remove, #mr-roster, #mr-save, #mr-publish, #mr-weekend-reset, #mr-award, #mr-award-add').forEach((el) => { el.disabled = true; });
       if (busy) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
       const target = focus && host.querySelector(focus);
       if (target && !target.disabled) { target.focus({ preventScroll: true }); if (selection) target.setSelectionRange(...selection); }
@@ -282,6 +344,8 @@
         const update = () => {
         const obj = el.closest("[data-scope]").dataset.scope === "draft" ? draft : draft.people.find((p) => p.id === selected);
           obj[el.dataset.field] = el.type === "number" ? number(el.value) : el.value;
+          if (el.dataset.field === "weekend_count") obj.weekend_count_manual = true;
+          if (el.dataset.field === "weekend_count") syncWeekendCounts(draft, D);
         };
         el.addEventListener("input", () => { update(); markDirty(); });
         el.addEventListener("change", () => { update(); changed(); });
@@ -301,6 +365,21 @@
         if (ev.target.value) await load(ev.target.value);
       });
       host.querySelector("#mr-person").addEventListener("change", (e) => { selected = e.target.value; render(); });
+      host.querySelector("#mr-upgrade")?.addEventListener("click", () => { draft = unifyDraft(draft, D, roster); changed(); message("Черновик переведён на единые выходные смены. Проверьте количества и сохраните изменения."); });
+      host.querySelector("#mr-weekend-reset").addEventListener("click", () => { syncWeekendCounts(draft, D, selected); changed(); });
+      host.querySelector("#mr-award")?.addEventListener("change", (e) => {
+        const award = e.target.value === "" ? null : D.awardsCatalog?.[Number(e.target.value)];
+        host.querySelector("#mr-award-description").textContent = award ? [award.desc, award.motiv].filter(Boolean).join(" ") || "Описание награды пока не заполнено." : "Выберите название, чтобы увидеть условие получения.";
+        host.querySelector("#mr-award-add").disabled = !award;
+      });
+      host.querySelector("#mr-award-add")?.addEventListener("click", () => {
+        const value = host.querySelector("#mr-award").value;
+        const award = value === "" ? null : D.awardsCatalog?.[Number(value)];
+        if (!award) return;
+        const person = draft.people.find((x) => x.id === selected), titles = (person.awardsText || "").split("\n").map((s) => s.trim()).filter(Boolean);
+        if (!titles.some((title) => title.toLowerCase() === award.title.toLowerCase())) titles.push(award.title);
+        person.awardsText = titles.join("\n"); changed();
+      });
       for (const [id, delta] of [["mr-up", -1], ["mr-down", 1]]) host.querySelector("#" + id).addEventListener("click", () => {
         const index = draft.people.findIndex((person) => person.id === selected), target = index + delta;
         if (target >= 0 && target < draft.people.length) { [draft.people[index], draft.people[target]] = [draft.people[target], draft.people[index]]; changed(); }
@@ -311,7 +390,7 @@
         draft.people = draft.people.filter((person) => person.id !== selected); selected = draft.people[0].id; changed();
       });
       host.querySelector("#mr-roster")?.addEventListener("change", (e) => {
-        const person = roster.find((x) => x.id === e.target.value); if (person) { draft.people.push(structuredClone(person)); selected = person.id; changed(); }
+        const person = roster.find((x) => x.id === e.target.value); if (person) { draft.people.push(structuredClone(person)); syncWeekendCounts(draft, D); selected = person.id; changed(); }
       });
       host.querySelector("#mr-add").addEventListener("click", () => { draft.items.push({ id: crypto.randomUUID(), kind: "extra", employee: selected, amount: null, text: "", included: true }); changed(); });
       host.querySelector("#mr-save").addEventListener("click", () => save().catch((e) => message(e.message, true)));
@@ -389,6 +468,10 @@
       clearTimeout(timer); pending = []; const sequence = ++loadSequence;
       const r = await A.monthly("get", month); if (sequence !== loadSequence) return;
       activeMonth = month; seenIssues = r.seenIssues || {}; draft = r.draft || fresh(month); version = r.version || 0; job = r.job || null; dirty = false; lastMessage = "";
+      if (!(job?.status === "published" && job.draft_version === version)) {
+        const before = JSON.stringify(draft); draft = unifyDraft(draft, D, roster); dirty = before !== JSON.stringify(draft);
+        if (dirty && r.draft) lastMessage = "Количество выходных смен обновлено в черновике. Проверьте значения и сохраните изменения.";
+      }
       render(); if (job?.status === "working" || job?.status === "queued") poll();
     }
     function poll() {
@@ -402,6 +485,9 @@
       }, 5000);
     }
     scope.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+    scope.addEventListener("otp:schedule", () => {
+      if (draft && Number(draft.rulesVersion) === 2 && !(job?.status === "published" && job.draft_version === version) && syncWeekendCounts(draft, D)) changed();
+    });
     try { await load(activeMonth); } catch (e) { host.textContent = "Не удалось загрузить итоги: " + e.message; }
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

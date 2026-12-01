@@ -20,6 +20,11 @@
 .mr-text { margin-top:16px; }
 .mr-item, .mr-import-row { border-top:1px solid var(--border); padding:16px 0; }
 .mr-item a { display:inline-block; margin-top:12px; }
+.mr-item-group { margin-top:24px; }
+.mr-item-group h4 { margin:0; font-size:1rem; }
+.mr-award-help { margin-top:14px; padding:14px; border:1px solid var(--border); border-radius:8px; }
+#monthly-results summary { cursor:pointer; }
+.mr-award-help[open] summary { margin-bottom:14px; }
 .mr-import-row { display:grid; gap:8px; }
 .mr-calculation { padding:12px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
 .mr-settings summary { cursor:pointer; font-weight:600; }

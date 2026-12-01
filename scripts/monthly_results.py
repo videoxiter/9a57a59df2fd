@@ -8,7 +8,7 @@ import re
 import uuid
 import zipfile
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 
 try:
@@ -53,7 +53,7 @@ def plain(value: Decimal) -> str:
 
 def calculate(person: dict, draft: dict) -> dict:
     """Независимая от браузера проверка выплат и округления СЗ."""
-    if draft.get("rulesVersion", 1) != 1:
+    if draft.get("rulesVersion", 1) not in (1, 2):
         raise ValueError("Не поддерживается редакция правил расчёта")
     scores = [numeric(person.get(key)) for key in KEYS]
     mode = person.get("mode")
@@ -80,13 +80,25 @@ def calculate(person: dict, draft: dict) -> dict:
         raise ValueError("Не указана ставка смены")
     def override(key: str, fallback: Decimal) -> Decimal:
         return numeric(person.get(key), fallback)
+    unified = draft.get("rulesVersion", 1) == 2
+    count = numeric(person.get("weekend_count")) if unified else None
+    if unified and (count is None or count < 0 or count > 62 or count != int(count)):
+        raise ValueError(person["name"] + ": укажите количество выходных смен от 0 до 62")
+    night_count = numeric(person.get("weekend_night_count"), Decimal(0)) if unified else None
+    if unified and (night_count < 0 or night_count > count or night_count != int(night_count)):
+        raise ValueError("Некорректное распределение смен для Excel")
+    weekend = override("weekend_override", count * rate) if unified else None
+    night = night_count * rate if unified else None
+    if unified and numeric(person.get("weekend_override")) is not None:
+        night = (weekend * night_count / count).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if count else Decimal(0)
     result = {
         "avg": avg, "percent": percent,
-        "night": override("night_override", numeric(person.get("night_count"), Decimal(0)) * rate),
-        "day": override("day_override", numeric(person.get("day_count"), Decimal(0)) * numeric(person.get("day_rate"), rate)),
+        "night": night if unified else override("night_override", numeric(person.get("night_count"), Decimal(0)) * rate),
+        "day": weekend - night if unified else override("day_override", numeric(person.get("day_count"), Decimal(0)) * numeric(person.get("day_rate"), rate)),
         "kpi": override("kpi_override", kpi), "sla": override("sla_override", sla_pay),
         "sale": Decimal(0), "extra": Decimal(0),
     }
+    result["weekend"] = result["night"] + result["day"]
     for item in draft["items"]:
         if item.get("employee") != person["id"] or item.get("included") is False:
             continue
@@ -112,6 +124,13 @@ def duration(minutes: int) -> str:
         return forms[2 if 11 <= value % 100 <= 14 else 0 if value % 10 == 1 else 1 if 2 <= value % 10 <= 4 else 2]
     return " ".join(([f"{hours} {word(hours, ('час', 'часа', 'часов'))}"] if hours else []) +
                     ([f"{mins} {word(mins, ('минута', 'минуты', 'минут'))}"] if mins or not hours else []))
+
+
+def shift_counts(person: dict, draft: dict) -> tuple[int, int]:
+    if draft.get("rulesVersion", 1) == 2:
+        night = person.get("weekend_night_count", 0) or 0
+        return night, person["weekend_count"] - night
+    return person.get("night_count", 0) or 0, person.get("day_count", 0) or 0
 
 
 def item_text(item: dict) -> str:
@@ -201,10 +220,13 @@ def export_xlsx(template: Path, draft: dict) -> bytes:
                     cell.set("r", re.sub(r"\d+$", str(i), cell.get("r")))
             values = calculate(person, draft)
             set_cell(row, "A", short_name(person["name"]))
-            set_cell(row, "C", person.get("night_count", 0)); set_cell(row, "E", person.get("day_count", 0))
+            unified = draft.get("rulesVersion", 1) == 2
+            night_count, day_count = shift_counts(person, draft)
+            set_cell(row, "C", night_count); set_cell(row, "E", day_count)
             for col, key in (("D", "night"), ("F", "day"), ("H", "kpi"), ("J", "sla"), ("K", "sale"), ("L", "extra")):
-                cell_rate = numeric(person.get("day_rate"), numeric(draft["shiftRate"])) if key == "day" else numeric(draft["shiftRate"])
-                formula = f"{'C' if key == 'night' else 'E'}{i}*{cell_rate}" if key in ("night", "day") and person.get(key + "_override") is None else None
+                cell_rate = numeric(person.get("day_rate"), numeric(draft["shiftRate"])) if key == "day" and not unified else numeric(draft["shiftRate"])
+                manual = person.get("weekend_override") is not None if unified else person.get(key + "_override") is not None
+                formula = f"{'C' if key == 'night' else 'E'}{i}*{cell_rate}" if key in ("night", "day") and not manual else None
                 set_cell(row, col, values[key], formula); totals[key] += values[key]
             set_cell(row, "G", values["percent"] if values["percent"] is not None else "-")
             set_cell(row, "I", draft["sla"])
@@ -217,9 +239,10 @@ def export_xlsx(template: Path, draft: dict) -> bytes:
             if person["mode"] == "none":
                 notes.append((f"G{i}", person.get("noKpiReason") or "На испытательном сроке"))
             for col, key in (("D", "night"), ("F", "day"), ("H", "kpi"), ("J", "sla")):
-                if person.get(key + "_reason"):
+                reason = person.get("weekend_reason") if unified and key in ("night", "day") else person.get(key + "_reason")
+                if reason:
                     amount = values[key]
-                    notes.append((f"{col}{i}", ("+" if amount >= 0 else "") + plain(amount) + " - " + person[key + "_reason"]))
+                    notes.append((f"{col}{i}", ("+" if amount >= 0 else "") + plain(amount) + " - " + reason))
         end = len(draft["people"]) + 3
         row = copy.deepcopy(original_rows[14]); row.set("r", str(end))
         for cell in row:
@@ -228,7 +251,8 @@ def export_xlsx(template: Path, draft: dict) -> bytes:
         for col, key in (("D", "night"), ("F", "day"), ("H", "kpi"), ("J", "sla"), ("K", "sale"), ("L", "extra"), ("M", "total")):
             set_cell(row, col, totals[key], f"SUM({col}3:{col}{end - 1})")
         for col, key in (("C", "night_count"), ("E", "day_count")):
-            set_cell(row, col, sum(p.get(key, 0) or 0 for p in draft["people"]), f"SUM({col}3:{col}{end - 1})")
+            counts = (shift_counts(p, draft)[0 if col == "C" else 1] for p in draft["people"])
+            set_cell(row, col, sum(counts), f"SUM({col}3:{col}{end - 1})")
         percents = [calculate(p, draft)["percent"] for p in draft["people"] if p["mode"] != "none"]
         set_cell(row, "G", sum(percents) / len(percents) if percents else None, f"AVERAGE(G3:G{end - 1})" if percents else None)
         set_cell(row, "I", draft["sla"]); sheet_data.append(row)

@@ -10,7 +10,10 @@ fs.mkdirSync(output, { recursive: true });
 const fake = () => {
   const staff = [{ slug: "admin", fio: "Руководитель Тест Тестович", login: "e.yakovlev@example.test", active: true },
     { slug: "melnikov", fio: "Специалист Тест Тестович", login: "a.melnikov@example.test", active: true }];
-  const data = { employees: [{ id: "melnikov", status: "active", fullName: staff[1].fio }] };
+  const now = new Date(), month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  const data = { employees: [{ id: "melnikov", status: "active", fullName: staff[1].fio }],
+    awardsCatalog: [{ id: "pro", title: "Профи", desc: "Средний KPI 8.0–8.9" }],
+    schedule: { people: [{ slug: "melnikov", fio: staff[1].fio }], months: { [month]: { shifts: { [staff[0].fio]: {}, [staff[1].fio]: { 1: { sym: "I" }, 7: { sym: "II" } } } } } } };
   window.OTP_DATA = data;
   let state = JSON.parse(localStorage.getItem("monthly-qa") || "null") || { draft: null, version: 0, job: null };
   const persist = () => localStorage.setItem("monthly-qa", JSON.stringify(state));
@@ -63,6 +66,22 @@ async function run() {
       await page.locator(".mr-settings summary").click();
       await field("sla", 57); await field("percent", 152);
       await page.locator("#mr-person").selectOption("melnikov");
+      assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "2");
+      assert.equal(await page.locator('[data-field="night_count"]').count(), 0);
+      await field("weekend_count", 0);
+      await page.evaluate(() => { const m = Object.values(OTP_DATA.schedule.months)[0]; m.shifts[OTP_DATA.employees[0].fullName][8] = { sym: "I" }; dispatchEvent(new Event("otp:schedule")); });
+      assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "0", "Обновление графика стёрло ручной ноль");
+      await page.locator("#mr-weekend-reset").click();
+      await page.waitForFunction(() => document.querySelector('[data-field="weekend_count"]').value === "3");
+      assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "3");
+      await page.getByText("Звёзды и дополнительные награды руководителя", { exact: true }).click();
+      await page.getByText("Что означает каждая награда", { exact: true }).click();
+      await page.locator("#mr-award").selectOption("0");
+      assert.match(await page.locator("#mr-award-description").textContent(), /8.0–8.9/);
+      await page.locator("#mr-award-add").click();
+      await page.waitForFunction(() => document.querySelector('[data-field="awardsText"]').value === "Профи");
+      assert.equal(await page.locator('[data-field="awardsText"]').inputValue(), "Профи");
+      assert.equal(await page.locator('.mr-award-help').evaluate((el) => el.open), true, "Справочник закрылся после изменения");
       for (const name of ["quality", "learnability", "initiative", "engagement", "discipline"]) await field(name, 10);
       await page.locator('[data-field="quality"]').fill("9");
       await page.locator('[data-field="quality"]').press("Tab");
@@ -76,6 +95,17 @@ async function run() {
           await page.locator("#mr-accept").waitFor({ timeout: 5000 }).catch(async () => { throw new Error(await page.locator("#mr-message").textContent()); });
           await page.locator("#mr-accept").click();
         }
+        await page.locator('.mr-item-group[data-kind="tania"] [data-item]').waitFor();
+        assert.equal(await page.locator('.mr-item-group[data-kind="sale"]').count(), 1);
+        assert.equal(await page.locator('.mr-item-group[data-kind="tania"] [data-item]').count(), 1);
+        await page.locator("#mr-person").selectOption("admin");
+        const sale = page.locator('.mr-item-group[data-kind="sale"] [data-item]');
+        await sale.locator('[data-item-field="amount"]').fill("1234");
+        await sale.locator('[data-item-field="amount"]').dispatchEvent("change");
+        await sale.locator('[data-item-field="included"]').uncheck();
+        assert.equal(await sale.locator('[data-item-field="amount"]').inputValue(), "1234");
+        await sale.locator('[data-item-field="included"]').check();
+        await page.locator("#mr-person").selectOption("melnikov");
         let amount = page.locator('[data-item-field="amount"]');
         await amount.fill("100"); await amount.dispatchEvent("change");
         const text = page.locator('[data-item-field="text"]');
@@ -104,14 +134,34 @@ async function run() {
       await page.waitForFunction(() => !document.getElementById("mr-xlsx").disabled, undefined, { timeout: 10000 });
       const download = page.waitForEvent("download"); await page.locator("#mr-xlsx").click();
       assert.equal((await download).suggestedFilename(), "qa.xlsx");
-      await field("night_override", 123);
+      await field("weekend_override", 123);
+      await field("weekend_count", 0);
       assert.equal(await page.locator("#mr-xlsx").isDisabled(), true, "Скачивание изменённого черновика не заблокировано");
       await page.locator("#mr-save").click();
       await page.waitForFunction(() => document.getElementById("mr-save-state").textContent === "Черновик сохранён");
       await page.reload(); await page.locator("#mr-person").waitFor();
       await page.locator("#mr-person").selectOption("melnikov");
-      assert.equal(await page.locator('[data-field="night_override"]').inputValue(), "123");
+      assert.equal(await page.locator('[data-field="weekend_override"]').inputValue(), "123");
+      assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "0");
       assert.equal(await page.locator("#mr-xlsx").isDisabled(), true);
+      await page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem("monthly-qa"));
+        state.draft.rulesVersion = 1;
+        for (const person of state.draft.people) {
+          for (const key of Object.keys(person)) if (key.startsWith("weekend_")) delete person[key];
+          person.night_count = 1; person.day_count = 1; person.day_rate = 3000;
+        }
+        state.version = 100; state.job = { id: "legacy", status: "published", draft_version: 100 };
+        localStorage.setItem("monthly-qa", JSON.stringify(state));
+      });
+      await page.reload(); await page.locator("#mr-upgrade").waitFor();
+      assert.equal(await page.locator("#mr-xlsx").isDisabled(), false, "Прежняя публикация потеряла экспорт");
+      assert.equal(await page.locator('[data-field="weekend_count"]').isDisabled(), true);
+      await page.locator("#mr-upgrade").click();
+      await page.waitForFunction(() => !document.getElementById("mr-upgrade"));
+      assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "2");
+      assert.equal(await page.locator("#mr-xlsx").isDisabled(), true, "Переход на новые правила не закрыл экспорт");
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("monthly-qa")).draft.rulesVersion), 1, "Переход не должен сохраняться автоматически");
       assert.deepEqual(errors, []);
       console.log(`Форма ${width}px: импорт, правки, повтор, сохранение, публикация, экспорт, перезагрузка — пройдены`);
       await context.close();
