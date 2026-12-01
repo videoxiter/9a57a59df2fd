@@ -47,7 +47,9 @@ class CalculationTest(unittest.TestCase):
         base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
         row = project(base, d)["employees"]["example"]["history"][0]
         self.assertEqual(row["bonus"], 13000)
-        self.assertEqual(len(row["money"]), 3)
+        self.assertEqual(len(row["money"]), 2)
+        self.assertEqual(row["money"][1]["text"], "Выполнение KPI месяца")
+        self.assertTrue(all(item["amount"] != 0 for item in row["money"]))
         self.assertEqual(row["money"][0], {"amount": 8000, "text": "Выходы за ноябрь"})
         self.assertEqual(sum(x["amount"] for x in row["money"]), row["bonus"])
 
