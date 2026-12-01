@@ -14,12 +14,13 @@ import html
 import importlib.util
 import json
 import os
+import re
 import sys
 import urllib.request
 
 from schedule_lines import weekly_lines
 from confluence_summary import update_summary
-from confluence_month import build_month, template_people
+from confluence_month import build_month, template_people, plain, MONTHS as MONTHS_UPPER
 from task_progress import report, fail
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -55,10 +56,18 @@ def build_html(month, cell, employees, **options):
     return build_month(month, cell, employees, **options)
 
 
+def summary_displays_month(body, month):
+    heading = MONTHS_UPPER[int(month[5:])] + " " + month[:4]
+    headings = re.findall(r"<h[1-6]\b[^>]*>.*?</h[1-6]>", body, re.S)
+    return any(" ".join(plain(value).split()).upper() == heading for value in headings)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--month", required=True)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--monthly-only", action="store_true", help="Обновить месячную страницу без изменения сводной")
+    ap.add_argument("--summary-if-current", action="store_true", help="Обновить сводную, только если она показывает выбранный месяц")
     args = ap.parse_args()
 
     report("load", 10, "Чтение опубликованного графика из базы")
@@ -121,8 +130,15 @@ def main():
         return f"{fc.BASE}/pages/viewpage.action?pageId={saved['id']}"
 
     monthly_url = write_page(pid, title, body)
+    if args.monthly_only:
+        report("done", 100, "Месячная страница Confluence обновлена", monthly=monthly_url)
+        return 0
     report("confluence_summary", 65, "Обновление сводной страницы отдела", monthly=monthly_url)
     summary = client.get("/rest/api/content/10355157?expand=version,space,body.storage")
+    if args.summary_if_current:
+        if not summary_displays_month(summary["body"]["storage"]["value"], args.month):
+            report("done", 100, "Месячная страница обновлена; сводная показывает другой месяц", monthly=monthly_url)
+            return 0
     _, known_mentions = template_people(template, payload.get("employees") or [], client.user)
     updated = update_summary(summary["body"]["storage"]["value"], args.month,
                              sch.get("cell") or {}, payload.get("employees") or [], known_mentions=known_mentions)

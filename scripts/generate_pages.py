@@ -95,6 +95,7 @@ TEMPLATE = """<!DOCTYPE html>
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/fill/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/bold/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=__CALENDAR_V__&shell=20261130-forms">
+  <link id="otp-shift-css" rel="stylesheet" href="__PREFIX__assets/css/shift-requests.css?v=20261201">
 </head>
 <body class="otp-shell" data-profile="__ID__" data-section="__SECTION__">
   <div class="bg-stage"></div>
@@ -127,10 +128,10 @@ __SECNAV__
   <script src="__PREFIX__assets/vendor/chart.umd.min.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/cloud-config.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/common.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130"></script>
+  <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130&shifts=20261201"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=__V__&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201"></script>
 </body>
 </html>
 """

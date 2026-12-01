@@ -11,7 +11,7 @@
     if (!names.length) { if (done) done(); return; }
     var name = names.shift();
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/" + name + "?v=" + (name === "monthly-results.js" ? "20261201-monthly2" : name === "main.js" ? "20261130-monthly1" : ["live-schedule.js", "publication.js"].includes(name) ? "20261130-publication" : V);
+    s.src = PREFIX + "assets/js/" + name + "?v=" + (name === "monthly-results.js" ? "20261201-monthly2" : ["main.js", "shift-requests.js"].includes(name) ? "20261201" : ["live-schedule.js", "publication.js"].includes(name) ? "20261130-publication" : V);
     s.onload = function () { loadScripts(names, done); };
     s.onerror = function () { showError("Не удалось загрузить модуль " + name); };
     document.body.appendChild(s);
@@ -39,7 +39,7 @@
     A.dataGet().then(function (res) {
         if (res && res.ok && res.payload) {
           window.OTP_DATA = res.payload;
-          loadScripts(["common.js", "cloud.js", "hr.js", "live-schedule.js", "publication.js", "main.js", "monthly-results.js"]);
+          loadScripts(["common.js", "cloud.js", "hr.js", "live-schedule.js", "publication.js", "main.js", "monthly-results.js", "shift-requests.js"]);
           return;
         }
         if (res && (res.error === "auth" || res.error === "forbidden")) {

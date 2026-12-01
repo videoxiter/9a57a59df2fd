@@ -191,12 +191,12 @@ def build_pages():
         # данные (data.js) больше не публикуются: boot-dashboard загружает их
         # с сервера после входа администратора, затем подключает модули дашборда
         for js in ("themes.js", "cloud-config.js", "auth.js"):
-            suffix = "&events=20261130&publication=1&monthly=1" if js == "auth.js" else ""
+            suffix = "&events=20261130&publication=1&monthly=1&shifts=20261201" if js == "auth.js" else ""
             body.append(f'  <script src="{prefix}assets/js/{js}?v={V}{suffix}"></script>')
         if path == "schedule":
             body.append(f'  <script src="{prefix}assets/js/calendar.js?v={V}"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}&live=20261130&l12=1&publication=1&monthly=2"></script>')
+        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={V}&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201"></script>')
         body.append("</body>\n</html>\n")
 
         out_dir = os.path.join(DASH, path) if path else DASH
