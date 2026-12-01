@@ -1,10 +1,18 @@
 {
-  "version": "2.8.0",
+  "version": "2.9.0",
   "url": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
   "setup": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
-  "setupSha256": "bebf29ae169bc48e38ac7ca7f2a4ec782ad13c34896ee2f8532f06c25592e475",
-  "sha256": "bebf29ae169bc48e38ac7ca7f2a4ec782ad13c34896ee2f8532f06c25592e475",
-  "size": 23196286,
-  "date": "2026-11-30T15:39:19+00:00",
-  "guide": "https://videoxiter.github.io/9a57a59df2fd/downloads/%D0%A3%D0%A1%D0%A2%D0%90%D0%9D%D0%9E%D0%92%D0%9A%D0%90-%D0%9F%D0%A0%D0%98%D0%9B%D0%9E%D0%96%D0%95%D0%9D%D0%98%D0%AF.pdf"
+  "setupSha256": "6decfa2e611ad97066ff8983eb9811f034cdddea7f75c68c1aa239f969dfa691",
+  "sha256": "6decfa2e611ad97066ff8983eb9811f034cdddea7f75c68c1aa239f969dfa691",
+  "size": 23556863,
+  "date": "2026-12-01T07:22:57+00:00",
+  "guide": "https://videoxiter.github.io/9a57a59df2fd/downloads/%D0%A3%D0%A1%D0%A2%D0%90%D0%9D%D0%9E%D0%92%D0%9A%D0%90-%D0%9F%D0%A0%D0%98%D0%9B%D0%9E%D0%96%D0%95%D0%9D%D0%98%D0%AF.pdf",
+  "title": "Обмен и передача смен",
+  "notes": [
+    "Обмен и передача смен",
+    "Приложение уведомляет о входящем предложении обменяться сменами или принять выходную смену.",
+    "После согласия сотрудника руководитель получает заявку на согласование. Оба участника видят итоговое решение.",
+    "Заявки можно открыть в графике через меню приложения. Повторный запуск не дублирует уведомления.",
+    "Восстановлен независимый опрос состояния смены каждые 20 секунд."
+  ]
 }

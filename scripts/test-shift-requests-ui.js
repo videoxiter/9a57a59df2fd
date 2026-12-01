@@ -1,0 +1,147 @@
+/* Реальные страницы Edge, изолированные RPC: предложение → сотрудник → руководитель. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { chromium } = require(process.env.OTP_PLAYWRIGHT || "playwright");
+const root = process.cwd();
+const dataRoot = process.env.OTP_QA_DATA_ROOT || root;
+const raw = fs.readFileSync(path.join(dataRoot, "assets/js/data.js"), "utf8");
+const data = JSON.parse(raw.split("window.OTP_DATA = ")[1].trim().replace(/;$/, ""));
+const people = data.employees.filter((e) => e.status !== "left" && fs.existsSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"))).slice(0, 2);
+assert.equal(people.length, 2);
+const [a, b] = people;
+data.schedule.months["2098-12"] = { shifts: { [a.fullName]: { 1: { sym: "2", kind: "shift" }, 2: { sym: "2", kind: "shift" } } },
+  lines: { L9: { title: "Проверка точного дня", labels: ["02.12 - 02.12"], weeks: [[a.fullName]] } } };
+const profiles = Object.fromEntries(people.map((e) => [e.slug, JSON.parse(fs.readFileSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"), "utf8"))]));
+let rows = [];
+let createBody = null;
+let decision = null;
+let failDecision = false;
+let browser;
+async function pageFor(role, url, width) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "Europe/Moscow", reducedMotion: "reduce" });
+  const account = role === "author" ? a : b;
+  const tokenSlug = role === "admin" ? "admin" : account.slug;
+  await context.addInitScript((slug) => localStorage.setItem("otp_sess_" + slug, "qa-local"), tokenSlug);
+  const errors = [];
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const parsed = new URL(request.url());
+    const name = decodeURIComponent(parsed.pathname.slice(1));
+    if (parsed.pathname.includes("/rest/v1/rpc/")) {
+      const rpc = parsed.pathname.split("/").at(-1);
+      const body = request.postDataJSON() || {};
+      let response = { ok: true, list: [] };
+      if (rpc === "otp_profile_get") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[account.slug] };
+      if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
+      if (rpc === "otp_shift_options") response = { ok: true, actor: account.id, admin: false, employees: [
+        { slug: a.id, name: a.fullName, days: { 6: "I", 12: "В" } },
+        { slug: b.id, name: b.fullName, days: { 6: "В", 12: "II" } },
+      ], legend: { I: { time: "05:00–14:00" }, II: { time: "08:00–17:00" }, В: { title: "Выходной" } } };
+      if (rpc === "otp_shift_requests_list") response = { ok: true, actor: role === "admin" ? "admin" : account.id, admin: role === "admin", list: rows };
+      if (rpc === "otp_shift_request_create") {
+        createBody = body;
+        rows = [{ id: "qa-request", kind: body.p_kind, author_slug: a.id, recipient_slug: b.id, author_name: a.fullName,
+          recipient_name: b.fullName, own_date: body.p_date, target_date: body.p_target_date, own_shift: "I", target_shift: "II",
+          status: "recipient_pending", note: "<тест>" }];
+        response = { ok: true, id: "qa-request", status: "recipient_pending" };
+      }
+      if (rpc === "otp_shift_request_respond") {
+        rows[0].status = body.p_accept ? "manager_pending" : "rejected";
+        rows[0].decision_reason = body.p_reason;
+        response = { ok: true, status: rows[0].status };
+      }
+      if (rpc === "otp_shift_request_decide") {
+        decision = body;
+        if (failDecision) response = { ok: false, error: "stale_schedule" };
+        else {
+          rows[0].status = body.p_approve ? "approved" : "rejected";
+          rows[0].decision_reason = body.p_reason;
+          rows[0].publication_tasks = [{ id: "job", kind: "publish_confluence_schedule", stage: "queued" }];
+          response = { ok: true, status: rows[0].status };
+        }
+      }
+      return route.fulfill({ json: response });
+    }
+    if (parsed.hostname !== "otp.test") return route.fulfill({ json: [] });
+    const target = path.resolve(root, name || "1bceb335668c/index.html");
+    if (!target.startsWith(root + path.sep) || !fs.existsSync(target)) return route.fulfill({ status: 404, body: "" });
+    const type = target.endsWith(".js") ? "text/javascript" : target.endsWith(".css") ? "text/css" : target.endsWith(".html") ? "text/html" : "application/octet-stream";
+    return route.fulfill({ contentType: type, body: fs.readFileSync(target) });
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("https://otp.test/" + url);
+  return { page, context, errors };
+}
+async function run(width) {
+  rows = [];
+  const author = await pageFor("author", `team/${a.slug}/graph/index.html`, width);
+  const form = author.page.locator(".sr-form");
+  await form.waitFor();
+  await form.locator('[name="date"]').fill("2098-12-06");
+  await form.locator('[name="targetDate"]').fill("2098-12-12");
+  await form.locator('[name="recipient"]').selectOption(b.id);
+  await author.page.waitForFunction(() => document.querySelector(".sr-preview")?.textContent.includes("08:00–17:00"));
+  await form.locator('[name="kind"]').selectOption("gift");
+  await author.page.waitForFunction(() => document.querySelector(".sr-target-label").hidden);
+  assert.equal(await form.locator('[name="targetDate"]').evaluate((e) => e.required), false);
+  await author.page.waitForFunction(() => !document.querySelector('.sr-form [type="submit"]').disabled);
+  await form.locator('[type="submit"]').click();
+  await author.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Ожидает ответа сотрудника"));
+  assert.equal(createBody.p_kind, "gift");
+  assert.equal(createBody.p_target_date, null);
+  assert.equal(createBody.p_expected.own_shift, "I");
+  rows = [];
+  await author.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await form.locator('[name="kind"]').selectOption("swap");
+  await author.page.waitForFunction(() => !document.querySelector('.sr-form [type="submit"]').disabled);
+  await form.locator('[type="submit"]').click();
+  await author.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Ожидает ответа сотрудника"));
+  assert.equal(createBody.p_target_date, "2098-12-12");
+  assert.equal(createBody.p_kind, "swap");
+  assert.equal(await author.page.locator(".sr-card script").count(), 0);
+  const recipient = await pageFor("recipient", `team/${b.slug}/graph/index.html`, width);
+  await recipient.page.locator('[data-action="accept"]').click();
+  await recipient.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Ожидает решения руководителя"));
+  const manager = await pageFor("admin", "1bceb335668c/index.html", width);
+  await manager.page.locator('[data-action="approve"]').click();
+  await manager.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Confluence: в очереди"));
+  assert.equal(decision.p_approve, true);
+  rows[0].status = "manager_pending";
+  failDecision = true;
+  await manager.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await manager.page.locator('[data-action="approve"]').click();
+  await manager.page.waitForFunction(() => document.querySelector(".sr-message")?.textContent.includes("График изменился"));
+  assert.equal(rows[0].status, "manager_pending");
+  failDecision = false;
+  await manager.page.locator(".sr-card textarea").fill("Не хватает покрытия");
+  await manager.page.locator('[data-action="reject"]').click();
+  await manager.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Отказано"));
+  await author.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await author.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Не хватает покрытия"));
+  const duties = await pageFor("admin", "1bceb335668c/duties/index.html", width);
+  await duties.page.locator(".dt-calendar").waitFor();
+  assert.equal(await duties.page.locator('[data-duty-mode="month"]').getAttribute("aria-pressed"), "true");
+  assert.ok(await duties.page.locator(".dt-calendar thead th").count() >= 29);
+  await duties.page.locator("#duty-date").fill("2098-12-01");
+  await duties.page.locator("#duty-date").press("Tab");
+  assert.equal(await duties.page.locator("#duty-date").inputValue(), "2098-12-01");
+  const personRow = duties.page.locator(".dt-calendar tbody tr").filter({ hasText: a.fullName });
+  assert.doesNotMatch(await personRow.locator("td").nth(0).textContent(), /L9/);
+  assert.match(await personRow.locator("td").nth(1).textContent(), /L9/);
+  await duties.page.locator('[data-duty-mode="week"]').click();
+  assert.equal(await duties.page.locator(".dt-calendar thead th").count(), 8);
+  await duties.page.locator('[data-duty-mode="day"]').click();
+  assert.equal(await duties.page.locator("#duty-board .dt-day").count(), 1);
+  for (const result of [author, recipient, manager, duties]) {
+    assert.deepEqual(result.errors, []);
+    assert.ok(await result.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), `Переполнение: ${width}`);
+    await result.context.close();
+  }
+}
+(async () => {
+  browser = await chromium.launch({ executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" });
+  try { for (const width of [1440, 390]) await run(width); console.log("Обмен, передача, ответы, отказ, устаревшие данные и месяц/неделя/день проверены на 1440/390 px."); }
+  finally { await browser.close(); }
+})().catch((e) => { console.error(e); process.exitCode = 1; });

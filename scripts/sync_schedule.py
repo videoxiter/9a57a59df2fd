@@ -219,7 +219,10 @@ def process_tasks(task_id=None):
                 month = str((payload or {}).get("month") or "").strip()
                 if not month:
                     raise RuntimeError("нет месяца в задаче Confluence")
-                run("publish_confluence_schedule.py", "--month", month)
+                extra = ["--monthly-only"] if payload.get("update_summary") is False else []
+                if payload.get("update_summary") == "auto":
+                    extra = ["--summary-if-current"]
+                run("publish_confluence_schedule.py", "--month", month, *extra)
                 mark_task(tid, True, "страница Confluence создана или обновлена")
             elif kind == "sync_vacations":
                 month = str((payload or {}).get("month") or "").strip()

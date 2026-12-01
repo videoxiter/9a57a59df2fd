@@ -567,7 +567,10 @@
   const dutyBox = $("#duty-board");
   if (dutyBox && D.schedule) {
     const S = D.schedule;
-    const today = new Date();
+    const today = new Date(new Date().toLocaleString("en-US", { timeZone: "Europe/Moscow" }));
+    let dutyDate = new Date(today);
+    let dutyMode = "month";
+    const dutyEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const iso = isoOf(today);
     const isWork = (sh) => sh && ["shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"].includes(sh.kind);
     const timeRank = (sh) => { const h = sh && sh.time ? parseInt(String(sh.time).slice(0, 2), 10) : NaN; return Number.isFinite(h) ? h : 9; };
@@ -595,6 +598,26 @@
           ${off.map((x) => `<div class="dt-row off"><span class="gs-sym k-${x.sh.kind}">${x.sh.sym}</span><span class="dt-fio">${x.fio}</span><span class="dt-time">${x.sh.title}</span></div>`).join("")}
         </div></div>`;
     };
+    const periodBlock = () => {
+      if (dutyMode === "day") return '<div class="dt-grid">' + dayBlock(dutyDate, "Выбранный день") + '</div>';
+      const start = new Date(dutyDate);
+      if (dutyMode === "month") start.setDate(1);
+      else start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+      const count = dutyMode === "month" ? new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate() : 7;
+      const dates = Array.from({ length: count }, (_, i) => addDays(start, i));
+      const rows = new Map();
+      dates.forEach((dt, i) => dayList(dt).forEach((item) => {
+        if (!rows.has(item.fio)) rows.set(item.fio, Array(count).fill(null));
+        rows.get(item.fio)[i] = item;
+      }));
+      const caption = dutyMode === "month" ? dutyDate.toLocaleDateString("ru-RU", { month: "long", year: "numeric" })
+        : `${dates[0].toLocaleDateString("ru-RU")} — ${dates.at(-1).toLocaleDateString("ru-RU")}`;
+      return `<div class="dt-calendar-scroll" role="region" tabindex="0" aria-label="График отдела за выбранный период"><table class="dt-calendar"><caption>${dutyEsc(caption)}</caption>
+        <thead><tr><th scope="col">Сотрудник</th>${dates.map((dt) => `<th scope="col">${dt.getDate()}.${String(dt.getMonth() + 1).padStart(2, "0")}<br>${WD_FULL[dt.getDay()]}</th>`).join("")}</tr></thead>
+        <tbody>${[...rows.entries()].sort(([a], [b]) => a.localeCompare(b, "ru")).map(([fio, days]) => `<tr><th scope="row">${dutyEsc(fio)}</th>${days.map((item) => item
+          ? `<td class="${isWork(item.sh) ? "" : "dt-rest"}" title="${dutyEsc(item.sh.title || "")}"><b>${dutyEsc(item.sh.sym)}</b><small>${dutyEsc(item.sh.time || item.sh.title || "")}</small>${isWork(item.sh) && item.ln.some((l) => l.current) ? `<small>${dutyEsc(item.ln.filter((l) => l.current).map((l) => l.id).join(", "))}</small>` : ""}</td>`
+          : '<td>—</td>').join("")}</tr>`).join("") || `<tr><td colspan="${count + 1}">График за этот период ещё не опубликован.</td></tr>`}</tbody></table></div>`;
+    };
     const year = String(today.getFullYear());
     const vacAll = S.vacations && S.vacations[year] ? S.vacations[year] : {};
     // в отпусках отдела — только действующие сотрудники команды (без уволенных и посторонних)
@@ -618,7 +641,13 @@
         }
       vacRows.sort((a, b) => a.p.from.localeCompare(b.p.from));
       dutyBox.innerHTML = `
-        <div class="dt-grid">${dayBlock(today, "Сегодня")}${dayBlock(addDays(today, 1), "Завтра")}</div>
+        <div class="dt-toolbar"><div class="dt-modes" role="group" aria-label="Период графика">
+          ${[["month", "Месяц"], ["week", "Неделя"], ["day", "День"]].map(([mode, label]) => `<button class="btn btn-ghost" type="button" data-duty-mode="${mode}" aria-pressed="${dutyMode === mode}">${label}</button>`).join("")}</div>
+          <label>Дата<input type="date" id="duty-date" value="${isoDate(dutyDate)}"></label>
+          <button type="button" class="btn btn-ghost" data-duty-move="-1" aria-label="Предыдущий период">←</button>
+          <button type="button" class="btn btn-ghost" data-duty-move="1" aria-label="Следующий период">→</button>
+          <button type="button" class="btn btn-ghost" id="duty-today">Сегодня</button></div>
+        ${periodBlock()}
         <div class="dt-sub-row">
           <h3 class="dt-sub"><i class="ph-bold ph-airplane-tilt"></i> Отпуска отдела · ${year}</h3>
           <label class="gs-past-toggle" title="Показать и уже прошедшие отпуска этого года">
@@ -634,6 +663,18 @@
         </div>`;
       const chk = $("#duty-past");
       if (chk) chk.addEventListener("change", () => { showPast = chk.checked; renderDuty(); });
+      dutyBox.querySelectorAll("[data-duty-mode]").forEach((btn) => btn.addEventListener("click", () => { dutyMode = btn.dataset.dutyMode; renderDuty(); }));
+      dutyBox.querySelector("#duty-date").addEventListener("change", (event) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) return;
+        dutyDate = new Date(event.target.value + "T12:00:00"); renderDuty();
+      });
+      dutyBox.querySelectorAll("[data-duty-move]").forEach((btn) => btn.addEventListener("click", () => {
+        const step = Number(btn.dataset.dutyMove);
+        if (dutyMode === "month") { dutyDate.setDate(1); dutyDate.setMonth(dutyDate.getMonth() + step); }
+        else dutyDate = addDays(dutyDate, step * (dutyMode === "week" ? 7 : 1));
+        renderDuty();
+      }));
+      dutyBox.querySelector("#duty-today").addEventListener("click", () => { dutyDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Europe/Moscow" })); renderDuty(); });
     };
     renderDuty();
     window.addEventListener("otp:schedule", renderDuty);
@@ -2066,7 +2107,9 @@
       }
 
       pushUndo();
+      const exchangeRevision = cell.__exchange_revision;
       cell = priority ? { __wishPriority: priority.slug } : {};
+      if (exchangeRevision) cell.__exchange_revision = exchangeRevision;
       report = [];
       if (priority) {
         report.push(`Приоритет пожеланий — ${fio(priority.slug)}.`);
@@ -2383,7 +2426,8 @@
       try {
         const res = await A.scheduleSave(month, packLines(cell), "draft", "черновик из админки");
         if (res?.ok) box.querySelector("#sch-draft-status").textContent = `Черновик за ${month} сохранён. После обновления страницы нажмите «Загрузить черновик».`;
-        setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : "Не удалось сохранить (нужен админ-вход)");
+        setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : res?.error === "stale_schedule"
+          ? "После обмена смен график изменился. Загрузите черновик заново; ваши несохранённые правки пока остаются в редакторе." : "Не удалось сохранить (нужен админ-вход)");
       } catch (error) { setMsg("Не удалось сохранить черновик. Проверьте соединение и повторите."); }
       finally { btnSave.disabled = false; }
     });
@@ -2393,7 +2437,8 @@
       publication?.database("Сохранение графика в базе и постановка задач…");
       try {
         const res = await A.schedulePublish(month, packLines(cell));
-        if (!res?.ok) throw new Error(res?.error === "forbidden" ? "Нужен вход руководителя." : "Сервер не подтвердил сохранение графика и постановку задач.");
+        if (!res?.ok) throw new Error(res?.error === "forbidden" ? "Нужен вход руководителя." : res?.error === "stale_schedule"
+          ? "После обмена смен график изменился. Загрузите черновик заново перед публикацией." : "Сервер не подтвердил сохранение графика и постановку задач.");
         box.querySelector("#sch-draft-status").textContent = `График за ${month} опубликован в базе. Сохранённую версию можно восстановить кнопкой «Загрузить черновик».`;
         publication?.database(`График опубликован в базе · версия ${res.version}. Опрос закрыт. Задачи сайта и Confluence созданы.`);
         setMsg("График сохранён. Ход публикации сайта и Confluence показан ниже.");

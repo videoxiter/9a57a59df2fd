@@ -31,6 +31,8 @@ jobs:
           python scripts/test_publication.py
           python scripts/test_publication_scope.py
           python scripts/test_confluence_absences.py
+          python scripts/test_tray_shift_requests.py
+          python scripts/test_shift_publication.py
 
       - name: Публикация назначений линий
         run: python scripts/test_schedule_lines.py

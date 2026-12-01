@@ -113,7 +113,7 @@ class PublicationTest(unittest.TestCase):
             self.assertIsNone(config['pollOpen'])
             self.assertIn('12.2026', messages[0])
             toasts = []
-            current.icon = type('Icon', (), {'notify': lambda self, text, title: toasts.append(text)})()
+            current.icon = type('Icon', (), {'visible': True, 'notify': lambda self, text, title: toasts.append(text)})()
             current.flush_publication_toasts()
             current.flush_publication_toasts()
             self.assertEqual(len(toasts), 1)

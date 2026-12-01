@@ -56,6 +56,11 @@
     s.onload = function () {
       var profile = document.createElement("script");
       profile.src = PREFIX + "assets/js/profile.js?v=20261130-live";
+      profile.onload = function () {
+        var shifts = document.createElement("script");
+        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261201";
+        document.body.appendChild(shifts);
+      };
       document.body.appendChild(profile);
     };
     s.onerror = function () { fail("Не удалось загрузить календарь.", true); };

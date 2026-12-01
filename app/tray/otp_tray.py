@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -627,6 +627,10 @@ class Api:
         """Открытый опрос по графику и мой ответ (v21)."""
         return self.rpc("otp_poll_my", {"p_token": self.token})
 
+    def shift_requests(self):
+        """Входящие и решения по обмену/передаче смен текущей учётной записи."""
+        return self.rpc("otp_shift_requests_list", {"p_token": self.token, "p_month": None})
+
 
 # -------------------------------------------------------------------- статус --
 def parse_at(s: str) -> float:
@@ -866,6 +870,7 @@ class App:
         self.icon = None
         self.lock = threading.Lock()
         self._publication_lock = threading.Lock()
+        self._shift_requests_lock = threading.Lock()
         self._alive = True
         self.events = []
         self.norm_sec = ST_NORM_DAY
@@ -877,7 +882,7 @@ class App:
         """Значок состояния; при открытом опросе — с красной точкой."""
         img = self._make_icon_base(kind)
         try:
-            if self.cfg.get("pollOpen") and img is not None:
+            if (self.cfg.get("pollOpen") or self.shift_request_count()) and img is not None:
                 from PIL import ImageDraw
                 img = img.copy()
                 d = ImageDraw.Draw(img)
@@ -924,6 +929,16 @@ class App:
     def page_url(self):
         return f"{SITE_BASE}team/{self.api.slug}/start/" if self.api.slug else SITE_BASE
 
+    def shift_request_count(self):
+        inbox = (self.cfg.get("shift_request_inbox") or {}).get(str(self.api.slug), {})
+        return int(inbox.get("count") or 0)
+
+    def shift_requests_url(self):
+        inbox = (self.cfg.get("shift_request_inbox") or {}).get(str(self.api.slug), {})
+        if self.api.slug == "admin" or inbox.get("admin"):
+            return SITE_BASE + "1bceb335668c/#shift-requests"
+        return self.page_url().removesuffix("start/") + "graph/#shift-requests"
+
     # --- доступность пунктов
     def can_start(self, item=None):
         return self.state["kind"] == "idle"
@@ -965,6 +980,9 @@ class App:
             MenuItem(lambda _: "🔴  ОПРОС ПО ГРАФИКУ — заполнить пожелания",
                      lambda: webbrowser.open(self.poll_url()),
                      visible=lambda _: bool(self.cfg.get("pollOpen"))),
+            MenuItem(lambda _: "Заявки по сменам · ждут ответа: " + str(self.shift_request_count()),
+                     lambda: webbrowser.open(self.shift_requests_url()),
+                     visible=lambda _: bool(self.shift_request_count())),
             MenuItem(self.status_line, None, enabled=False),
             MenuItem("Горячие: Ctrl+Alt+S/B/L/A/R/E", None, enabled=False),
             MenuItem(lambda _: ("ОТМЕНА · " + self.pending["label"]) if self.pending else "Отмена",
@@ -980,6 +998,7 @@ class App:
             MenuItem("■  Завершить смену", lambda: self.act("stop"), enabled=self.can_finish),
             Menu.SEPARATOR,
             MenuItem("Моя страница на сайте", lambda: webbrowser.open(self.page_url())),
+            MenuItem("Обмен и передача смен", lambda: webbrowser.open(self.shift_requests_url())),
             MenuItem("Проверить обновление", lambda: threading.Thread(target=self.check_updates_manual, daemon=True).start()),
             MenuItem("Проверить новые данные", lambda: threading.Thread(target=self.check_content_manual, daemon=True).start()),
             Menu.SEPARATOR,
@@ -1390,6 +1409,7 @@ class App:
         if not self.icon:
             return
         self.flush_publication_toasts()
+        self.flush_shift_request_toasts()
         try:
             self.icon.icon = self.make_icon(self.state["kind"])
             self.icon.title = self.status_line()
@@ -1582,6 +1602,10 @@ class App:
         if not slug or not self.api.token:
             return
         try:
+            self.accept_shift_requests(self.api.shift_requests())
+        except Exception as error:
+            log("заявки по сменам: проверить не удалось %r" % (error,))
+        try:
             notices = self.api.rpc("otp_schedule_notices", {"p_token": self.api.token})
             if notices and notices.get("ok"):
                 self.accept_schedule_notices(notices.get("list") or [])
@@ -1622,21 +1646,112 @@ class App:
             if fresh or cleared:
                 self.update_icon()
 
+    def accept_shift_requests(self, response):
+        """Показывает новые входящие сразу, а старые решения при первом входе пропускает."""
+        if not (isinstance(response, dict) and response.get("ok")
+                and isinstance(response.get("list"), list)):
+            return
+        account = str(self.api.slug)
+        actor = str(response.get("actor") or "")
+        if not account or not actor:
+            return
+        admin = bool(response.get("admin"))
+        messages, inbox_count = [], 0
+        with self._shift_requests_lock:
+            initialized = list(self.cfg.get("shift_requests_initialized") or [])
+            first = account not in initialized
+            seen = list(self.cfg.get("shift_requests_seen") or [])
+            known = set(seen)
+            for row in response["list"]:
+                if not isinstance(row, dict) or not row.get("id"):
+                    continue
+                status = row.get("status")
+                involved = actor in (row.get("author_slug"), row.get("recipient_slug"))
+                incoming = ((status == "recipient_pending" and actor == row.get("recipient_slug"))
+                            or (status == "manager_pending" and admin))
+                result = status in ("approved", "rejected", "stale") and involved
+                if not incoming and not result:
+                    continue
+                if incoming:
+                    inbox_count += 1
+                key = "|".join((account, str(row["id"]), str(status), str(row.get("updated_at") or "")))
+                if key in known:
+                    continue
+                seen.append(key)
+                known.add(key)
+                if first and result:
+                    continue
+                action = "передачу выходной смены" if row.get("kind") == "gift" else "обмен сменами"
+                author = " ".join(str(row.get("author_name") or "Сотрудник").split())[:100]
+                try:
+                    day = datetime.fromisoformat(str(row.get("own_date"))).strftime("%d.%m.%Y")
+                except ValueError:
+                    day = "дату из заявки"
+                if status == "recipient_pending":
+                    text = f"{author} предлагает {action} на {day}. Откройте личный график для ответа."
+                elif status == "manager_pending":
+                    text = f"Заявка на {action} ({day}) ждёт вашего согласования. Откройте график отдела."
+                elif status == "approved":
+                    text = f"Заявка на {action} ({day}) согласована руководителем. Откройте график."
+                elif status == "stale":
+                    text = f"График изменился: заявка на {action} ({day}) требует нового оформления."
+                else:
+                    text = f"Отказ по заявке на {action} ({day})."
+                    reason = row.get("decision_reason") or row.get("manager_note") or row.get("recipient_note")
+                    if reason:
+                        text += " " + " ".join(str(reason).split())[:160]
+                self.cfg.setdefault("shift_request_toasts", {})[key] = text
+                messages.append(text)
+            if first:
+                initialized.append(account)
+            self.cfg["shift_requests_initialized"] = initialized
+            self.cfg["shift_requests_seen"] = seen[-1000:]
+            self.cfg.setdefault("shift_request_inbox", {})[account] = {"count": inbox_count, "admin": admin}
+            save_config(self.cfg)
+        for text in messages:
+            self.push_feed(text)
+        self.update_icon()
+
+    def flush_shift_request_toasts(self):
+        """Не теряет уведомления до появления значка и при отказе системной службы."""
+        if not self.icon or not getattr(self.icon, "visible", False):
+            return
+        with self._shift_requests_lock:
+            pending = self.cfg.get("shift_request_toasts") or {}
+            own = [key for key in pending if key.startswith(str(self.api.slug) + "|")]
+            delivered = False
+            for key in own:
+                try:
+                    self.icon.notify(pending[key], "ОТП: заявки по сменам")
+                except Exception as error:
+                    log("заявки по сменам: уведомление отложено %r" % (error,))
+                    continue
+                del pending[key]
+                delivered = True
+            if delivered:
+                self.cfg["shift_request_toasts"] = pending
+                save_config(self.cfg)
+
     def flush_publication_toasts(self):
-        if not self.icon:
+        if not self.icon or not getattr(self.icon, "visible", False):
             return
         with self._publication_lock:
             pending = self.cfg.get("publication_toasts") or {}
             own = {key: text for key, text in pending.items() if key.startswith(str(self.api.slug) + "|")}
             if not own:
                 return
-            self.cfg["publication_toasts"] = {key: text for key, text in pending.items() if key not in own}
-            save_config(self.cfg)
-        for text in own.values():
-            try:
-                self.icon.notify(text, "ОТП: график опубликован")
-            except Exception:
-                pass  # Запись в ленте сохранена, повторных уведомлений не отправляем.
+            delivered = False
+            for key, text in own.items():
+                try:
+                    self.icon.notify(text, "ОТП: график опубликован")
+                except Exception as error:
+                    log("публикация графика: уведомление отложено %r" % (error,))
+                    continue
+                del pending[key]
+                delivered = True
+            if delivered:
+                self.cfg["publication_toasts"] = pending
+                save_config(self.cfg)
 
     def planned_state(self, state):
         day = getattr(self, "schedule_today", None)
@@ -1753,13 +1868,18 @@ class App:
             except Exception:
                 pass
 
-    def poll_loop(self):
+    def state_poll_loop(self):
         while self._alive:
             time.sleep(POLL_SECONDS)
             try:
                 self.refresh()
             except Exception:
                 pass
+
+    def _tray_ready(self, icon):
+        """pystray вызывает setup после создания системного окна значка."""
+        icon.visible = True
+        self.update_icon()
 
     # --- запуск
     def run(self):
@@ -1781,7 +1901,7 @@ class App:
         threading.Thread(target=self.update_loop, daemon=True).start()
         # проверка новых данных на странице (график, бонусы, награды)
         threading.Thread(target=self.content_loop, daemon=True).start()
-        threading.Thread(target=self.poll_loop, daemon=True).start()
+        threading.Thread(target=self.state_poll_loop, daemon=True).start()
         threading.Thread(target=self.state_loop, daemon=True).start()
 
         from pystray import Icon
@@ -1794,7 +1914,7 @@ class App:
         # поднимаем значок заново, а не оставляем «призрачную» иконку
         for attempt in range(1, 4):
             try:
-                self.icon.run()
+                self.icon.run(setup=self._tray_ready)
                 if not self._alive or getattr(self, "_quitting", False):
                     break
                 log("трей: цикл завершился неожиданно (попытка %d) — перезапускаю" % attempt)

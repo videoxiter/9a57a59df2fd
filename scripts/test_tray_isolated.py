@@ -31,6 +31,12 @@ def main():
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
             response = {"ok": True, "payload": payload} if self.path.endswith("otp_profile_get") else []
+            if self.path.endswith("otp_shift_requests_list") and os.environ.get("OTP_TRAY_QA_SHIFTS") == "1":
+                response = {"ok": True, "actor": "qa-local", "admin": False, "list": [{
+                    "id": "qa-native-incoming", "kind": "gift", "author_slug": "qa-other", "recipient_slug": "qa-local",
+                    "author_name": "Первый Тест", "recipient_name": "Второй Тест", "own_date": "2098-12-05",
+                    "target_date": None, "status": "recipient_pending", "updated_at": today + "T08:00:00+03:00",
+                }]}
             data = json.dumps(response).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -70,7 +76,13 @@ def main():
 
     subprocess.run, subprocess.Popen = safe_run, launch
     try:
-        return clicks.main()
+        result = clicks.main()
+        if os.environ.get("OTP_TRAY_QA_SHIFTS") == "1":
+            saved = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
+            assert saved["shift_request_inbox"]["qa-local"]["count"] == 1, "Входящая заявка не получена сборкой"
+            assert not saved.get("shift_request_toasts"), "Уведомление не передано готовому значку"
+            print("Входящая заявка получена EXE, счётчик равен 1, уведомление передано готовому значку.")
+        return result
     finally:
         for child in children:
             if child.poll() is None:

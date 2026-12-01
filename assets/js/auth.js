@@ -299,6 +299,25 @@
       return rpc("otp_profile_get", { p_token: tok("admin"), p_slug: "__data" })
         .catch(function () { return { ok: false, error: "net" }; });
     },
+    shiftOptions: function (month, slug) {
+      return rpc("otp_shift_options", { p_token: tok(slug) || tok("admin"), p_month: month });
+    },
+    shiftList: function (slug, month) {
+      return rpc("otp_shift_requests_list", { p_token: tok(slug) || tok("admin"), p_month: month || null });
+    },
+    shiftCreate: function (slug, data) {
+      return rpc("otp_shift_request_create", { p_token: tok(slug) || tok("admin"), p_kind: data.kind,
+        p_date: data.date, p_recipient: data.recipient, p_target_date: data.targetDate || null, p_note: data.note || null,
+        p_expected: data.expected || null });
+    },
+    shiftRespond: function (slug, id, accept, reason) {
+      return rpc("otp_shift_request_respond", { p_token: tok(slug) || tok("admin"), p_id: id,
+        p_accept: !!accept, p_reason: reason || null });
+    },
+    shiftDecide: function (id, approve, reason) {
+      return rpc("otp_shift_request_decide", { p_token: tok("admin"), p_id: id,
+        p_approve: !!approve, p_reason: reason || null });
+    },
   };
   window.OTP_AUTH = API;
 })();
