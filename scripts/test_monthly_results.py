@@ -7,7 +7,7 @@ import zipfile
 from decimal import Decimal
 from pathlib import Path
 
-from monthly_results import KEYS, NS, calculate, export_docx, export_xlsx, item_text, xml
+from monthly_results import KEYS, NS, calculate, export_docx, export_xlsx, item_text, xml, packed as xml_bytes
 from publish_monthly_results import DEFAULT_TEMPLATES, project
 from public_cloud_config import public_cloud, public_payload
 
@@ -22,6 +22,35 @@ def fixture():
 
 
 class CalculationTest(unittest.TestCase):
+    def test_unified_weekends_ignore_legacy_day_rate(self):
+        d = fixture(); d["rulesVersion"] = 2
+        p = d["people"][0]; p.update(weekend_count=3, day_rate=3000, night_count=50, day_count=50)
+        result = calculate(p, d)
+        self.assertEqual(result["weekend"], 12000)
+        self.assertEqual(result["total"], 17100)
+        p["weekend_override"] = 0
+        self.assertEqual(calculate(p, d)["weekend"], 0)
+        p["weekend_override"] = Decimal("123.45")
+        self.assertEqual(calculate(p, d)["weekend"], Decimal("123.45"))
+
+    def test_unified_count_required_and_bounded(self):
+        d = fixture(); d["rulesVersion"] = 2
+        for invalid in (None, -1, Decimal("1.5"), 63):
+            d["people"][0]["weekend_count"] = invalid
+            with self.assertRaisesRegex(ValueError, "количество выходных"):
+                calculate(d["people"][0], d)
+
+    def test_projection_unifies_weekends_and_ignores_excluded_tasks(self):
+        d = fixture(); d["rulesVersion"] = 2
+        d["people"][0].update(weekend_count=2, weekend_reason="Выходы за ноябрь")
+        d["items"][0]["included"] = False
+        base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
+        row = project(base, d)["employees"]["example"]["history"][0]
+        self.assertEqual(row["bonus"], 13000)
+        self.assertEqual(len(row["money"]), 3)
+        self.assertEqual(row["money"][0], {"amount": 8000, "text": "Выходы за ноябрь"})
+        self.assertEqual(sum(x["amount"] for x in row["money"]), row["bonus"])
+
     def test_only_public_connection_fields_reach_profiles(self):
         config = {"provider": "supabase", "url": "https://example.test", "key": "public-test", "agentSecret": "private-test", "extraSecret": "private-test"}
         self.assertEqual(set(public_cloud(config)), {"provider", "url", "key"})
@@ -122,6 +151,24 @@ class CalculationTest(unittest.TestCase):
 
 
 class TemplateTest(unittest.TestCase):
+    def test_unified_weekends_keep_october_columns_and_totals(self):
+        d = fixture(); d["rulesVersion"] = 2
+        p = d["people"][0]; p.update(weekend_count=3, weekend_night_count=1, weekend_reason="Выходные за ноябрь", day_rate=3000)
+        for override in (None, Decimal("123.45"), Decimal("-10.01")):
+            p["weekend_override"] = override
+            content = export_xlsx(self.xlsx, d)
+            with zipfile.ZipFile(self.xlsx) as original, zipfile.ZipFile(io.BytesIO(content)) as output:
+                before = xml(original.read("xl/worksheets/sheet116.xml")); after = xml(output.read("xl/worksheets/sheet116.xml"))
+                for index in (1, 2):
+                    self.assertEqual(list(before.findall("s:sheetData/s:row", NS))[index-1].attrib, list(after.findall("s:sheetData/s:row", NS))[index-1].attrib)
+                    self.assertEqual([xml_bytes(c) for c in before.findall(f"s:sheetData/s:row[@r='{index}']/s:c", NS)], [xml_bytes(c) for c in after.findall(f"s:sheetData/s:row[@r='{index}']/s:c", NS)])
+                value = lambda col: Decimal(after.find(f"s:sheetData/s:row[@r='3']/s:c[@r='{col}3']/s:v", NS).text)
+                self.assertEqual(value("C"), 1); self.assertEqual(value("E"), 2)
+                result = calculate(p, d)
+                self.assertEqual(value("D") + value("F"), result["weekend"])
+                self.assertEqual(value("M"), result["total"])
+                self.assertEqual(original.read("xl/styles.xml"), output.read("xl/styles.xml"))
+
     @classmethod
     def setUpClass(cls):
         cls.xlsx = next(DEFAULT_TEMPLATES.glob("Ежемесячные*.xlsx"), None)

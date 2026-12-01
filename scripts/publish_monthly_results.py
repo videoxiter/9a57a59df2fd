@@ -53,8 +53,8 @@ def project(base: dict, draft: dict) -> dict:
         row["kpi"] = {key: row[key] for key in KEYS}
         row["avg"] = float(result["avg"]) if person["mode"] == "auto" else None
         row["money"] = []
-        for key, title in (("night", "Выходные ночные смены"), ("day", "Выходные дневные смены"),
-                           ("kpi", "Выполнение KPI месяца"), ("sla", "Выполнение SLA командой")):
+        shift_rows = (("weekend", "Выходные смены (" + str(person.get("weekend_count", 0)) + ")"),) if draft.get("rulesVersion", 1) == 2 else (("night", "Выходные ночные смены"), ("day", "Выходные дневные смены"))
+        for key, title in (*shift_rows, ("kpi", "Выполнение KPI месяца"), ("sla", "Выполнение SLA командой")):
             if key == "kpi" and result["percent"] is not None:
                 title += f" ({result['percent']}%)"
             if key == "sla":
