@@ -2,11 +2,14 @@
 import copy
 import io
 import json
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import publish_confluence_schedule
 import publish_schedule
+import fetch_confluence
 from schedule_lines import published_lines, weekly_lines
 
 
@@ -55,6 +58,16 @@ class ScheduleLinesTest(unittest.TestCase):
         self.assertEqual(labels[0], "01.12–04.12")
         self.assertEqual(dict(rows)["L2.2"][0], ["Первый <тест> (1)", "Второй (2, 3, 4)"])
 
+    def test_confluence_import_keeps_regular_l12_third_shift_and_night(self):
+        self.cell["__assignments"]["1"].update({"L1.2": ["one"], "L1.2 (3-я смена)": ["two"], "ночной": ["one"]})
+        _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
+        client = unittest.mock.Mock()
+        parsed = fetch_confluence.parse_month(client, body, "2026-12")
+        self.assertIn("Первый <тест>", parsed["lines"]["L1.2"]["weeks"][0][0])
+        self.assertIn("Второй", parsed["lines"]["L1.2 (3-я смена)"]["weeks"][0][0])
+        self.assertIn("Первый <тест>", parsed["lines"]["ночной"]["weeks"][0][0])
+        self.assertEqual(len(parsed["lines"]), 10)
+
     def test_tania_is_included_in_published_week_summary(self):
         self.cell["one"] = {str(day): "Т" for day in range(1, 5)}
         self.cell["two"] = {str(day): "В" for day in range(1, 5)}
@@ -86,6 +99,7 @@ class ScheduleLinesTest(unittest.TestCase):
             patch.object(publish_schedule, "rpc", return_value=schedule),
             patch.object(publish_schedule, "load_data", return_value=("", payload)),
             patch.object(publish_schedule, "save_data") as save,
+            patch.object(publish_schedule, "write_public_schedule") as snapshot,
             patch.object(publish_schedule.subprocess, "run"),
             patch("builtins.open", return_value=io.StringIO(json.dumps({"legend": {}}))),
             patch("sys.argv", ["publish_schedule.py", "--month", "2026-12", "--no-push"]),
@@ -93,6 +107,22 @@ class ScheduleLinesTest(unittest.TestCase):
             self.assertEqual(publish_schedule.main(), 0)
         lines = save.call_args.args[1]["schedule"]["months"]["2026-12"]["lines"]
         self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
+        self.assertEqual(snapshot.call_args.args[0], save.call_args.args[1])
+        self.assertEqual(snapshot.call_args.args[1], "2026-12")
+
+    def test_public_snapshot_preserves_history_and_has_no_profile_fields(self):
+        data = {"schedule": {"generated": "2026-12-01", "months": {
+            "2026-11": {"shifts": {}}, "2026-12": {"shifts": {"Первый <тест>": {}},
+                "lines": published_lines("2026-12", self.cell, self.employees)}}},
+                "employees": self.employees, "income": {"private": True}, "meta": {"cloud": {"agentSecret": "test"}}}
+        with tempfile.TemporaryDirectory(prefix=".qa-public-lines-", dir=publish_schedule.ROOT) as temp:
+            with patch.object(publish_schedule, "ROOT", temp):
+                publish_schedule.write_public_schedule(data, "2026-12")
+            snapshot = json.loads((Path(temp)/"assets/data/schedule.json").read_text(encoding="utf-8"))
+            self.assertEqual(snapshot["schedule"], data["schedule"])
+            self.assertEqual(snapshot["team"], [{"fio": "Первый <тест>", "id": "one"}])
+            self.assertEqual(set(snapshot), {"generated", "team", "schedule"})
+            self.assertNotIn("agentSecret", json.dumps(snapshot))
 
 
 if __name__ == "__main__":
