@@ -44,6 +44,8 @@ assert.equal(C.unifyDraft(oldDraft, scheduleData).people[0].weekend_override, 70
 const legacyHead = { ...oldDraft, people: [{ id: "admin", name: "Изменённое ФИО", night_count: 0, day_count: 0 }] };
 const headData = { schedule: { months: { "2026-11": { shifts: { "ФИО руководителя": { 1: { sym: "II" } } } } } } };
 assert.equal(C.unifyDraft(legacyHead, headData, [{ id: "head-page", staffSlug: "admin", scheduleName: "ФИО руководителя" }]).people[0].weekend_count, 1, "Старая строка admin получает стабильное ФИО из roster");
+const split = C.calculation({ id: "one", mode: "none", weekend_count: 2, weekend_night_count: 1, weekend_override: -0.03, kpi_override: 1 }, { ...unified, items: [] });
+assert.equal(split.night, -0.02); assert.equal(split.day, -0.01); assert.equal(split.weekend, -0.03); assert.equal(split.total, 0.97);
 const roster = C.makeRoster([{ id: "head-page", slug: "head-page", fullName: "Тестов Тест Тестович", role: "Руководитель отдела", status: "active" }], [{ slug: "admin", fio: "Руководитель", login: "head@example.test", active: true }]);
 assert.equal(roster.length, 1); assert.equal(roster[0].id, "head-page"); assert.equal(roster[0].mode, "manual"); assert.equal(roster[0].login, "head@example.test");
 assert.equal(C.itemText({ amount: 200, textEdited: true, text: "+100 - Исправлено" }), "+200 - Исправлено");
