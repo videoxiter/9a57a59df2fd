@@ -199,10 +199,12 @@ def parse_month(client: Client, html: str, iso: str):
             week_labels = [c["t"] for c in tb[0][1:]]
             for r in tb:
                 line = (r[0]["t"] if r else "").strip()
-                if not re.match(r"^L\d", line):
+                if not re.match(r"^L\d", line) and line.casefold() != "ночной":
                     continue
                 m = re.match(r"(L[\d.]+)\s*\((.*?)\)?$", line)
                 lid, lname = (m.group(1), m.group(2)) if m else (line, line)
+                if lid == "L1.2" and re.search(r"3\s*[-–]?\s*я\s+смена", lname, re.I):
+                    lid = "L1.2 (3-я смена)"
                 weeks = []
                 for c in r[1:]:
                     # в ячейке может быть НЕСКОЛЬКО человек (например, «Сафронов В.А. · Завьялов М.В.»)

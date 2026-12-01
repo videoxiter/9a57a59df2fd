@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import publish_confluence_schedule
 import publish_schedule
+import fetch_confluence
 from schedule_lines import published_lines, weekly_lines
 
 
@@ -54,6 +55,16 @@ class ScheduleLinesTest(unittest.TestCase):
         labels, rows = weekly_lines("2026-12", self.cell, self.employees)
         self.assertEqual(labels[0], "01.12–04.12")
         self.assertEqual(dict(rows)["L2.2"][0], ["Первый <тест> (1)", "Второй (2, 3, 4)"])
+
+    def test_confluence_import_keeps_regular_l12_third_shift_and_night(self):
+        self.cell["__assignments"]["1"].update({"L1.2": ["one"], "L1.2 (3-я смена)": ["two"], "ночной": ["one"]})
+        _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
+        client = unittest.mock.Mock()
+        parsed = fetch_confluence.parse_month(client, body, "2026-12")
+        self.assertIn("Первый <тест>", parsed["lines"]["L1.2"]["weeks"][0][0])
+        self.assertIn("Второй", parsed["lines"]["L1.2 (3-я смена)"]["weeks"][0][0])
+        self.assertIn("Первый <тест>", parsed["lines"]["ночной"]["weeks"][0][0])
+        self.assertEqual(len(parsed["lines"]), 10)
 
     def test_tania_is_included_in_published_week_summary(self):
         self.cell["one"] = {str(day): "Т" for day in range(1, 5)}
