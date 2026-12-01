@@ -4,7 +4,7 @@ import html
 import re
 from datetime import date
 
-from schedule_lines import weekly_lines
+from schedule_lines import weekly_lines, line_coverage_issues, coverage_message
 from confluence_absences import build_absences
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
@@ -133,6 +133,10 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     header = '<tr><th style="text-align: center;">ФИО</th>' + ''.join(date_header(day) for day in range(1,total_days+1)) + '</tr>'
     body += table_open(1,85.2632) + '<tbody>' + header + ''.join(calendar_rows) + '</tbody></table>'
     if '__assignments' in cell:
+        issues = line_coverage_issues(month, cell, employees)
+        if issues:
+            body += '<h3>Замечания по линиям</h3><ul>' + ''.join(
+                '<li>' + html.escape(coverage_message(month, issue)) + '</li>' for issue in issues) + '</ul>'
         labels, lines = weekly_lines(month,cell,employees)
         line_header = '<tr><th></th>' + ''.join('<th class="highlight-red" data-highlight-colour="red" style="text-align: center;">' + html.escape(label) + '</th>' for label in labels) + '</tr>'
         line_rows = []

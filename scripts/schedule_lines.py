@@ -4,6 +4,72 @@ from collections import OrderedDict
 from datetime import date
 
 LINE_NAMES = ("L0", "L1.1", "L1.2", "L2.2", "L2.1", "L2.3", "L2.4", "L3", "ночной", "L1.2 (3-я смена)")
+DEFAULT_NEEDS = dict(zip(LINE_NAMES, (1, 3, 0, 1, 2, 1, 1, 0, 1, 1)))
+WORKING = {"1", "2", "3", "Т", "Ср", "Д", "Я"}
+
+
+def line_days(month, cell):
+    """Будничные линии; выходные смены I/II/III сюда не входят."""
+    year, number = map(int, month.split("-"))
+    assignments = cell.get("__assignments") or {}
+    return [day for day in range(1, calendar.monthrange(year, number)[1] + 1)
+            if date(year, number, day).weekday() < 5
+            and (any(isinstance(row, dict) and row.get(str(day)) in WORKING
+                     for key, row in cell.items() if not key.startswith("__"))
+                 or any((assignments.get(str(day)) or {}).values()))]
+
+
+def line_need(month, cell, day, line):
+    year, number = map(int, month.split("-"))
+    week = (day - 1 + date(year, number, 1).weekday()) // 7 + 1
+    rules = cell.get("__lines") or {}
+    for scope in (f"date:{month}-{day:02d}", f"week:{week}", str(week), "all"):
+        value = (rules.get(scope) or {}).get(line)
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            value = value.get("need")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return max(0, int(value))
+        return DEFAULT_NEEDS[line]
+    return DEFAULT_NEEDS[line]
+
+
+def line_coverage_issues(month, cell, employees):
+    """Замечания к сохранённым назначениям, без исправления ручных исключений."""
+    if "__assignments" not in cell:
+        return []
+    by_key = {str(e[key]): e for e in employees for key in ("id", "slug") if e.get(key)}
+    issues = []
+    for day in line_days(month, cell):
+        lines = (cell.get("__assignments") or {}).get(str(day)) or {}
+        for line in LINE_NAMES:
+            people, unknown, unavailable = {}, set(), set()
+            for key in lines.get(line, []):
+                employee = by_key.get(str(key))
+                if employee is None:
+                    unknown.add(str(key))
+                    continue
+                name = employee.get("fullName") or employee.get("fio") or str(key)
+                row = cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
+                if row.get(str(day)) in WORKING:
+                    people[str(employee.get("id") or employee["slug"])] = name
+                else:
+                    unavailable.add(name)
+            need = line_need(month, cell, day, line)
+            if len(people) < need or unknown or unavailable:
+                issues.append(dict(day=day, line=line, have=len(people), need=need,
+                                   names=sorted(people.values()), unknown=sorted(unknown), unavailable=sorted(unavailable)))
+    return issues
+
+
+def coverage_message(month, issue):
+    value = f"{issue['day']:02d}.{month[5:]}: {issue['line']} — {issue['have']} из {issue['need']}"
+    if issue["unknown"]:
+        value += "; неизвестные сотрудники: " + ", ".join(issue["unknown"])
+    if issue["unavailable"]:
+        value += "; без рабочей смены: " + ", ".join(issue["unavailable"])
+    return value
 
 
 def assignment_names(cell, employees):

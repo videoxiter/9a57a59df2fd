@@ -18,6 +18,8 @@ import urllib.request
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from schedule_lines import (LINE_NAMES, assignment_names, line_days, line_need,
+                            line_coverage_issues, coverage_message)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "assets", "js", "data.js")
@@ -169,6 +171,34 @@ def main():
         if kind:
             ws2.cell(row=r2, column=1).fill = PatternFill("solid", fgColor=COLORS.get(kind, "FFFFFF"))
         r2 += 1
+
+    if "__assignments" in cell:
+        ws3 = wb.create_sheet("Линии")
+        ws3.append(["Дата", "Линия", "Сотрудники", "Норма", "Проверка"])
+        names = assignment_names(cell, payload.get("employees", []))
+        issues = {(issue["day"], issue["line"]): issue
+                  for issue in line_coverage_issues(args.month, cell, payload.get("employees", []))}
+        checked_days = set(line_days(args.month, cell))
+        display_days = checked_days | {day for day in days if any(names.get(str(day), {}).values())}
+        for day in sorted(display_days):
+            for line in LINE_NAMES:
+                if day not in checked_days and not names.get(str(day), {}).get(line):
+                    continue
+                issue = issues.get((day, line))
+                ws3.append([f"{day:02d}.{mon}.{year}", line,
+                            ", ".join(names.get(str(day), {}).get(line, [])) or "—",
+                            line_need(args.month, cell, day, line) if day in checked_days else None,
+                            coverage_message(args.month, issue) if issue else
+                            ("Норма выполнена" if day in checked_days else "Ручное назначение")])
+                if issue:
+                    for item in ws3[ws3.max_row]:
+                        item.fill = PatternFill("solid", fgColor="FBDCDC")
+        for letter, width in (("A", 14), ("B", 24), ("C", 80), ("D", 10), ("E", 80)):
+            ws3.column_dimensions[letter].width = width
+        for item in ws3[1]:
+            item.font = Font(bold=True)
+        ws3.freeze_panes = "C2"
+        ws3.auto_filter.ref = ws3.dimensions
 
     os.makedirs(OUT_DIR, exist_ok=True)
     out = os.path.join(OUT_DIR, f"grafik-{args.month}.xlsx")
