@@ -52,6 +52,19 @@ def save_data(head, payload):
         f.write(head + MARK + json.dumps(payload, ensure_ascii=False, indent=2) + ";\n")
 
 
+def write_public_schedule(payload, month):
+    """Обновляет тот же снимок графика, который читают интеграции с Pages."""
+    schedule = payload["schedule"]
+    shifts = schedule["months"][month]["shifts"]
+    team = [{"fio": e["fullName"], "id": e["id"]} for e in payload.get("employees", [])
+            if e.get("status") != "left" and e.get("fullName") in shifts]
+    out = os.path.join(ROOT, "assets", "data", "schedule.json")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as file:
+        json.dump({"generated": schedule.get("generated"), "team": team, "schedule": schedule},
+                  file, ensure_ascii=False)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--month", required=True)
@@ -117,7 +130,10 @@ def main():
 
     if "__assignments" in (sch.get("cell") or {}):
         month["lines"] = published_lines(args.month, sch["cell"], payload.get("employees") or [])
+    if sch.get("updated_at"):
+        payload["schedule"]["generated"] = sch["updated_at"]
     save_data(head, payload)
+    write_public_schedule(payload, args.month)
     report("pages", 40, "Создание страниц сайта")
     for script in ("generate_pages.py", "generate_dashboard.py"):
         print("→", script)

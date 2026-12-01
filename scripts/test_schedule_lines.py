@@ -2,6 +2,8 @@
 import copy
 import io
 import json
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -97,6 +99,7 @@ class ScheduleLinesTest(unittest.TestCase):
             patch.object(publish_schedule, "rpc", return_value=schedule),
             patch.object(publish_schedule, "load_data", return_value=("", payload)),
             patch.object(publish_schedule, "save_data") as save,
+            patch.object(publish_schedule, "write_public_schedule") as snapshot,
             patch.object(publish_schedule.subprocess, "run"),
             patch("builtins.open", return_value=io.StringIO(json.dumps({"legend": {}}))),
             patch("sys.argv", ["publish_schedule.py", "--month", "2026-12", "--no-push"]),
@@ -104,6 +107,22 @@ class ScheduleLinesTest(unittest.TestCase):
             self.assertEqual(publish_schedule.main(), 0)
         lines = save.call_args.args[1]["schedule"]["months"]["2026-12"]["lines"]
         self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
+        self.assertEqual(snapshot.call_args.args[0], save.call_args.args[1])
+        self.assertEqual(snapshot.call_args.args[1], "2026-12")
+
+    def test_public_snapshot_preserves_history_and_has_no_profile_fields(self):
+        data = {"schedule": {"generated": "2026-12-01", "months": {
+            "2026-11": {"shifts": {}}, "2026-12": {"shifts": {"Первый <тест>": {}},
+                "lines": published_lines("2026-12", self.cell, self.employees)}}},
+                "employees": self.employees, "income": {"private": True}, "meta": {"cloud": {"agentSecret": "test"}}}
+        with tempfile.TemporaryDirectory(prefix=".qa-public-lines-", dir=publish_schedule.ROOT) as temp:
+            with patch.object(publish_schedule, "ROOT", temp):
+                publish_schedule.write_public_schedule(data, "2026-12")
+            snapshot = json.loads((Path(temp)/"assets/data/schedule.json").read_text(encoding="utf-8"))
+            self.assertEqual(snapshot["schedule"], data["schedule"])
+            self.assertEqual(snapshot["team"], [{"fio": "Первый <тест>", "id": "one"}])
+            self.assertEqual(set(snapshot), {"generated", "team", "schedule"})
+            self.assertNotIn("agentSecret", json.dumps(snapshot))
 
 
 if __name__ == "__main__":
