@@ -25,6 +25,9 @@ jobs:
       - name: Автосборка графика и пожелания
         run: node scripts/test-schedule-editor.js
 
+      - name: Оперативная доска и исключение руководителя
+        run: node scripts/test-now-board.js
+
       - name: Импорт Jira и расчёты итогов месяца
         run: |
           node scripts/test-monthly-results.js

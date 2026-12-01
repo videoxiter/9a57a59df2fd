@@ -3363,7 +3363,10 @@ function robotMenuHtml() {
           : ((D.schedule && D.schedule.people && D.schedule.people.length)
             ? D.schedule.people.map((p) => ({ id: p.slug, slug: p.slug, fullName: p.fio }))
             : ((D.employees || []).slice()));
-        const list = src.filter((e) => e.status !== "left").map((e) => {
+        // Руководитель ОТП не участвует в оперативном контроле смен.
+        const list = src.filter((e) => e.status !== "left"
+          && e.id !== "cb3d9562760a" && e.slug !== "cb3d9562760a"
+          && e.fullName !== "Яковлев Евгений Евгеньевич").map((e) => {
           const slug = e.slug || e.id;
           const events = byEmp.get(slug) || byEmp.get(e.fullName);
           const st = events ? stateOf(events, leaveByEmp.get(`${events[0].empSlug}|${day}`)) : { kind: "idle", label: "не начинал", icon: "ph-moon", since: null, sec: 0 };

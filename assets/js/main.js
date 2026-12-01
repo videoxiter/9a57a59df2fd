@@ -880,7 +880,10 @@
       }
       return null;
     };
-    const list = D.employees.filter((e) => e.status !== "left")
+    // Руководитель ОТП не участвует в оперативном контроле смен.
+    const list = D.employees.filter((e) => e.status !== "left"
+      && e.id !== "cb3d9562760a" && e.slug !== "cb3d9562760a"
+      && e.fullName !== "Яковлев Евгений Евгеньевич")
       .map((e) => {
         const events = byEmp.get(e.slug) || [];
         const st = events.length ? stateOf(events) : { kind: "idle", label: "не начинал", icon: "ph-moon", since: null, sec: 0 };
@@ -893,7 +896,9 @@
       .sort((a, b) => order[a.st.kind] - order[b.st.kind] || String(a.emp.fullName).localeCompare(String(b.emp.fullName), "ru"));
     // кто сейчас отсутствует (последнее событие — начало отсутствия)
     const absNow = [];
+    const monitoredKeys = new Set(list.flatMap(({ emp }) => [emp.id, emp.slug, emp.fullName].filter(Boolean)));
     for (const [emp, evs] of byEmp.entries()) {
+      if (!monitoredKeys.has(emp)) continue;
       const last = evs[evs.length - 1];
       if (last && last.type === "absence_start") absNow.push({ emp, slug: last.empSlug, reason: last.reason || "", at: last.at });
     }

@@ -81,5 +81,67 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
     assert.ok(re.test(mainSource), "в main.js нет: " + name);
   }
 
-  console.log("now board checks passed:", must.length, "признаков доски, stApi и stIsoDate");
+  /* Руководитель исключён из списка, счётчиков и всех предупреждений,
+     включая отсутствие, которое раньше строилось напрямую из событий. */
+  const boss = { id: "cb3d9562760a", slug: "cb3d9562760a", fullName: "Яковлев Евгений Евгеньевич", status: "active", canManage: true };
+  const chief = { id: "frolov", slug: "chief-page", fullName: "Фролов Павел Александрович", status: "active", canManage: true };
+  const worker = { id: "worker", slug: "worker-page", fullName: "Сотрудник Тестовый", status: "active" };
+  const now = Date.parse("2026-12-01T10:00:00Z");
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const element = () => ({ dataset: {}, innerHTML: "", querySelector: () => null, querySelectorAll: () => [] });
+  const chiefEvent = { empSlug: chief.slug, empName: chief.fullName, type: "shift_start", at: "2026-12-01T06:00:00Z" };
+  const bossEvent = (type) => ({ empSlug: boss.slug, empName: boss.fullName, type, at: "2026-12-01T07:00:00Z", slot: "absence" });
+  for (const types of [[], ["shift_start"], ["shift_start", "break_start"], ["shift_start", "absence_start"], ["shift_start", "shift_stop"]]) {
+    const box = element(), side = element(), status = element();
+    const context = {
+      D: { employees: [boss, chief, worker], hrRules: { cloud: { url: "https://example.invalid" } },
+        schedule: { months: { "2026-12": { shifts: Object.fromEntries([boss, chief, worker].map((e) => [e.fullName,
+          { "1": { kind: "shift", time: "09:00–18:00" } }])) } } } },
+      window: { OTP_AUTH: { token: () => "test", staffList: async () => [],
+        api: async (_role, path) => path.startsWith("otp_time_events") ? [chiefEvent, ...types.map(bossEvent)] : [] } },
+      $: (selector) => ({ "#now-board": box, "#home-side": side, "#op-board-status": status }[selector]),
+      document: { hidden: false, querySelectorAll: () => [] },
+      mskClock: () => new Clock(now + 3 * 3600000), nowSync: () => "", nowSyncSet: () => {},
+      nowFilter: null, nowSearch: "", SITE_ROOT: "/", DASH_BASE: "/", linesOf: () => [],
+      setInterval: () => {}, Date: Clock,
+    };
+    vm.createContext(context);
+    vm.runInContext(mainSource.slice(mainSource.indexOf("  async function renderNowBoard()"),
+      mainSource.indexOf("  /* Шапка оперативной главной")), context);
+    await context.renderNowBoard();
+    await new Promise(setImmediate);
+    assert.equal(context.window.__nowList.length, 2);
+    assert.equal(context.window.__nowList.find((row) => row.emp.id === chief.id).st.kind, "work");
+    assert.doesNotMatch(box.innerHTML, /Яковлев/);
+    assert.doesNotMatch(side.innerHTML, /Яковлев/);
+    assert.match(box.innerHTML, /Все <b>2<\/b>/);
+    assert.match(box.innerHTML, /Не начали <b>1<\/b>/);
+    assert.match(side.innerHTML, /Не вышли к смене: Сотрудник Т\./);
+  }
+
+  /* Личная доска: проверяем все три источника списка сотрудников. */
+  for (const source of ["staff", "schedule", "employees"]) {
+    const box = element(), host = { closest: () => ({ appendChild: () => {} }) };
+    const people = [boss, chief, worker];
+    const context = {
+      D: { employees: people, schedule: source === "schedule" ? { people: people.map((e) => ({ slug: e.id, fio: e.fullName })) } : {} },
+      window: { OTP_AUTH: { staffList: async () => source === "staff"
+        ? people.map((e) => ({ slug: e === boss ? "admin" : e.id, fio: e.fullName })) : [] } },
+      document: { getElementById: (id) => id === "st-actions" ? host : null, createElement: () => box },
+      stIsoDate: () => "2026-12-01", stHm: () => "13:00", stHms: () => "00:00:00",
+      stApi: async () => [], stLeaveWins: () => new Map(), setInterval: () => {}, Date: Clock,
+    };
+    vm.createContext(context);
+    vm.runInContext(extract("  function initNowBoard()", "  function initStartReport()"), context);
+    context.initNowBoard();
+    await new Promise(setImmediate);
+    assert.doesNotMatch(box.innerHTML, /Яковлев/);
+    assert.match(box.innerHTML, /Фролов Павел Александрович/);
+    assert.match(box.innerHTML, /<b>2<\/b> не начинали/);
+  }
+
+  console.log("Проверки доски пройдены: таблица, сессии, Москва, исключение руководителя в 5 состояниях и 3 источниках.");
 })().catch((e) => { console.error(e); process.exit(1); });
