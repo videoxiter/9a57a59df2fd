@@ -19,6 +19,9 @@ for (const name of fs.readdirSync(path.join(dataRoot, "dist/profiles"))) {
 }
 const pages = execFileSync("git", ["ls-files", "-z", "team/**/index.html", "1bceb335668c/index.html", "1bceb335668c/**/index.html"],
   { encoding: "utf8" }).split("\0").filter(file => file && (!process.env.OTP_QA_FILTER || file.includes(process.env.OTP_QA_FILTER)));
+if (process.env.OTP_QA_BONUS_PRESENTATION) {
+  for (let i = pages.length - 1; i >= 0; i--) if (!["team/3def188ccc72/index.html", "team/3def188ccc72/stats/index.html"].includes(pages[i])) pages.splice(i, 1);
+}
 const auth = `
   const sourcesEnabled = ${process.env.OTP_QA_SOURCES === "1"};
   const publicationEnabled = ${process.env.OTP_QA_PUBLICATION === "1"};
@@ -85,7 +88,17 @@ async function run() {
       }
       if (name === "__qa/payload") {
         const slug = new URL(route.request().frame().url()).pathname.split("/")[2];
-        return route.fulfill({ json: profiles.get(slug) || dashboard });
+        const fixture = structuredClone(profiles.get(slug) || dashboard);
+        if (process.env.OTP_QA_BONUS_PRESENTATION && fixture.employee) {
+          const current = fixture.employee.history.at(-1);
+          current.bonus = process.env.OTP_QA_BONUS_PRESENTATION === "zero" ? 0 : 18250;
+          current.money = process.env.OTP_QA_BONUS_PRESENTATION === "zero" ? [{ amount: 0, text: "Выполнение KPI месяца (154%)" }, { amount: "0", text: "Выполнение SLA командой (75.7%)" }] : [
+            { amount: 12000, text: "Выходные смены (3)" }, { amount: 5000, text: "Выполнение KPI месяца (154%)" },
+            { amount: 0, text: "Выполнение SLA командой (75.7%)" }, { amount: -250, text: "Корректировка КПИ: 95%" },
+            { amount: 1500, text: "Выполнение SLA командой (95%)" },
+          ];
+        }
+        return route.fulfill({ json: fixture });
       }
       if (name === "assets/js/auth.js") return route.fulfill({ contentType: "text/javascript", body: auth });
       const file = path.resolve(name);
@@ -112,6 +125,21 @@ async function run() {
           return root ? root.children.length > 0 : !!window.otp && !!window.OTP_DATA;
         }, undefined, { timeout: 8000 }).catch(() => issues.push({ ...current, error: "Содержимое не загрузилось" }));
         await page.waitForTimeout(120);
+        if (process.env.OTP_QA_BONUS_PRESENTATION) {
+          const block = page.locator(current.file.endsWith("/stats/index.html") ? "#detail-money" : "#bonus-items");
+          const text = await block.textContent();
+          if (process.env.OTP_QA_BONUS_PRESENTATION === "zero") {
+            assert.equal(await block.locator(".bonus-item").count(), 0);
+            assert.match(text, /Начислений за месяц нет/);
+          } else {
+            assert.equal(await block.locator(".bonus-item").count(), 4);
+            assert.ok(!text.includes("154%") && !text.includes("75.7%") && !text.includes("95%Корректировка"));
+            assert.match(text, /Выполнение KPI месяца/);
+            assert.match(text, /Выполнение SLA командой \(95%\)/);
+            assert.ok(!(await block.locator(".bonus-item .d").allTextContents()).some(label => /(?:KPI|КПИ).*%/iu.test(label)));
+            assert.match(text, /-250/);
+          }
+        }
         if (process.env.OTP_QA_MONTHLY_PROFILE === "1" && current.file === "team/3def188ccc72/index.html") {
           assert.match(await page.locator("#plan-grid").textContent(), /Проверить личный план/);
           assert.match(await page.locator("#growth-list").textContent(), /Проверить личную зону роста/);

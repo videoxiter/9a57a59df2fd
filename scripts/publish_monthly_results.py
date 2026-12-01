@@ -55,8 +55,6 @@ def project(base: dict, draft: dict) -> dict:
         row["money"] = []
         shift_rows = (("weekend", "Выходные смены (" + str(person.get("weekend_count", 0)) + ")"),) if draft.get("rulesVersion", 1) == 2 else (("night", "Выходные ночные смены"), ("day", "Выходные дневные смены"))
         for key, title in (*shift_rows, ("kpi", "Выполнение KPI месяца"), ("sla", "Выполнение SLA командой")):
-            if key == "kpi" and result["percent"] is not None:
-                title += f" ({result['percent']}%)"
             if key == "sla":
                 title += f" ({draft['sla']}%)"
             row["money"].append({"amount": float(result[key]), "text": html.escape(person.get(key + "_reason") or title)})
@@ -64,6 +62,7 @@ def project(base: dict, draft: dict) -> dict:
             if item.get("employee") == person["id"] and item.get("included") is not False:
                 reason = re.sub(r"^[+-]?[\d.]+\s*-\s*", "", item_text(item))
                 row["money"].append({"amount": float(numeric(item["amount"])), "text": html.escape(reason)})
+        row["money"] = [item for item in row["money"] if item["amount"] != 0]
         row["positives"] = [{"text": text} for text in lines(person.get("positives"))]
         row["negatives"] = [{"text": text, "value": 0} for text in lines(person.get("negatives"))]
         row["strengths"] = [[text, "Отмечено руководителем за месяц"] for text in lines(person.get("positives"))]

@@ -237,7 +237,9 @@ function robotMenuHtml() {
 
   // Строки бонусов + «Прочее», если сумма детализации не сходится с итогом месяца
   function moneyRows(cur) {
-    const items = ((cur && cur.money) || []).slice();
+    const items = ((cur && cur.money) || []).filter((b) => Number.isFinite(Number(b.amount)) && Number(b.amount) !== 0).map((b) => ({
+      ...b, amount: Number(b.amount), text: String(b.text || "").replace(/((?:KPI|КПИ)(?:\s+месяца)?)\s*(?:\(\s*[+-]?\d+(?:[.,]\d+)?\s*%\s*\)|(?::|—|-)?\s*[+-]?\d+(?:[.,]\d+)?\s*%)/giu, "$1"),
+    }));
     const sum = items.reduce((s, b) => s + (b.amount || 0), 0);
     const total = cur && cur.bonus;
     if (total != null && Math.abs(total - sum) >= 1) {
@@ -3851,7 +3853,7 @@ function robotMenuHtml() {
     const it = document.getElementById("bonus-items");
     if (it) it.innerHTML = money.length
       ? money.map((b) => `<div class="bonus-item"><span class="amt">${b.amount > 0 ? "+" : ""}${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("")
-      : `<p class="muted">Детализация бонуса за ${cur.month} — в процессе разработки.</p>`;
+      : `<p class="muted">${cur.bonus === 0 ? "Начислений за месяц нет." : `Детализация бонуса за ${cur.month} — в процессе разработки.`}</p>`;
 
     const sl = document.getElementById("strengths-list");
     if (sl) sl.innerHTML = (cur.strengths || []).length
@@ -4121,7 +4123,7 @@ function robotMenuHtml() {
       const dm = document.getElementById("detail-money");
       if (dm) dm.innerHTML = moneyRows(cur).length
       ? moneyRows(cur).map((b) => `<div class="bonus-item"><span class="amt">${b.amount > 0 ? "+" : ""}${otp.fmt(b.amount)} ₽</span><div><div class="d">${b.text}</div>${tickets(b.text).length ? `<div class="v">${tLinks(b.text)}</div>` : ""}</div></div>`).join("") + `<div class="dm-total">Итого: <b>${cur.bonus != null ? otp.rub(cur.bonus) : "—"}</b></div>`
-        : `<p class="muted">Детализация за ${cur.month} — в процессе разработки.</p>`;
+        : `<p class="muted">${cur.bonus === 0 ? "Начислений за месяц нет." : `Детализация за ${cur.month} — в процессе разработки.`}</p>`;
       const da = document.getElementById("detail-awards");
       if (da) da.innerHTML = (cur.awards || []).length ? (cur.awards || []).map((x) => awardTile(x)).join("") : '<p class="muted">Наград за этот месяц нет.</p>';
     };
