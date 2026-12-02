@@ -53,7 +53,7 @@ function element() {
   };
 }
 
-async function setup({ answers = [], previous = null, currentCell = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [] } = {}) {
+async function setup({ answers = [], previous = null, currentCell = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [], confirm = () => true } = {}) {
   const ids = new Map();
   const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
   const testLineCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
@@ -100,17 +100,18 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     constructor(...args) { super(...(args.length ? args : [2026, 10, 30])); }
   }
   const isoOf = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-  const context = { document: doc, window: { OTP_DATA: data, OTP_AUTH: auth, OTP_CALENDAR: calendar }, $: select, Date: TestDate, isoOf,
+  const context = { document: doc, window: { OTP_DATA: data, OTP_AUTH: auth, OTP_CALENDAR: calendar, confirm }, $: select, Date: TestDate, isoOf,
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
     + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird, schCanWeekend }));", context);
+  await new Promise(setImmediate); // автоматическая первоначальная загрузка редактора
   select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
   const auto = async () => { await click("sch-auto"); await click("sch-auto-run"); await click("sch-save"); return saved; };
   return { auto, click, select, testCell, testLineCell, chooseSymbol: (value) =>
     symbolButtons.find((button) => button.getAttribute() === value).listeners.click(),
-    saved: () => saved, summary: () => summary, ...exposed };
+    saved: () => saved, summary: () => summary, auth, ...exposed };
 }
 
 const answer = (slug, answers) => ({ emp_slug: slug, fio: slug, answers });
@@ -433,7 +434,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.ok(manual.saved().__assignments[1]["L1.2"].includes("profile-zavyalov"));
   assert.ok(!manual.saved().__assignments[1]["L1.2"].includes("profile-frolov"));
   assert.ok(manual.saved().__assignments[5]["L1.1"].includes("profile-yakovlev"));
-  assert.match(manual.select("#sch-draft-status").textContent, /После обновления страницы нажмите «Загрузить черновик»/);
+  assert.match(manual.select("#sch-draft-status").textContent, /выберите этот месяц — он загрузится автоматически/);
   await manual.click("sch-publish");
   assert.ok(manual.saved().__assignments[1]["L1.2 (3-я смена)"].includes("profile-frolov"));
   assert.match(manual.select("#sch-draft-status").textContent, /опубликован.*Загрузить черновик/);
@@ -488,5 +489,58 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   choosePriority(withoutShifts, "profile-another");
   const withoutPlan = await withoutShifts.auto();
   assert.ok(Object.values(withoutPlan["profile-another"]).every((shift) => !["I", "II", "III", "3"].includes(shift)));
-  console.log("Автосборка, декабрьские смены, замены, пожелания и отметки календаря проверены.");
+  // Выбор месяца загружает его без отдельного нажатия кнопки.
+  const months = await setup({ currentCell: { "profile-agarov": { 8: "Т" }, __exchange_revision: "keep-december" }, targetMonth: "2026-12" });
+  assert.match(months.select("#sch-wrap").html, />Т</);
+  const changeMonth = async (value) => {
+    months.select("#sch-month").value = value;
+    return months.select("#sch-month").listeners.change();
+  };
+  months.auth.scheduleGet = async (month) => ({ ok: true, schedule: month === "2027-01"
+    ? { status: "published", version: 3, cell: { "profile-agarov": { 8: "3" }, __assignments: { 8: { "L2.1": ["profile-agarov"] } } } } : null });
+  await changeMonth("2027-01");
+  assert.match(months.select("#sch-draft-status").textContent, /Опубликованный график за 2027-01 загружен.*Версия 3/);
+  await months.click("sch-save");
+  assert.equal(at(months.saved(), "agarov", 8), "3");
+  assert.ok(months.saved().__assignments[8]["L2.1"].includes("profile-agarov"));
+
+  // Отмена переключения сохраняет правки и возвращает прежний месяц в поле.
+  let confirmations = 0;
+  const protectedDraft = await setup({ currentCell: { "profile-agarov": { 8: "2" } }, targetMonth: "2026-12", confirm: () => { confirmations++; return false; } });
+  protectedDraft.chooseSymbol("Т");
+  protectedDraft.testCell.listeners.click();
+  protectedDraft.select("#sch-month").value = "2027-01";
+  await protectedDraft.select("#sch-month").listeners.change();
+  assert.equal(protectedDraft.select("#sch-month").value, "2026-12");
+  await protectedDraft.click("sch-save");
+  assert.equal(at(protectedDraft.saved(), "agarov", 8), "Т");
+  assert.equal(confirmations, 1);
+  protectedDraft.select("#sch-month").value = "2027-01";
+  await protectedDraft.select("#sch-month").listeners.change();
+  assert.equal(protectedDraft.select("#sch-month").value, "2027-01");
+  assert.equal(confirmations, 1, "После сохранения подтверждение сброса не требуется");
+
+  // Сбой не подменяет месяц или данные; новый пустой месяц очищает старый график.
+  months.auth.scheduleGet = async () => { throw new Error("offline"); };
+  await changeMonth("2027-02");
+  assert.equal(months.select("#sch-month").value, "2027-01");
+  assert.match(months.select("#sch-draft-status").textContent, /Не удалось загрузить график за 2027-02/);
+  months.auth.scheduleGet = async () => ({ ok: true, schedule: null });
+  await changeMonth("2027-02");
+  await months.click("sch-save");
+  assert.equal((months.saved()["profile-agarov"] || {})[8], undefined);
+
+  // Быстрый A → B → A: старый ответ A не заменяет последний A.
+  const pending = [];
+  months.auth.scheduleGet = (month) => new Promise((resolve) => pending.push({ month, resolve }));
+  const first = changeMonth("2026-12"), second = changeMonth("2027-01"), third = changeMonth("2026-12");
+  pending[2].resolve({ ok: true, schedule: { cell: { "profile-agarov": { 8: "Т" }, __exchange_revision: "latest" } } });
+  await third;
+  pending[1].resolve({ ok: true, schedule: { cell: { "profile-agarov": { 8: "3" } } } });
+  pending[0].resolve({ ok: true, schedule: { cell: { "profile-agarov": { 8: "1" } } } });
+  await Promise.all([first, second]);
+  await months.click("sch-save");
+  assert.equal(at(months.saved(), "agarov", 8), "Т");
+  assert.equal(months.saved().__exchange_revision, "latest");
+  console.log("Автосборка и редактор: автоматическая загрузка месяца, правки, ошибка сети и быстрые переключения проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

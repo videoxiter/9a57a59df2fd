@@ -1648,8 +1648,8 @@
         <button class="btn btn-ghost" id="sch-conf" type="button">В Confluence</button>
         <span class="staff-hint" id="sch-msg"></span>
       </div>
-      <p class="staff-hint">Чтобы продолжить после обновления страницы, выберите месяц и нажмите «Загрузить черновик».
-        Восстановится последнее сохранение. Перед обновлением нажимайте «Сохранить черновик».</p>
+      <p class="staff-hint">Выберите месяц — сохранённый график загрузится автоматически.
+        «Загрузить черновик» повторяет загрузку. Перед обновлением страницы нажимайте «Сохранить черновик».</p>
       <section id="sch-publication" class="sch-publication" aria-label="Ход публикации графика" aria-live="polite"></section>
       <p class="staff-hint" id="sch-draft-status" role="status" aria-live="polite">Сохранённый черновик ещё не загружен.</p>
       <div class="staff-add" id="sch-auto-options" role="region" aria-labelledby="sch-auto-title" hidden>
@@ -2318,46 +2318,81 @@
       selectedLine = button.dataset.line;
       render();
     });
+    let savedSnapshot = snap();
+    let loadRequest = 0;
+    let blockedControls = null;
+    const monthInput = box.querySelector("#sch-month");
+    const btnLoad = box.querySelector("#sch-load");
+    const setLoading = (busy) => {
+      if (busy && !blockedControls) {
+        blockedControls = Array.from(box.querySelectorAll("button, input, select"))
+          .filter((element) => element !== monthInput).map((element) => [element, element.disabled]);
+        blockedControls.forEach(([element]) => { element.disabled = true; });
+      } else if (!busy && blockedControls) {
+        blockedControls.forEach(([element, disabled]) => { element.disabled = disabled; });
+        blockedControls = null;
+      }
+      for (const id of ["#sch-wrap", "#sch-line-calendar", "#sch-lines", "#sch-auto-options"]) {
+        box.querySelector(id).inert = busy;
+      }
+      box.setAttribute("aria-busy", String(busy));
+      btnLoad.textContent = busy ? "Загружаю график…" : "Загрузить черновик";
+    };
     const onLoad = async () => {
       const selected = box.querySelector("#sch-month").value || nextMonth;
-      const [res, nextVacations, nextFlags] = await Promise.all([
-        A.scheduleGet(selected), vacationsFor(selected), flagsFor(selected),
-      ]);
-      if (selected !== (box.querySelector("#sch-month").value || nextMonth)) return false;
-      if (!res?.ok) { setMsg("Не удалось загрузить график."); return false; }
-      const message = res.schedule
-        ? `${res.schedule.status === "published" ? "Опубликованный график" : "Черновик"} за ${selected} загружен.${res.schedule.version ? ` Версия ${res.schedule.version}.` : ""}`
-        : `Сохранённого черновика за ${selected} пока нет. Соберите график и нажмите «Сохранить черновик».`;
-      if (!res.schedule && month === selected) {
+      monthInput.value = selected;
+      if (!blockedControls && snap() !== savedSnapshot
+        && !window.confirm(`В графике за ${month} есть несохранённые изменения. Загрузить сохранённый график и сбросить эти изменения?`)) {
+        monthInput.value = month;
+        return false;
+      }
+      const request = ++loadRequest;
+      setLoading(true);
+      box.querySelector("#sch-draft-status").textContent = `Загружаю график за ${selected}…`;
+      try {
+        const [res, nextVacations, nextFlags] = await Promise.all([
+          A.scheduleGet(selected), vacationsFor(selected), flagsFor(selected),
+        ]);
+        if (request !== loadRequest || selected !== (monthInput.value || nextMonth)) return false;
+        if (!res?.ok) throw new Error("schedule_load_failed");
+        const message = res.schedule
+          ? `${res.schedule.status === "published" ? "Опубликованный график" : "Черновик"} за ${selected} загружен.${res.schedule.version ? ` Версия ${res.schedule.version}.` : ""}`
+          : `Сохранённого черновика за ${selected} пока нет. Соберите график и нажмите «Сохранить черновик».`;
+        if (!res.schedule && month === selected) {
+          box.querySelector("#sch-draft-status").textContent = message;
+          setMsg(message);
+          return true;
+        }
+        if (month === selected) pushUndo();
+        else { undoStack.length = 0; redoStack.length = 0; }
+        month = selected;
+        vacations = nextVacations;
+        flags = nextFlags;
+        cell = res.schedule?.cell || {};
+        SCH_LINE_NEED = (cell && cell.__lines) ? cell.__lines : {};
+        /* совместимость: раньше ключи были «all» и «2» — приводим к «week:2» */
+        Object.keys(SCH_LINE_NEED).forEach((k) => {
+          if (/^\d+$/.test(k)) { SCH_LINE_NEED["week:" + k] = SCH_LINE_NEED[k]; delete SCH_LINE_NEED[k]; }
+        });
+        report = [];
+        render();
+        savedSnapshot = snap();
         box.querySelector("#sch-draft-status").textContent = message;
         setMsg(message);
+        void publication?.refresh();
         return true;
+      } catch (error) {
+        if (request !== loadRequest) return false;
+        monthInput.value = month;
+        const message = `Не удалось загрузить график за ${selected}. Проверьте соединение и повторите. В редакторе остаётся ${month}.`;
+        box.querySelector("#sch-draft-status").textContent = message;
+        setMsg(message);
+        return false;
+      } finally {
+        if (request === loadRequest) setLoading(false);
       }
-      if (month === selected) pushUndo();
-      else { undoStack.length = 0; redoStack.length = 0; }
-      month = selected;
-      vacations = nextVacations;
-      flags = nextFlags;
-      cell = res.schedule?.cell || {};
-      SCH_LINE_NEED = (cell && cell.__lines) ? cell.__lines : {};
-      /* совместимость: раньше ключи были «all» и «2» — приводим к «week:2» */
-      Object.keys(SCH_LINE_NEED).forEach((k) => {
-        if (/^\d+$/.test(k)) { SCH_LINE_NEED["week:" + k] = SCH_LINE_NEED[k]; delete SCH_LINE_NEED[k]; }
-      });
-      report = [];
-      render();
-      box.querySelector("#sch-draft-status").textContent = message;
-      setMsg(message);
-      return true;
     };
-    const btnLoad = box.querySelector("#sch-load");
-    btnLoad.addEventListener("click", async () => {
-      btnLoad.disabled = true;
-      btnLoad.textContent = "Загружаю черновик…";
-      try { await onLoad(); }
-      catch (error) { setMsg("Не удалось загрузить черновик. Проверьте соединение и повторите."); }
-      finally { btnLoad.disabled = false; btnLoad.textContent = "Загрузить черновик"; }
-    });
+    btnLoad.addEventListener("click", onLoad);
     box.querySelector("#sch-fill-period").addEventListener("change", (event) => {
       fillPeriod = event.target.value;
       setMsg(fillPeriod === "day" ? "Нажмите на нужную ячейку." : "Нажмите на строку сотрудника в таблице — заполнится выбранный период будней.");
@@ -2384,9 +2419,9 @@
       btnAuto.focus?.();
       setMsg("Автосборка отменена.");
     });
-    box.querySelector("#sch-month").addEventListener("change", () => {
+    box.querySelector("#sch-month").addEventListener("change", async () => {
       autoOptions.hidden = true;
-      box.querySelector("#sch-draft-status").textContent = "Месяц изменён. Нажмите «Загрузить черновик» или «Авто по пожеланиям».";
+      await onLoad();
     });
     btnAutoRun.addEventListener("click", async () => {
       btnAutoRun.disabled = btnAuto.disabled = btnLoad.disabled = true;
@@ -2405,6 +2440,7 @@
     const btnUndo = box.querySelector("#sch-undo"); if (btnUndo) btnUndo.addEventListener("click", undo);
     const btnRedo = box.querySelector("#sch-redo"); if (btnRedo) btnRedo.addEventListener("click", redo);
     box.addEventListener("keydown", (e) => {
+      if (blockedControls) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
     });
     const setFlag = async (kind) => {
@@ -2428,22 +2464,32 @@
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
       btnSave.disabled = true;
+      monthInput.disabled = true;
       try {
-        const res = await A.scheduleSave(month, packLines(cell), "draft", "черновик из админки");
-        if (res?.ok) box.querySelector("#sch-draft-status").textContent = `Черновик за ${month} сохранён. После обновления страницы нажмите «Загрузить черновик».`;
+        const payload = packLines(cell);
+        const submitted = snap();
+        const res = await A.scheduleSave(month, payload, "draft", "черновик из админки");
+        if (res?.ok) {
+          savedSnapshot = submitted;
+          box.querySelector("#sch-draft-status").textContent = `Черновик за ${month} сохранён. После обновления страницы выберите этот месяц — он загрузится автоматически.`;
+        }
         setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : res?.error === "stale_schedule"
           ? "После обмена смен график изменился. Загрузите черновик заново; ваши несохранённые правки пока остаются в редакторе." : "Не удалось сохранить (нужен админ-вход)");
       } catch (error) { setMsg("Не удалось сохранить черновик. Проверьте соединение и повторите."); }
-      finally { btnSave.disabled = false; }
+      finally { btnSave.disabled = false; monthInput.disabled = false; }
     });
     const btnPub = box.querySelector("#sch-publish"); if (btnPub) btnPub.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
       btnPub.disabled = true;
+      monthInput.disabled = true;
       publication?.database("Сохранение графика в базе и постановка задач…");
       try {
-        const res = await A.schedulePublish(month, packLines(cell));
+        const payload = packLines(cell);
+        const submitted = snap();
+        const res = await A.schedulePublish(month, payload);
         if (!res?.ok) throw new Error(res?.error === "forbidden" ? "Нужен вход руководителя." : res?.error === "stale_schedule"
           ? "После обмена смен график изменился. Загрузите черновик заново перед публикацией." : "Сервер не подтвердил сохранение графика и постановку задач.");
+        savedSnapshot = submitted;
         box.querySelector("#sch-draft-status").textContent = `График за ${month} опубликован в базе. Сохранённую версию можно восстановить кнопкой «Загрузить черновик».`;
         publication?.database(`График опубликован в базе · версия ${res.version}. Опрос закрыт. Задачи сайта и Confluence созданы.`);
         setMsg("График сохранён. Ход публикации сайта и Confluence показан ниже.");
@@ -2453,7 +2499,7 @@
         publication?.problem("База данных / постановка задач: " + (window.OTP_PUBLICATION?.errorMessage(error) || error.message));
         setMsg("Публикация не подтверждена. Проверьте статус ниже; при потере связи обновите статус перед повторной отправкой.");
         await publication?.refresh();
-      } finally { btnPub.disabled = false; }
+      } finally { btnPub.disabled = false; monthInput.disabled = false; }
     });
     const btnCsv = box.querySelector("#sch-csv"); if (btnCsv) btnCsv.addEventListener("click", () => {
       const days = schMonthDays(month);
@@ -2489,6 +2535,7 @@
     const btnConf = box.querySelector("#sch-conf");
     if (btnConf) btnConf.addEventListener("click", () => enqueue("publish_confluence_schedule", btnConf));
     render();
+    await onLoad();
     const calendar = await A.profileGet("__schedule_occasions");
     if (calendar?.ok && calendar.payload?.scheduleOccasions) {
       occasions = calendar.payload.scheduleOccasions;
