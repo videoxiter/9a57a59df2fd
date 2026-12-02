@@ -60,10 +60,14 @@ class LineCoverageTest(unittest.TestCase):
     def test_exact_eight_missing_assignments_and_repair(self):
         from schedule_lines import DEFAULT_NEEDS
         days = [7, 8, 9, 10, 11, 28, 29, 30]
-        employees = [{"id": f"p{i}", "fullName": f"Сотрудник {i}"} for i in range(3)]
+        employees = [{"id": f"p{i}", "fullName": f"Сотрудник {i}"} for i in range(4)]
         cell = {e["id"]: {str(day): "2" for day in days} for e in employees}
         cell["__assignments"] = {str(day): {line: [e["id"] for e in employees[:need]]
                                          for line, need in DEFAULT_NEEDS.items()} for day in days}
+        # Дневные сотрудники закрывают дневные линии, отдельный четвёртый — третью смену.
+        cell["p3"] = {str(day): "3" for day in days}
+        for day in days:
+            cell["__assignments"][str(day)]["L1.2 (3-я смена)"] = ["p3"]
         good = copy.deepcopy(cell)
         for day in days:
             line = "L2.1" if day < 12 else "L2.3"

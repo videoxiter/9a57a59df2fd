@@ -13,8 +13,9 @@ import export_schedule_xlsx as export
 def main():
     symbols = ["Т", "Ср", "Д", "К", "С", "Я", "У", "I", "О", "Б", "X", "В", "НВ", "Х", ""]
     cell = {str(day): symbol for day, symbol in enumerate(symbols, 1)}
+    cell["3"] = "3"  # Рабочий день сохраняет итог, но требует линии третьей смены.
     cell["31"] = "Т"  # В феврале этого дня нет, он не должен попасть в итог.
-    schedule_cell = {"qa": cell, "__assignments": {"1": {"L2.1": ["qa"]}, "7": {"L1.2": ["qa"]}}}
+    schedule_cell = {"qa": cell, "__assignments": {"1": {"L2.1": ["qa"]}, "3": {"L1.1": ["qa"]}, "7": {"L1.2": ["qa"]}}}
     payload = {"employees": [{"id": "qa", "fullName": "Тест"}]}
     original_open = builtins.open
 
@@ -42,6 +43,13 @@ def main():
             assert row[3].value == 2
             assert row[4].value == "01.02: L2.1 — 1 из 2"
             assert row[4].fill.fgColor.rgb.endswith("FBDCDC")
+            third = next(row for row in lines.iter_rows(min_row=2)
+                         if row[0].value == "03.02.2027" and row[1].value == "L1.2 (3-я смена)")
+            assert "смена 3 без линии третьей смены: Тест" in third[4].value
+            assert third[4].fill.fgColor.rgb.endswith("FBDCDC")
+            stale = next(row for row in lines.iter_rows(min_row=2)
+                         if row[0].value == "03.02.2027" and row[1].value == "L1.1")
+            assert "требуется пересмотр линий" in stale[4].value
             manual = next(row for row in lines.iter_rows(min_row=2) if row[0].value == "07.02.2027")
             assert manual[1].value == "L1.2"
             assert manual[2].value == "Тест"
