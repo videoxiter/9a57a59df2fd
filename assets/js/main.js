@@ -1671,6 +1671,10 @@
         <summary id="sch-report-summary">Замечания автосборки</summary>
         <ul id="sch-report-list"></ul>
       </details>
+      <details class="sch-report" id="sch-line-review" hidden open>
+        <summary id="sch-line-review-summary">Требуется пересмотр линий</summary>
+        <ul id="sch-line-review-list"></ul>
+      </details>
       <div class="sch-wrap" id="sch-wrap"></div>
       <h4>Линии сотрудников</h4>
       <div class="sch-toolbar" id="sch-line-tools">
@@ -1793,10 +1797,20 @@
         const selected = weeks.find((w) => String(w.monday) === fillPeriod);
         const dates = selected ? selected.days : [Number(td.dataset.day)];
         pushUndo();
-        const changed = dates.filter((day) => get(td.dataset.slug, day) !== symbol);
+        const changed = dates.filter((day) => get(td.dataset.slug, day) !== symbol || (symbol === "3" && lineDay(day)
+          && (!assignments(day)["L1.2 (3-я смена)"].includes(td.dataset.slug)
+            || SCH_LINES.some((line) => line.shift !== "3" && assignments(day)[line.line].includes(td.dataset.slug)))));
         for (const day of changed) {
           const previous = assignments(day);
+          const oldSymbol = get(td.dataset.slug, day);
           put(td.dataset.slug, day, symbol);
+          const thirdLine = "L1.2 (3-я смена)";
+          if (symbol === "3" && lineDay(day)) {
+            for (const key of Object.keys(previous)) previous[key] = previous[key].filter((id) => id !== td.dataset.slug);
+            previous[thirdLine].push(td.dataset.slug);
+          } else if (oldSymbol === "3") {
+            previous[thirdLine] = previous[thirdLine].filter((id) => id !== td.dataset.slug);
+          }
           cell.__assignments = cell.__assignments || {};
           cell.__assignments[day] = previous;
         }
@@ -1812,6 +1826,11 @@
       renderLines();
       renderLineCalendar(head);
       renderVacs();
+      const review = lineReview();
+      const warning = box.querySelector("#sch-line-review");
+      warning.hidden = !review.length;
+      box.querySelector("#sch-line-review-summary").textContent = `Требуется пересмотр линий (${review.length})`;
+      box.querySelector("#sch-line-review-list").innerHTML = review.map((issue) => `<li>${escNow(issue.text)}</li>`).join("");
     };
 
     const lineDay = (day) => {
@@ -1873,10 +1892,13 @@
         button.setAttribute("aria-pressed", String(active));
       });
       const daily = new Map(days.map((day) => [day.d, assignments(day.d)]));
+      const review = lineReview();
       const rows = emps.map((e) => `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${days.map((day) => {
         const names = SCH_LINES.filter((line) => daily.get(day.d)[line.line].includes(e.slug)).map((line) => line.line);
-        return `<td><button type="button" class="sch-line-cell" data-slug="${escNow(e.slug)}" data-day="${day.d}"
-          aria-label="${escNow(fio(e.slug))}, ${day.d}: ${escNow(names.join(", ") || "линии не назначены")}">${names.map((name) =>
+        const warnings = review.filter((issue) => issue.day === day.d && issue.slugs.includes(e.slug));
+        return `<td><button type="button" class="sch-line-cell${warnings.length ? " sch-line-review" : ""}"
+          title="${escNow(warnings.map((issue) => issue.text).join("; "))}" data-slug="${escNow(e.slug)}" data-day="${day.d}"
+          aria-label="${escNow(fio(e.slug))}, ${day.d}: ${escNow(names.join(", ") || "линии не назначены")}${warnings.length ? "; требуется пересмотр линий" : ""}">${names.map((name) =>
             `<span>${escNow(name)}</span>`).join("") || "—"}</button></td>`;
       }).join("")}</tr>`).join("");
       const host = box.querySelector("#sch-line-calendar");
@@ -1901,6 +1923,35 @@
           return `<td>${Array.from(groups, ([names, dates]) => `<div>${escNow(names)}${groups.size > 1
             ? ` <span class="staff-hint">(${dates.join(", ")})</span>` : ""}</div>`).join("") || "—"}</td>`;
         }).join("")}</tr>`).join("")}</tbody></table>`;
+    }
+
+    function lineReview() {
+      const issues = [];
+      for (const day of schMonthDays(month).filter((d) => lineDay(d.d))) {
+        const lines = assignments(day.d);
+        const add = (line, slugs, text) => issues.push({ day: day.d, line, slugs, text: `${day.d}-е: ${text}` });
+        const third = "L1.2 (3-я смена)";
+        for (const e of emps) {
+          const owned = SCH_LINES.filter((line) => lines[line.line].includes(e.slug)).map((line) => line.line);
+          const value = get(e.slug, day.d);
+          if (value === "3" && !owned.includes(third)) add(third, [e.slug], `${fio(e.slug)} — смена 3 без ${third}`);
+          if (value !== "3" && owned.includes(third)) add(third, [e.slug], `${fio(e.slug)} — ${third} без смены 3`);
+          if (value === "3" && !schCanThird(e)) add(third, [e.slug], `${fio(e.slug)} — ручное исключение из допуска к 3-й смене`);
+          for (const name of owned) {
+            if ((value === "3" && name !== third) || !SCH_WORK_CODES.has(value)) {
+              add(name, [e.slug], `${fio(e.slug)} на ${name}: проверьте соответствие смене «${value || "пусто"}»`);
+            }
+          }
+          if (SCH_WORK_CODES.has(value) && !owned.length && !schInLine(["yakovlev", "яковлев", "cb3d9562760a"], e)) add("", [e.slug], `${fio(e.slug)} — рабочая смена без назначенных линий`);
+        }
+        for (const line of SCH_LINES) {
+          const valid = lines[line.line].filter((slug) => SCH_WORK_CODES.has(get(slug, day.d))
+            && (line.line === third ? get(slug, day.d) === "3" : get(slug, day.d) !== "3"));
+          const need = schNeedFor(line.line, month, day.d, line.need);
+          if (valid.length < need) add(line.line, [], `${line.line} — ${valid.length} из ${need}`);
+        }
+      }
+      return issues;
     }
 
     /* отпуска месяца с ВрИО: кто замещает */

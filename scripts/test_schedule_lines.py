@@ -10,7 +10,7 @@ from unittest.mock import patch
 import publish_confluence_schedule
 import publish_schedule
 import fetch_confluence
-from schedule_lines import published_lines, weekly_lines
+from schedule_lines import published_lines, weekly_lines, line_coverage_issues, coverage_message
 
 
 class ScheduleLinesTest(unittest.TestCase):
@@ -52,6 +52,22 @@ class ScheduleLinesTest(unittest.TestCase):
         _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
         self.assertIn("<strong><u>L1.2</u></strong>", body)
         self.assertIn("<strong><u>L1.2 (3-я смена)</u></strong>", body)
+
+    def test_stale_third_line_is_reported_in_export_and_confluence(self):
+        self.cell["one"]["1"] = "3"
+        self.cell["__assignments"]["1"] = {"L1.1": ["one"], "L1.2 (3-я смена)": ["two"]}
+        issues = line_coverage_issues("2026-12", self.cell, self.employees)
+        third = next(i for i in issues if i["day"] == 1 and i["line"] == "L1.2 (3-я смена)")
+        self.assertEqual(third["have"], 0)
+        self.assertEqual(third["mismatch"], ["Второй"])
+        self.assertEqual(third["missing"], ["Первый <тест>"])
+        self.assertIn("требуется пересмотр линий", coverage_message("2026-12", third))
+        _, body = publish_confluence_schedule.build_html("2026-12", self.cell, self.employees)
+        self.assertIn("смена 3 без линии третьей смены", body)
+        self.assertIn("Первый &lt;тест&gt;", body)
+        self.cell["__assignments"]["1"] = {"L1.2 (3-я смена)": ["one"], "L1.1": ["two"]}
+        self.assertFalse(any(i["day"] == 1 and i["line"] == "L1.2 (3-я смена)"
+                             for i in line_coverage_issues("2026-12", self.cell, self.employees)))
 
     def test_week_summary_explains_changes_inside_week(self):
         labels, rows = weekly_lines("2026-12", self.cell, self.employees)
@@ -101,10 +117,13 @@ class ScheduleLinesTest(unittest.TestCase):
             patch.object(publish_schedule, "save_data") as save,
             patch.object(publish_schedule, "write_public_schedule") as snapshot,
             patch.object(publish_schedule.subprocess, "run"),
-            patch("builtins.open", return_value=io.StringIO(json.dumps({"legend": {}}))),
+            patch("builtins.open", side_effect=AssertionError("Публикация не читает промежуточный schedule.json")),
             patch("sys.argv", ["publish_schedule.py", "--month", "2026-12", "--no-push"]),
         ):
             self.assertEqual(publish_schedule.main(), 0)
+        shift = save.call_args.args[1]["schedule"]["months"]["2026-12"]["shifts"]["Первый <тест>"]["1"]
+        self.assertEqual(shift["time"], "09:00–18:00")
+        self.assertEqual(shift["kind"], "shift")
         lines = save.call_args.args[1]["schedule"]["months"]["2026-12"]["lines"]
         self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
         self.assertEqual(snapshot.call_args.args[0], save.call_args.args[1])

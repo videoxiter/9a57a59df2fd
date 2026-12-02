@@ -16,6 +16,7 @@ import sys
 import urllib.request
 
 from schedule_lines import published_lines
+from fetch_confluence import LEGEND
 from task_progress import report, fail, wait_public_file, publish_files
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -78,7 +79,8 @@ def main():
         raise RuntimeError("Месяц не опубликован в базе")
 
     report("build", 25, "Подготовка смен и назначений линий")
-    legend = json.load(open(os.path.join(ROOT, "scripts", "schedule.json"), encoding="utf-8")).get("legend") or {}
+    # Справочник хранится в коде; промежуточный импорт может быть пустым/недоступным.
+    legend = LEGEND
     head, payload = load_data()
     by_slug = {}
     for e in payload.get("employees", []):

@@ -44,7 +44,7 @@ def line_coverage_issues(month, cell, employees):
     for day in line_days(month, cell):
         lines = (cell.get("__assignments") or {}).get(str(day)) or {}
         for line in LINE_NAMES:
-            people, unknown, unavailable = {}, set(), set()
+            people, unknown, unavailable, mismatch = {}, set(), set(), set()
             for key in lines.get(line, []):
                 employee = by_key.get(str(key))
                 if employee is None:
@@ -52,14 +52,25 @@ def line_coverage_issues(month, cell, employees):
                     continue
                 name = employee.get("fullName") or employee.get("fio") or str(key)
                 row = cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
-                if row.get(str(day)) in WORKING:
+                shift = row.get(str(day))
+                if (line == "L1.2 (3-я смена)" and shift in WORKING and shift != "3") or (line != "L1.2 (3-я смена)" and shift == "3"):
+                    mismatch.add(name)
+                elif shift in WORKING:
                     people[str(employee.get("id") or employee["slug"])] = name
                 else:
                     unavailable.add(name)
             need = line_need(month, cell, day, line)
-            if len(people) < need or unknown or unavailable:
+            missing = set()
+            if line == "L1.2 (3-я смена)":
+                for employee in employees:
+                    row = cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
+                    key = str(employee.get("id") or employee.get("slug"))
+                    if row.get(str(day)) == "3" and key not in people:
+                        missing.add(employee.get("fullName") or employee.get("fio") or key)
+            if len(people) < need or unknown or unavailable or mismatch or missing:
                 issues.append(dict(day=day, line=line, have=len(people), need=need,
-                                   names=sorted(people.values()), unknown=sorted(unknown), unavailable=sorted(unavailable)))
+                                   names=sorted(people.values()), unknown=sorted(unknown), unavailable=sorted(unavailable),
+                                   mismatch=sorted(mismatch), missing=sorted(missing)))
     return issues
 
 
@@ -69,6 +80,10 @@ def coverage_message(month, issue):
         value += "; неизвестные сотрудники: " + ", ".join(issue["unknown"])
     if issue["unavailable"]:
         value += "; без рабочей смены: " + ", ".join(issue["unavailable"])
+    if issue.get("mismatch"):
+        value += "; требуется пересмотр линий, не соответствует смене: " + ", ".join(issue["mismatch"])
+    if issue.get("missing"):
+        value += "; смена 3 без линии третьей смены: " + ", ".join(issue["missing"])
     return value
 
 

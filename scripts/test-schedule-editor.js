@@ -257,9 +257,54 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   roundTrip.chooseSymbol("3");
   roundTrip.testCell.listeners.click();
   await roundTrip.click("sch-save");
-  assert.ok(!roundTrip.saved().__assignments["8"]["L1.2 (3-я смена)"].includes("profile-agarov"));
+  assert.ok(roundTrip.saved().__assignments["8"]["L1.2 (3-я смена)"].includes("profile-agarov"));
   assert.ok(!roundTrip.saved().__assignments["8"]["L1.1"].includes("profile-agarov"));
   assert.equal(JSON.stringify(roundTrip.saved().__assignments["8"]["L2.2"]), beforeShiftChange);
+
+  const thirdEdit = await setup({ currentCell: {
+    "profile-agarov": { 7: "2", 8: "2", 9: "2", 10: "2", 11: "2", 12: "II" },
+    "profile-yuryev": { 8: "2" }, __exchange_revision: "keep-me",
+    __assignments: Object.fromEntries([7,8,9,10,11].map(day => [day, { "L1.1": ["profile-agarov", "profile-yuryev"] }])),
+  } });
+  thirdEdit.select("#sch-fill-period").listeners.change({ target: { value: "7" } });
+  thirdEdit.chooseSymbol("3");
+  thirdEdit.testCell.listeners.click();
+  await thirdEdit.click("sch-save");
+  for (const day of [7,8,9,10,11]) {
+    assert.equal(at(thirdEdit.saved(), "agarov", day), "3");
+    assert.deepEqual(Array.from(thirdEdit.saved().__assignments[day]["L1.2 (3-я смена)"]), ["profile-agarov"]);
+    assert.deepEqual(Array.from(thirdEdit.saved().__assignments[day]["L1.1"]), ["profile-yuryev"]);
+  }
+  assert.equal(at(thirdEdit.saved(), "agarov", 12), "II");
+  assert.equal(thirdEdit.saved().__exchange_revision, "keep-me");
+  const thirdSnapshot = JSON.stringify(thirdEdit.saved());
+  await thirdEdit.click("sch-undo");
+  await thirdEdit.click("sch-save");
+  assert.equal(at(thirdEdit.saved(), "agarov", 8), "2");
+  assert.ok(thirdEdit.saved().__assignments[8]["L1.1"].includes("profile-agarov"));
+  await thirdEdit.click("sch-redo");
+  await thirdEdit.click("sch-save");
+  assert.equal(JSON.stringify(thirdEdit.saved()), thirdSnapshot);
+  thirdEdit.chooseSymbol("2");
+  thirdEdit.testCell.listeners.click();
+  await thirdEdit.click("sch-save");
+  assert.ok(!thirdEdit.saved().__assignments[8]["L1.2 (3-я смена)"].includes("profile-agarov"));
+  assert.match(thirdEdit.select("#sch-line-review-list").html, /рабочая смена без назначенных линий/);
+  const staleThird = await setup({ currentCell: {
+    "profile-agarov": {8: "3"}, "profile-yuryev": {8: "2"},
+    __assignments: {8: {"L1.1": ["profile-agarov"], "L1.2 (3-я смена)": ["profile-yuryev"]}},
+  } });
+  assert.equal(staleThird.select("#sch-line-review").hidden, false);
+  assert.match(staleThird.select("#sch-line-review-list").html, /смена 3 без|без смены 3/);
+  assert.match(staleThird.select("#sch-line-calendar").html, /sch-line-review/);
+  staleThird.testCell.dataset.day = "8";
+  staleThird.chooseSymbol("3");
+  staleThird.testCell.listeners.click();
+  await staleThird.click("sch-save");
+  assert.ok(staleThird.saved().__assignments[8]["L1.2 (3-я смена)"].includes("profile-agarov"));
+  assert.ok(!staleThird.saved().__assignments[8]["L1.1"].includes("profile-agarov"));
+  const staleReload = await setup({currentCell: JSON.parse(JSON.stringify(thirdEdit.saved()))});
+  assert.match(staleReload.select("#sch-line-review-list").html, /рабочая смена без назначенных линий/);
 
   const forced = await setup({
     imported: { "2026-11": { shifts: { "Сотрудник frolov": { 30: { sym: "3" } } } } },
@@ -417,8 +462,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   manual.chooseSymbol("3");
   manual.testCell.listeners.click();
   manual.testLineCell.dataset = {slug: "profile-frolov", day: "1"};
-  manualLine("L1.2 (3-я смена)");
-  manual.testLineCell.listeners.click();
+  // Линия третьей смены уже перенесена выбором символа.
   manual.testCell.dataset = {slug: "profile-yakovlev", day: "5"};
   manual.chooseSymbol("I");
   manual.testCell.listeners.click();
