@@ -1610,7 +1610,7 @@
     return out;
   }
 
-  async function initScheduleEditor(emps, hostEl) {
+  async function initScheduleEditor(emps, hostEl, onMonthChanged) {
     const app = hostEl || document.getElementById("app");
     if (!app || !emps || !emps.length) return;
     const D = window.OTP_DATA || {};
@@ -2320,8 +2320,15 @@
     });
     let savedSnapshot = snap();
     let loadRequest = 0;
+    let pendingMonth = "";
     let blockedControls = null;
     const monthInput = box.querySelector("#sch-month");
+    const pollMonthInput = document.getElementById("sp-month");
+    const syncMonth = () => {
+      monthInput.value = month;
+      if (pollMonthInput) pollMonthInput.value = month;
+      onMonthChanged?.();
+    };
     const btnLoad = box.querySelector("#sch-load");
     const setLoading = (busy) => {
       if (busy && !blockedControls) {
@@ -2343,10 +2350,11 @@
       monthInput.value = selected;
       if (!blockedControls && snap() !== savedSnapshot
         && !window.confirm(`В графике за ${month} есть несохранённые изменения. Загрузить сохранённый график и сбросить эти изменения?`)) {
-        monthInput.value = month;
+        syncMonth();
         return false;
       }
       const request = ++loadRequest;
+      pendingMonth = selected;
       setLoading(true);
       box.querySelector("#sch-draft-status").textContent = `Загружаю график за ${selected}…`;
       try {
@@ -2359,6 +2367,7 @@
           ? `${res.schedule.status === "published" ? "Опубликованный график" : "Черновик"} за ${selected} загружен.${res.schedule.version ? ` Версия ${res.schedule.version}.` : ""}`
           : `Сохранённого черновика за ${selected} пока нет. Соберите график и нажмите «Сохранить черновик».`;
         if (!res.schedule && month === selected) {
+          syncMonth();
           box.querySelector("#sch-draft-status").textContent = message;
           setMsg(message);
           return true;
@@ -2377,19 +2386,20 @@
         report = [];
         render();
         savedSnapshot = snap();
+        syncMonth();
         box.querySelector("#sch-draft-status").textContent = message;
         setMsg(message);
         void publication?.refresh();
         return true;
       } catch (error) {
         if (request !== loadRequest) return false;
-        monthInput.value = month;
+        syncMonth();
         const message = `Не удалось загрузить график за ${selected}. Проверьте соединение и повторите. В редакторе остаётся ${month}.`;
         box.querySelector("#sch-draft-status").textContent = message;
         setMsg(message);
         return false;
       } finally {
-        if (request === loadRequest) setLoading(false);
+        if (request === loadRequest) { pendingMonth = ""; setLoading(false); }
       }
     };
     btnLoad.addEventListener("click", onLoad);
@@ -2419,10 +2429,16 @@
       btnAuto.focus?.();
       setMsg("Автосборка отменена.");
     });
-    box.querySelector("#sch-month").addEventListener("change", async () => {
+    const chooseMonth = async (input) => {
+      const selected = input.value;
+      if (!selected || (selected === month && !blockedControls) || selected === pendingMonth) return;
+      monthInput.value = selected;
       autoOptions.hidden = true;
       await onLoad();
-    });
+    };
+    for (const input of [monthInput, pollMonthInput].filter(Boolean)) {
+      for (const event of ["input", "change"]) input.addEventListener(event, () => chooseMonth(input));
+    }
     btnAutoRun.addEventListener("click", async () => {
       btnAutoRun.disabled = btnAuto.disabled = btnLoad.disabled = true;
       setMsg("Собираю график…");
@@ -2571,7 +2587,7 @@
     host.insertAdjacentHTML("beforeend", `<div class="staff-add" id="sched-poll">
       <h4><i class="ph-bold ph-calendar-check"></i> Опрос по графику</h4>
       <div class="staff-add-grid">
-        <label>Месяц<input id="sp-month" type="month" value="${nextMonth}"></label>
+        <label>Месяц опроса и графика<input id="sp-month" type="month" value="${nextMonth}"></label>
         <label>Сдать до<input id="sp-due" type="datetime-local"></label>
       </div>
       <div class="staff-add-foot">
@@ -2719,10 +2735,7 @@
       renderAnswers();
       renderAcks();
     });
-    const mEl = $("#sp-month");
-    if (mEl) mEl.addEventListener("change", () => { renderAnswers(); renderAcks(); });
-
-    initScheduleEditor(emps, host);
+    initScheduleEditor(emps, host, () => { renderAnswers(); renderAcks(); });
     renderAcks();
     renderTasks();
   }

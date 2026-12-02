@@ -21,9 +21,15 @@ const SCHEDULE_URL = Deno.env.get("SCHEDULE_URL") || "https://videoxiter.github.
 // пользоваться кнопкой — иначе канал завалит сообщениями в первый же день).
 const LATE_FROM = Deno.env.get("LATE_FROM") || "2026-11-13";
 // Личные сообщения: {"Фамилия Имя Отчество": "login"} — логины в Яндекс Мессенджере.
-// Без них напоминания уходят в общий канал.
+// Без адреса личное сообщение не считается доставленным; канал независим.
 const LOGINS: Record<string, string> = (() => {
-  try { return JSON.parse(Deno.env.get("TEAM_LOGINS") || "{}"); } catch { return {}; }
+  const read = (name: string) => {
+    try {
+      const value = JSON.parse(Deno.env.get(name) || "{}");
+      return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch { return {}; }
+  };
+  return { ...read("TEAM_LOGINS"), ...read("TEAM_LOGINS_EXTRA") };
 })();
 
 const YANDEX = "https://botapi.messenger.yandex.net/bot/v1/messages/sendText/";
@@ -56,13 +62,16 @@ async function send(text: string, login?: string, userId?: string, threadId?: nu
     if (!CHAT) return { ok: false, error: "DISCO_CHAT_ID не задан" };
     body.chat_id = CHAT;               // в общий канал «ДисКо»
   }
-  const r = await fetch(YANDEX, {
-    method: "POST",
-    headers: { Authorization: `OAuth ${BOT}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal: T(TIMEOUT),
-  });
-  return await r.json().catch(() => ({ ok: false }));
+  try {
+    const r = await fetch(YANDEX, {
+      method: "POST",
+      headers: { Authorization: `OAuth ${BOT}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: T(TIMEOUT),
+    });
+    const result = await r.json().catch(() => ({ ok: false }));
+    return r.ok && result?.ok === true ? result : { ok: false, status: r.status, error: result };
+  } catch (error) { return { ok: false, error: String(error) }; }
 }
 
 const hhmm = (ms: number) => {
@@ -70,7 +79,17 @@ const hhmm = (ms: number) => {
   return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 };
 
-Deno.serve(async () => {
+Deno.serve(async (req?: Request) => {
+  // Проверка выпуска без отправки сообщений и без раскрытия адресов/секретов.
+  if (req?.method === "GET") {
+    const staff: any[] = await sb("otp_staff?select=slug,fio&active=eq.true");
+    const missing = staff.filter(person => person.slug !== "admin" && person.fio !== "Яковлев Евгений Евгеньевич"
+      && !String(LOGINS[String(person.fio).trim()] || "").trim()).map(person => person.fio);
+    return json({ ok: true, handler: "otp-cron", release: "20261202-break-notices",
+      personalRecipients: Object.keys(LOGINS).length, missingPersonalRecipients: missing,
+      extraLoginsConfigured: Boolean(Deno.env.get("TEAM_LOGINS_EXTRA")),
+      botConfigured: Boolean(BOT), channelConfigured: Boolean(CHAT) });
+  }
   try {
     const nowMsk = new Date(Date.now() + TZ_OFFSET);        // «московские» поля читаем через getUTC*
     const today = nowMsk.toISOString().slice(0, 10);
@@ -117,55 +136,6 @@ Deno.serve(async () => {
     ).catch(() => []) || [];
     const used = new Set((usedRows as any[]).map((e) => String(e.empName || "").trim()));
 
-    const byEmp = new Map<string, any[]>();
-    for (const e of events) {
-      const k = String(e.empName || e.empSlug);
-      if (!byEmp.has(k)) byEmp.set(k, []);
-      byEmp.get(k)!.push(e);
-    }
-
-
-    const out: string[] = [];
-    const errors: string[] = [];
-    const notifyOnce = async (kind: string, emp: string, text: string, personal = false, threadId?: number) => {
-      const id = `${today}:${kind}:${emp}`;
-      if (sent.has(id)) return;
-      const raw = personal ? LOGINS[String(emp).trim()] : undefined;
-      // в TEAM_LOGINS можно писать логин ("a.melnikov") или UUID ("id:xxxxxxxx-...").
-      const userId = raw && raw.startsWith("id:") ? raw.slice(3) : undefined;
-      const login = raw && !raw.startsWith("id:") ? raw : undefined;
-      const res: any = await send(text, login, userId, threadId);
-      if (res && res.ok !== false) {
-        sent.add(id);
-        await sb("otp_time_notices", {
-          method: "POST", headers: { Prefer: "return=minimal" },
-          body: JSON.stringify([{ id, day: today, kind, emp }]),
-        }).catch(() => {});
-        out.push(`${kind}: ${emp}${raw ? " (личное " + raw + ")" : " (канал)"}`);
-      } else {
-        // не молчим: видно, почему Яндекс отклонил (например, неверный логин)
-        errors.push(`${kind}: ${emp}${raw ? " [" + raw + "]" : " [канал]"}: ${JSON.stringify(res).slice(0, 160)}`);
-        // страховка: личное не доставлено (логин не найден) — пишем в канал, чтобы не потерять
-        if (login) {
-          const res2: any = await send(text, undefined, undefined, threadId);
-          if (res2 && res2.ok !== false) {
-            sent.add(id);
-            await sb("otp_time_notices", {
-              method: "POST", headers: { Prefer: "return=minimal" },
-              body: JSON.stringify([{ id, day: today, kind, emp }]),
-            }).catch(() => {});
-            out.push(`${kind}: ${emp} (канал — личное не доставлено)`);
-          }
-        }
-      }
-    };
-
-    /* Уведомления о действиях сотрудников — из облака, а не из браузера.
-       Начало смены открывает сообщение в канале, всё остальное идёт в его тред. */
-    const SLOT_NAME: Record<string, string> = { tech1: "технологический перерыв №1", tech2: "технологический перерыв №2", lunch: "обед" };
-    /* Имя сотрудника: в событиях старого приложения бывает пусто или код страницы.
-       Без этого cron подписывал сообщение кодом (e5d35a6fc921) и его ключ
-       дедупликации не совпадал с ключом мгновенной отправки — выходил дубль. */
     const fioCache = new Map<string, string>();
     const resolveFio = async (slug: string, name: string): Promise<string> => {
       const clean = String(name || "").trim();
@@ -180,6 +150,49 @@ Deno.serve(async () => {
       fioCache.set(slug, found);
       return found;
     };
+
+    const byEmp = new Map<string, any[]>();
+    for (const e of events) {
+      const k = await resolveFio(String(e.empSlug || ""), String(e.empName || ""));
+      if (!byEmp.has(k)) byEmp.set(k, []);
+      byEmp.get(k)!.push(e);
+    }
+
+
+    const out: string[] = [];
+    const errors: string[] = [];
+    const notifyOnce = async (kind: string, emp: string, text: string, personal = false, threadId?: number, occurrence?: string) => {
+      const id = `${today}:${kind}:${emp}${occurrence ? ":" + occurrence : ""}`;
+      if (sent.has(id)) return;
+      const configured = personal ? LOGINS[String(emp).trim()] : undefined;
+      const raw = typeof configured === "string" ? configured.trim() : undefined;
+      if (personal && !raw) {
+        errors.push(`${kind}: ${emp}: не настроен личный адрес в TEAM_LOGINS`);
+        return;
+      }
+      // в TEAM_LOGINS можно писать логин ("a.melnikov") или UUID ("id:xxxxxxxx-...").
+      const userId = raw && raw.startsWith("id:") ? raw.slice(3) : undefined;
+      const login = raw && !raw.startsWith("id:") ? raw : undefined;
+      const res: any = await send(text, login, userId, threadId);
+      if (res && res.ok !== false) {
+        sent.add(id);
+        await sb("otp_time_notices", {
+          method: "POST", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify([{ id, day: today, kind, emp }]),
+        }).catch(() => {});
+        out.push(`${kind}: ${emp}${personal ? " (личное)" : " (канал)"}`);
+      } else {
+        // не молчим: видно, почему Яндекс отклонил (например, неверный логин)
+        errors.push(`${kind}: ${emp}${personal ? " [личное]" : " [канал]"}: ${JSON.stringify(res).slice(0, 160)}`);
+      }
+    };
+
+    /* Уведомления о действиях сотрудников — из облака, а не из браузера.
+       Начало смены открывает сообщение в канале, всё остальное идёт в его тред. */
+    const SLOT_NAME: Record<string, string> = { tech1: "технологический перерыв №1", tech2: "технологический перерыв №2", lunch: "обед" };
+    /* Имя сотрудника: в событиях старого приложения бывает пусто или код страницы.
+       Без этого cron подписывал сообщение кодом (e5d35a6fc921) и его ключ
+       дедупликации не совпадал с ключом мгновенной отправки — выходил дубль. */
     // уже открытые треды смен на сегодня: сотрудник -> id сообщения
     const threadRows = await sb(`otp_shift_threads?select=*&day=eq.${today}`).catch(() => []) || [];
     const threads = new Map<string, number>();
@@ -265,7 +278,9 @@ Deno.serve(async () => {
     for (const [emp, list] of byEmp.entries()) {
       const last = list[list.length - 1];
       if (!last || last.type !== "break_start") continue;
-      const limit = BREAK_MIN[last.slot as keyof typeof BREAK_MIN] || 15;
+      if (emp === "Яковлев Евгений Евгеньевич" || ["admin", "cb3d9562760a"].includes(String(last.empSlug))) continue;
+      const limit = BREAK_MIN[last.slot as keyof typeof BREAK_MIN];
+      if (!limit || !Number.isFinite(Date.parse(last.at))) continue;
       const endMs = Date.parse(last.at) + limit * 60000;
       /* Сообщение — сразу как истекло время перерыва (раньше ждали ещё 5 минут,
          и уведомление приходило уже сильно позже; на «Стартовой» при этом
@@ -273,11 +288,14 @@ Deno.serve(async () => {
       const overMs = nowMs - endMs;
       if (overMs >= 0) {
         const kind = last.slot === "lunch" ? "lunch_over" : "break_over";
-        const text = last.slot === "lunch" ? `⚠️ Обед затянулся! — ${emp}` : `⚠️ Перерыв затянулся! — ${emp}`;
-        await notifyOnce(kind, emp, text, false, threads.get(emp));
+        const elapsed = Math.floor((nowMs - Date.parse(last.at)) / 60000);
+        const occurrence = String(last.id || `${last.slot}:${last.at}`);
         const name = last.slot === "lunch" ? "Обед" : "Перерыв";
+        const text = `⚠️ ${name} затянулся! — ${emp}. Длительность ${elapsed} мин при норме ${limit} мин.`;
+        // Превышение — отдельное сообщение в канале, без thread_id.
+        await notifyOnce(kind, emp, text, false, undefined, occurrence);
         await notifyOnce(`back_${last.slot}`, emp,
-          `⏳ ${name} идёт уже ${Math.round(overMs / 60000)} мин — пора возвращаться к работе.`, true);
+          `⏳ ${name} идёт уже ${elapsed} мин при норме ${limit} мин — пора возвращаться к работе.`, true, undefined, occurrence);
       }
     }
 
@@ -302,7 +320,7 @@ Deno.serve(async () => {
           if (missing.length) {
             const names = missing.map((s: any) => s.fio || s.slug).join(", ");
             const deadline = poll.due_at
-              ? new Date(Date.parse(poll.due_at) + TZ).toISOString().slice(0, 16).replace("T", " ")
+              ? new Date(Date.parse(poll.due_at) + TZ_OFFSET).toISOString().slice(0, 16).replace("T", " ")
               : "скоро";
             await notifyOnce("poll_remind", missing[0].fio || "опрос",
               `📝 Напоминание: пожелания по графику на ${poll.month} ещё не сдали — ${names}. Срок: ${deadline}.`,
@@ -361,7 +379,8 @@ Deno.serve(async () => {
       }
     }
 
-    return json({ ok: true, today, sent: out, errors, checked: Object.keys(month.shifts || {}).length });
+    return json({ ok: true, today, sent: out, errors, checked: Object.keys(month.shifts || {}).length,
+      personalRecipients: Object.keys(LOGINS).length });
   } catch (e) {
     return json({ ok: false, error: String(e) }, 500);
   }

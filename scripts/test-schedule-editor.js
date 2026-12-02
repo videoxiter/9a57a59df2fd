@@ -542,5 +542,18 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await months.click("sch-save");
   assert.equal(at(months.saved(), "agarov", 8), "Т");
   assert.equal(months.saved().__exchange_revision, "latest");
+  // Верхний месяц опроса связан с редактором; нативное input тоже загружает график.
+  months.auth.scheduleGet = async () => ({ ok: true, schedule: { cell: { "profile-agarov": { 8: "3" } } } });
+  months.select("#sp-month").value = "2027-01";
+  await months.select("#sp-month").listeners.input();
+  assert.equal(months.select("#sch-month").value, "2027-01");
+  assert.match(months.select("#sch-draft-status").textContent, /2027-01 загружен/);
+  await months.click("sch-save");
+  assert.equal(at(months.saved(), "agarov", 8), "3");
+  protectedDraft.testCell.listeners.click();
+  protectedDraft.select("#sp-month").value = "2026-12";
+  await protectedDraft.select("#sp-month").listeners.change();
+  assert.equal(protectedDraft.select("#sp-month").value, "2027-01");
+  assert.equal(protectedDraft.select("#sch-month").value, "2027-01");
   console.log("Автосборка и редактор: автоматическая загрузка месяца, правки, ошибка сети и быстрые переключения проверены.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
