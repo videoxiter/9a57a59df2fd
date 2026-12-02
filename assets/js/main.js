@@ -1778,7 +1778,7 @@
           const markers = events.get(e.slug).get(x.d);
           const holiday = x.holiday || flagOf(x.d) === "holiday";
           const title = [fio(e.slug), x.d, ...markers.map((event) => event.title)].join(" · ");
-          return `<td class="sch-cell ${kind}${holiday ? " is-holiday" : ""}" data-slug="${escNow(e.slug)}"
+          return `<td class="sch-cell ${kind}${v === "3" ? " is-third" : ""}${holiday ? " is-holiday" : ""}" data-slug="${escNow(e.slug)}"
             data-day="${x.d}" title="${escNow(title)}">${escNow(v)}${markers.map((event) =>
               `<span class="sch-event sch-event-${event.kind}" aria-label="${escNow(event.title)}">${event.kind === "birthday" ? "●" : "◆"}</span>`).join("")}</td>`;
         }).join("");

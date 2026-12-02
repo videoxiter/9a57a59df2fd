@@ -2935,6 +2935,11 @@ html.auth-lock body > :not(.auth-gate):not(script):not(style) { display: none !i
 .sch-cell:hover { outline: 2px solid rgba(34,211,238,.5); }
 .sch-cell.off { color: #93a4b8; }
 .sch-cell.shift { color: #67e8f9; }
+.sch-cell.shift.is-third { color: #fdba74; font-weight: 700; }
+.sch-sym[data-sym="3"] { color: #fdba74; border-color: rgba(251,146,60,.55); }
+.sch-sym[data-sym="3"].is-on { background: rgba(251,146,60,.18); border-color: #fb923c; }
+html[data-theme="light"] .sch-cell.shift.is-third,
+html[data-theme="light"] .sch-sym[data-sym="3"] { color: #c2410c; }
 .sch-cell.week { color: #fbbf24; }
 .sch-cell.vac { color: #a78bfa; }
 .sch-cell.sick { color: #f87171; }
