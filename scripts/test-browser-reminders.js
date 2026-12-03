@@ -1,0 +1,106 @@
+/* Реальные страницы Edge с синтетическим API: без личных входов и облачных записей.
+ * OTP_PLAYWRIGHT_MODULE — путь к уже установленному модулю playwright.
+ */
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const http = require("node:http");
+const { chromium, devices } = require(process.env.OTP_PLAYWRIGHT_MODULE || "playwright");
+const { moscowDay } = require("../assets/js/shift-reminders.js");
+const root = path.resolve(__dirname, "..");
+const day = moscowDay(Date.now());
+const slug = fs.readdirSync(path.join(root, "team")).find(name => fs.existsSync(path.join(root, "team", name, "start/index.html")));
+const payload = { employee: { id: slug, fullName: "Тестовый Сотрудник", shortName: "Тестовый С.", history: [], lvl: 1 },
+  schedule: { fio: "Тестовый Сотрудник", months: { [day.slice(0, 7)]: { shifts: { "Тестовый Сотрудник": {
+    [String(Number(day.slice(8)))]: { kind: "shift", title: "Тестовая смена", time: "09:00–18:00", breaks: ["10:45–11:00", "15:45–16:00"], lunch: "13:00–14:00" },
+  } } } } }, hrRules: { cloud: { url: "https://qa.invalid", key: "public-test" } }, rules: {} };
+
+async function main() {
+  const server = http.createServer((req, res) => {
+    const file = path.resolve(root, "." + decodeURIComponent(new URL(req.url, "http://localhost").pathname));
+    if (!file.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }
+    try {
+      const target = fs.statSync(file).isDirectory() ? path.join(file, "index.html") : file;
+      res.setHeader("Content-Type", ({ ".js": "application/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml" })[path.extname(target)] || "application/octet-stream");
+      res.end(fs.readFileSync(target));
+    } catch (_) { res.writeHead(404).end(); }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ executablePath: process.env.OTP_BROWSER_EXE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
+  try {
+    for (const mobile of [false, true]) {
+      const context = await browser.newContext(mobile ? devices["iPhone 13"] : { viewport: { width: 1440, height: 1100 } });
+      let events = [];
+      await context.addInitScript(({ slug }) => {
+        localStorage.setItem("otp_sess_" + slug, "synthetic-test-session");
+        window.__notices = [];
+        class FakeNotification {
+          static permission = "default";
+          static async requestPermission() { this.permission = "granted"; return "granted"; }
+          constructor(title, options) { this.title = title; this.options = options; this.closed = false; window.__notices.push(this); }
+          close() { this.closed = true; }
+        }
+        Object.defineProperty(window, "Notification", { value: FakeNotification, configurable: true });
+      }, { slug });
+      await context.route("**/*", async route => {
+        const req = route.request();
+        if (req.url().startsWith("http://127.0.0.1:")) return route.continue();
+        let body = {}; try { body = req.postDataJSON() || {}; } catch (_) { /* ресурс */ }
+        let response = [];
+        if (req.url().includes("otp_profile_get")) response = { ok: true, payload };
+        else if (req.url().includes("otp_check_session")) response = { ok: true, admin: false };
+        else if (req.url().includes("/functions/v1/api")) {
+          if (String(body.path).startsWith("otp_time_events")) response = events;
+        }
+        return route.fulfill({ json: response });
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      await page.goto(`http://127.0.0.1:${server.address().port}/team/${slug}/start/`);
+      await page.locator("#st-actions [data-act=start]").waitFor();
+      assert.equal(await page.locator("[data-act=start]").isDisabled(), mobile);
+      assert.equal(await page.locator("#st-notifications strong").isVisible(), true);
+      const above = await page.locator("#st-actions").boundingBox();
+      const below = await page.locator("#st-notifications").boundingBox();
+      assert.ok(below.y >= above.y + above.height - 1);
+      assert.equal(await page.evaluate(() => window.__notices.length), 0);
+      await page.evaluate(() => { Notification.permission = "denied"; window.dispatchEvent(new Event("focus")); });
+      await page.waitForFunction(() => document.querySelector("[data-notice-status]").textContent.includes("ЗАБЛОКИРОВАНЫ"));
+      assert.equal(await page.locator("[data-notice-test]").isDisabled(), true);
+      await page.locator("[data-notice-enable]").click();
+      await page.waitForFunction(() => Notification.permission === "granted");
+      assert.equal(await page.locator("[data-notice-enable]").isVisible(), false);
+      await page.locator("[data-notice-test]").click();
+      await page.waitForFunction(() => window.__notices.some(note => note.title === "ОТП: проверка уведомлений"));
+      const secondPage = await context.newPage();
+      await secondPage.goto(page.url());
+      await secondPage.locator("[data-notice-enable]").click();
+      await secondPage.waitForFunction(() => Notification.permission === "granted");
+      await page.waitForFunction(() => window.__notices.some(note => note.title === "Начать смену"));
+      assert.equal(await page.evaluate(() => window.__notices.filter(note => note.title === "Начать смену").length)
+        + await secondPage.evaluate(() => window.__notices.filter(note => note.title === "Начать смену").length), 1);
+      await secondPage.close();
+      events = [
+        { id: "qa-start", empSlug: slug, day, type: "shift_start", at: new Date(Date.now() - 7200000).toISOString() },
+        { id: "qa-break", empSlug: slug, day, type: "break_start", slot: "tech1", at: new Date(Date.now() - 901000).toISOString() },
+      ];
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForFunction(() => document.querySelector("[data-act=slot-tech1]")?.classList.contains("is-run"));
+      assert.equal(await page.locator("[data-act=slot-tech1]").isDisabled(), mobile);
+      await page.waitForFunction(() => window.__notices.some(note => note.title === "Время перерыва закончилось"));
+      events.push({ id: "qa-return", empSlug: slug, day, type: "break_end", slot: "tech1", at: new Date().toISOString() });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForFunction(() => window.__notices.filter(note => note.title === "Время перерыва закончилось").every(note => note.closed));
+      await page.evaluate(() => document.documentElement.dataset.theme = "light");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      assert.deepEqual(errors, []);
+      fs.mkdirSync(path.join(root, ".verify"), { recursive: true });
+      await page.screenshot({ path: path.join(root, ".verify", mobile ? "reminders-mobile.png" : "reminders-windows.png"), fullPage: true });
+      await context.close();
+      console.log(mobile ? "Смартфон: кнопки недоступны без пояснений, разрешение и напоминания работают." : "Windows: кнопки доступны, блок под статусами, разрешение, проверка и снятие уведомления работают.");
+    }
+  } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

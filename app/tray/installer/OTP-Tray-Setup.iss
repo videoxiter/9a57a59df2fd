@@ -5,7 +5,7 @@
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "2.9.0"
+#define AppVersion "3.0.0"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"
 
@@ -40,7 +40,6 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Создать значок на рабочем столе"; GroupDescription: "Дополнительно:"
-Name: "autostart"; Description: "Запускать приложение при входе в Windows"; GroupDescription: "Дополнительно:"; Flags: checkedonce
 
 [Files]
 ; сборка папочная (--onedir): приложение не распаковывает себя в %TEMP%,
@@ -51,12 +50,12 @@ Source: "..\README-СОТРУДНИК.md"; DestDir: "{app}"; Flags: ignoreversio
 [Icons]
 Name: "{group}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsPilotMode
 Name: "{group}\Инструкция (Markdown)"; Filename: "{app}\README-СОТРУДНИК.md"; Check: not IsPilotMode
-Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: autostart; Check: not IsPilotMode
+Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsPilotMode
 Name: "{userdesktop}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsPilotMode
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart; Check: not IsPilotMode
+    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Check: not IsPilotMode
 
 [Run]
 ; запуск через cmd start: процесс отвязывается от установщика и не гаснет

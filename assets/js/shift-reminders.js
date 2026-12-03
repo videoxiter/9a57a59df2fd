@@ -1,0 +1,150 @@
+/* Системные напоминания открытой стартовой страницы. Все даты — МСК. */
+(function (root) {
+  "use strict";
+  const slots = { tech1: [15, "Техперерыв 1"], tech2: [15, "Техперерыв 2"], lunch: [60, "Обед"] };
+  function windowsDesktop(nav) {
+    const ua = String(nav.userAgent || "");
+    if (/Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(ua)) return false;
+    if (nav.userAgentData?.mobile) return false;
+    return /Windows NT/i.test(ua) && (!nav.userAgentData?.platform || nav.userAgentData.platform === "Windows");
+  }
+  const moscowDay = (now) => new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date(now));
+
+  function candidates(data, now = Date.now()) {
+    if (!data.ready || data.day !== moscowDay(now)) return [];
+    const state = data.state;
+    if (state.stopped) return [];
+    const list = [];
+    if (data.work && !state.started) list.push({ key: `${data.day}:start`,
+      title: "Начать смену", body: "Отметьте начало смены в приложении или на стартовой странице." });
+    const active = state.active;
+    if (active && active.type === "break_start" && slots[active.slot]) {
+      const [limit, label] = slots[active.slot];
+      const elapsed = now - active.at;
+      if (elapsed >= limit * 60000) list.push({
+        key: `${data.day}:end:${active.slot}:${active.at}`,
+        repeat: Math.floor((elapsed - limit * 60000) / 60000),
+        title: "Время перерыва закончилось",
+        body: `${label}: лимит ${limit} мин достигнут. Завершите перерыв — вернитесь к работе.`,
+      });
+    }
+    if (!data.work || !state.started || active || data.onLeave) return list;
+    const shift = data.shift || {};
+    const planned = [["tech1", (shift.breaks || [])[0]], ["tech2", (shift.breaks || [])[1]], ["lunch", shift.lunch]];
+    for (const [slot, interval] of planned) {
+      const match = /^(\d{2}:\d{2})\s*[–—-]\s*(\d{2}:\d{2})$/.exec(String(interval || ""));
+      if (!match || state.used.has(slot)) continue;
+      const from = Date.parse(`${data.day}T${match[1]}:00+03:00`);
+      const to = Date.parse(`${data.day}T${match[2]}:00+03:00`);
+      if (now >= from && now < to) list.push({ key: `${data.day}:planned:${slot}:${interval}`,
+        title: "Время перерыва — напоминание", body: `${slots[slot][1]} по графику: ${interval} (МСК).` });
+    }
+    return list;
+  }
+
+  function mount({ host, slug, read }) {
+    if (!host) return;
+    const supported = "Notification" in root && root.isSecureContext;
+    host.innerHTML = `<strong>ОБЯЗАТЕЛЬНО: включите уведомления ОТП в браузере и Windows</strong>
+      <p data-notice-status role="status" aria-live="polite"></p>
+      <div class="st-notice-buttons"><button type="button" class="btn btn-primary" data-notice-enable>Разрешить уведомления</button>
+      <button type="button" class="btn btn-ghost" data-notice-test>Проверить уведомление</button></div>
+      <p><b>1.</b> Нажмите «Разрешить уведомления» и выберите «Разрешить» в запросе браузера.
+      Если уже запрещены: значок настроек слева от адреса → «Разрешения для сайта» → «Уведомления» → «Разрешить».</p>
+      <p><b>2.</b> Windows: «Пуск» → «Параметры» → «Система» → «Уведомления»
+      (в Windows 10 — «Уведомления и действия»). Включите уведомления и баннеры для своего браузера.
+      Выключите «Не беспокоить» / «Фокусировка внимания».</p>
+      <p><b>3.</b> Нажмите «Проверить уведомление» и убедитесь, что Windows показала баннер.</p>
+      <p>Напоминания: начать смену, завершить перерыв на лимите и выйти на перерыв по графику.
+      <b>Оставляйте стартовую страницу открытой.</b> Сон ПК и приостановка вкладки могут задержать уведомление.
+      При закрытом браузере используйте запущенное приложение ОТП.</p>`;
+    const status = host.querySelector("[data-notice-status]");
+    const enable = host.querySelector("[data-notice-enable]");
+    const test = host.querySelector("[data-notice-test]");
+    let lastPermission;
+    const memory = new Map();
+    const activeNotes = new Map();
+    let running = false;
+    const permission = () => supported ? root.Notification.permission : "unsupported";
+    const renderPermission = () => {
+      const value = permission();
+      if (lastPermission === value) return;
+      lastPermission = value;
+      host.classList.toggle("is-allowed", value === "granted");
+      enable.hidden = value === "granted" || value === "unsupported";
+      test.disabled = value !== "granted";
+      status.textContent = {
+        granted: "Браузер разрешает уведомления. Проверьте баннер Windows кнопкой ниже.",
+        denied: "Уведомления ЗАБЛОКИРОВАНЫ. Разрешите их в настройках сайта — шаг 1 ниже.",
+        default: "Уведомления НЕ РАЗРЕШЕНЫ. Нажмите кнопку ниже и разрешите показ.",
+        unsupported: "Этот браузер не поддерживает уведомления здесь. Откройте сайт по HTTPS в Edge или Chrome либо используйте приложение ОТП.",
+      }[value];
+    };
+    const show = (item) => {
+      if (item.key) activeNotes.get(item.key)?.close();
+      const note = new root.Notification(item.title, { body: item.body, tag: "otp-" + (item.key || "test"),
+        requireInteraction: true, renotify: item.repeat !== undefined });
+      if (item.key) {
+        activeNotes.set(item.key, note);
+      }
+      note.onclick = () => { root.focus(); host.scrollIntoView({ block: "center" }); note.close(); };
+      note.onerror = () => { status.textContent = "Браузер не смог показать уведомление. Проверьте настройки Windows по шагу 2."; };
+      return note;
+    };
+    const tick = async () => {
+      renderPermission();
+      const current = read();
+      if (current.ready) {
+        const valid = new Set(candidates(current).map((item) => item.key));
+        for (const [key, note] of activeNotes) {
+          if (!valid.has(key)) { note.close(); activeNotes.delete(key); }
+        }
+      }
+      if (permission() !== "granted" || running) return;
+      running = true;
+      try {
+        for (const item of candidates(read())) {
+          const key = "otp-notice:" + slug + ":" + item.key;
+          const stamp = String(item.repeat ?? "once");
+          const deliver = () => {
+            // Перечитать состояние после ожидания блокировки другой вкладки.
+            if (!candidates(read()).some((current) => current.key === item.key && current.repeat === item.repeat)) return;
+            let saved = memory.get(key);
+            try { saved = root.localStorage.getItem(key) ?? saved; } catch (_) { /* закрыто политикой браузера */ }
+            if (saved === stamp) return;
+            show(item);
+            memory.set(key, stamp);
+            try { root.localStorage.setItem(key, stamp); } catch (_) { /* дедупликация в памяти */ }
+          };
+          if (root.navigator.locks) await root.navigator.locks.request(key, deliver);
+          else deliver();
+        }
+      } catch (_) {
+        status.textContent = "Не удалось показать уведомление. Проверьте разрешения браузера и Windows.";
+      } finally { running = false; }
+    };
+    enable.addEventListener("click", async () => {
+      if (!supported) return;
+      try {
+        await root.Notification.requestPermission();
+        lastPermission = null;
+        renderPermission();
+        await tick();
+      } catch (_) { status.textContent = "Запрос не выполнен. Разрешите уведомления в настройках сайта."; }
+    });
+    test.addEventListener("click", () => {
+      try { show({ title: "ОТП: проверка уведомлений", body: "Если виден этот баннер Windows — уведомления работают." }); }
+      catch (_) { status.textContent = "Пробное уведомление не отправлено. Проверьте настройки браузера и Windows."; }
+    });
+    const timer = root.setInterval(tick, 1000);
+    root.addEventListener("focus", tick);
+    root.document.addEventListener("visibilitychange", tick);
+    root.addEventListener("beforeunload", () => root.clearInterval(timer), { once: true });
+    tick();
+  }
+  const api = { candidates, moscowDay, mount, windowsDesktop };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.OTP_SHIFT_REMINDERS = api;
+})(typeof window !== "undefined" ? window : globalThis);

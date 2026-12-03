@@ -17,6 +17,13 @@ const CORS = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
+function windowsDesktopRequest(req: Request) {
+  const ua = req.headers.get("user-agent") || "";
+  return /Windows NT/i.test(ua) && !/Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(ua)
+    && req.headers.get("sec-ch-ua-mobile") !== "?1"
+    && (!req.headers.has("sec-ch-ua-platform") || req.headers.get("sec-ch-ua-platform") === '"Windows"');
+}
+
 function eventSource(client: any, device: string, userAgent: string) {
   const clean = (value: unknown) => String(value || "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 160);
   if (client?.kind === "app" || device) {
@@ -100,9 +107,17 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: "not your event" }, 403);
       }
     }
+    const guarded = rows.some((r) => ["shift_start", "break_end", "absence_end"].includes(r.type));
+    const desktop = windowsDesktopRequest(req);
+    const mobile = /Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(req.headers.get("user-agent") || "")
+      || req.headers.get("sec-ch-ua-mobile") === "?1";
+    const appDevice = p.device && p.client?.kind !== "web" && (!p.client?.os || p.client.os === "Windows");
+    if (guarded && !desktop && (mobile || !appDevice)) {
+      return json({ ok: false, error: "action_unavailable" }, 403);
+    }
     // v17: «старт смены только из приложения». Проверяем токен устройства,
     // который приложение получает через otp_device_claim и присылает в p.device.
-    if (s.onlyApp && !s.admin && rows.some((r) => r && r.type === "shift_start")) {
+    if ((guarded && !desktop) || (s.onlyApp && !s.admin && rows.some((r) => r && r.type === "shift_start"))) {
       const dev = String(p.device || "");
       if (!dev) return json({ ok: false, error: "start_only_from_app" }, 403);
       const dq = await fetch(
@@ -147,6 +162,13 @@ Deno.serve(async (req: Request) => {
     const m = String(path).match(/empSlug=eq\.([^&]+)/);
     if (!m || decodeURIComponent(m[1]) !== s.slug) {
       return json({ ok: false, error: "not your request" }, 403);
+    }
+  }
+  // Возврат из увольнительной также меняет текущий статус.
+  if (table === "otp_requests" && method === "PATCH" && !windowsDesktopRequest(req)) {
+    const rows = Array.isArray(p.body) ? p.body : [p.body];
+    if (rows.some((row) => row && Object.hasOwn(row, "to"))) {
+      return json({ ok: false, error: "action_unavailable" }, 403);
     }
   }
 

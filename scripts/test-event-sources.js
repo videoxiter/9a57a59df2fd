@@ -19,16 +19,18 @@ vm.runInNewContext(code, {
     calls.push({ url, body });
     if (url.includes("/otp_sessions?")) return response([{ slug: "example" }]);
     if (url.includes("/otp_staff?")) return response([{ is_admin: admin, active: true }]);
+    if (url.includes("/otp_devices?")) return response([{ device: "test-device" }]);
+    if (url.includes("/otp_requests?")) return response([]);
     if (url.endsWith("/rpc/otp_events_insert_with_sources")) return response(body.p_rows);
     if (url.endsWith("/rpc/otp_event_sources_get")) return response([{ event_id: event.id, source: { kind: "app", host: "TEST-PC" } }]);
     if (url.includes("/otp_time_events?")) return response([event]);
     throw Error("Неожиданный запрос " + url);
   },
 });
-async function api(payload) {
+async function api(payload, agent = browserAgent, headers = {}) {
   calls = [];
   return handler(new Request("https://example.invalid/functions/v1/api", {
-    method: "POST", headers: { "Content-Type": "application/json", "User-Agent": browserAgent },
+    method: "POST", headers: { "Content-Type": "application/json", "User-Agent": agent, ...headers },
     body: JSON.stringify({ token: "11111111-1111-1111-1111-111111111111", ...payload }),
   }));
 }
@@ -70,5 +72,32 @@ async function api(payload) {
   assert.equal(packet.body[0]._source, undefined);
   assert.equal(packet.event_sources[event.id].userAgent, browserAgent);
   assert.ok(queued._source, "Источник должен сохраниться в локальной очереди");
+  admin = false;
+  const phone = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
+  for (const agent of [phone, "Mozilla/5.0 (iPhone) Safari/605.1", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605.1", "Mozilla/5.0 (X11; Linux x86_64) Chrome/131"] ) {
+    for (const type of ["shift_start", "break_end", "absence_end"]) {
+      result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, agent);
+      assert.equal(result.status, 403, agent + ": " + type);
+      assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_events_insert_with_sources")));
+    }
+  }
+  result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type: "break_start" }] }, phone);
+  assert.equal(result.status, 200);
+  result = await api({ path: "otp_time_events", method: "POST", body: [event], client: { kind: "app", os: "Windows" }, device: "test-device" }, phone);
+  assert.equal(result.status, 403, "Телефон не может обойти ограничение через client.kind или device");
+  result = await api({ path: "otp_time_events", method: "POST", body: [event], event_sources: { [event.id]: { userAgent: browserAgent } } }, phone);
+  assert.equal(result.status, 403, "Источник старого события не определяет текущую платформу");
+  result = await api({ path: "otp_time_events", method: "POST", body: [event] }, browserAgent, { "sec-ch-ua-mobile": "?1" });
+  assert.equal(result.status, 403);
+  result = await api({ path: "otp_time_events", method: "POST", body: [event], device: "test-device" }, "Python-urllib/3.13");
+  assert.equal(result.status, 200, "Старое приложение с подтверждённым устройством продолжает работать");
+  assert.ok(calls.some(call => call.url.includes("/otp_devices?")));
+  result = await api({ path: "otp_time_events", method: "POST", body: [event], client: { kind: "app", os: "Windows" } }, "Python-urllib/3.13");
+  assert.equal(result.status, 403, "Заявление app без устройства не даёт разрешения");
+  result = await api({ path: "otp_requests?empSlug=eq.example&id=eq.test", method: "PATCH", body: { to: "12:00" } }, phone);
+  assert.equal(result.status, 403);
+  result = await api({ path: "otp_requests?empSlug=eq.example&id=eq.test", method: "PATCH", body: { to: "12:00" } });
+  assert.equal(result.status, 200);
   console.log("Источники событий: запись, очередь, старое приложение и доступ руководителя проверены.");
+  console.log("Ограничение платформы: Windows, смартфоны, планшеты, Mac/Linux, Client Hints, пакеты и приложение проверены.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
