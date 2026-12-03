@@ -107,7 +107,10 @@ def update_dates_only(existing, generated):
         raise ValueError("На странице несколько блоков важных дат; требуется проверка")
     block = blocks[0][0]
     if current:
-        return existing[:current[0].start()] + block + existing[current[0].end():]
+        existing = existing[:current[0].start()] + existing[current[0].end():]
+    # Старое имя блока отсутствий сохраняется на уже опубликованных страницах.
+    absence = re.search(r'<p\b[^>]*>\s*(?:<strong>)?\s*(?:Важные даты|Отпуска и другие отсутствия)\s*:?\s*(?:</strong>)?\s*</p>', existing)
+    tables = list(re.finditer(r'<table\b[^>]*>.*?</table>', existing, re.S))
     legend = re.search(r'<h3\b[^>]*>\s*Условные обозначения\s*</h3>', existing)
-    at = legend.start() if legend else len(existing)
+    at = absence.start() if absence else tables[1].start() if len(tables) > 1 else legend.start() if legend else len(existing)
     return existing[:at] + block + existing[at:]

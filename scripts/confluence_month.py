@@ -121,6 +121,7 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     intro += f'<p><strong>Выходных смен — {weekend_total}.</strong></p>'
     header = '<tr><th>ФИО</th>' + ''.join('<th style="text-align: center;">' + h + '</th>' for h in ['Раб.дней','Ночные вых.','Дневные вых.','Всего вых.см.','Всего смен']) + '</tr>'
     body = intro + table_open(0,57.3454) + '<tbody>' + header + ''.join(summary_rows) + '</tbody></table><p><br /></p>'
+    body += build_dates(month, ordered, occasions, person, holidays)
     body += build_absences(month, cell, ordered, schedule, person)
     def date_header(day):
         # Используем оформление заголовка образца, сохраняя отдельный стиль выходных.
@@ -162,7 +163,6 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
             label = line_labels.get(line, '<td style="text-align: center;"><strong><u>' + html.escape(line) + '</u></strong></td>')
             line_rows.append('<tr>' + label + ''.join(rendered) + '</tr>')
         body += '<p><br /></p><h2>РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
-    body += build_dates(month, ordered, occasions, person, holidays)
     body += '<h3>Условные обозначения</h3>'
     for symbol, info in (legend or {}).items():
         example = symbol_cell(symbol)

@@ -95,6 +95,21 @@ class ImportantDatesTest(unittest.TestCase):
         self.assertIn("20.12.2098", second)
         self.assertEqual(second.replace(new_block, ""), existing)
 
+    def test_existing_panel_moves_above_absences_without_changing_tables(self):
+        block = build_dates("2098-12", [], [], html.escape)
+        for heading in ["Важные даты:", "Отпуска и другие отсутствия:"]:
+            with self.subTest(heading=heading):
+                original = ('<table><tr><td>Итоги</td></tr></table><p><strong>' + heading
+                            + '</strong></p><p>Отпуск</p><table><tr><td>Смены</td></tr></table>')
+                result = update_dates_only(original + block, block)
+                self.assertLess(result.index(block), result.index(heading))
+                self.assertEqual(result.replace(block, ""), original)
+                self.assertEqual(update_dates_only(result, block), result)
+
+    def test_full_month_places_dates_before_absences_and_calendar(self):
+        _, body = build_month("2098-12", {"one": {"1": "О"}}, self.employees)
+        self.assertLess(body.index("📌 Важные даты"), body.index("Отпуска и другие отсутствия"))
+
     def test_dates_only_rejects_ambiguous_sections(self):
         block = build_dates("2098-12", [], [], html.escape)
         with self.assertRaises(ValueError):
