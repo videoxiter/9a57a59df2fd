@@ -107,7 +107,7 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: "not your event" }, 403);
       }
     }
-    const guarded = rows.some((r) => !["break_start", "absence_start"].includes(r.type));
+    const guarded = rows.some((r) => r.type !== "absence_start");
     const desktop = windowsDesktopRequest(req);
     const mobile = /Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(req.headers.get("user-agent") || "")
       || req.headers.get("sec-ch-ua-mobile") === "?1";
