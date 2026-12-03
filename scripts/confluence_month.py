@@ -7,6 +7,7 @@ from datetime import date
 from schedule_lines import weekly_lines, line_coverage_issues, coverage_message
 from confluence_absences import build_absences
 from confluence_dates import build_dates
+from confluence_elapsed import highlight_elapsed_days
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
 OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
@@ -182,4 +183,4 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
         body += '.</p>'
     if number == 12:
         body += '<p><strong>31 декабря:</strong> I — 05:00–10:00; II — 08:00–13:00; III — 10:00–15:00. Все три смены без обеда.</p>'
-    return title, body
+    return title, highlight_elapsed_days(body, month)

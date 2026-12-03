@@ -291,6 +291,15 @@ def sync_failure_code(error):
     return "sync_failed"
 
 
+def update_elapsed_if_due(options):
+    if options.task_id or options.no_push or not (options.auto or options.if_requested):
+        return
+    try:
+        run("highlight_confluence_days.py")
+    except Exception as error:
+        log("Заливка дат Confluence: повтор при следующей проверке:", safe_error(error))
+
+
 def main():
     global args
     ap = argparse.ArgumentParser()
@@ -299,6 +308,8 @@ def main():
     ap.add_argument("--if-requested", action="store_true", help="синхронизировать только по запросу с сайта")
     ap.add_argument("--no-push", action="store_true", help="не пушить в git")
     args = ap.parse_args()
+
+    update_elapsed_if_due(args)
 
     # очередь задач из админки (создание страниц сотруднику) — в любом режиме
     process_tasks(args.task_id)
