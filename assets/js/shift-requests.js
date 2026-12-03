@@ -94,6 +94,18 @@
     if (row.status === "manager_pending") return admin ? "Ожидает вашего решения" : "Ожидает решения руководителя";
     return ({ approved: "Согласовано", rejected: "Отказано", cancelled: "Отменено", stale: "График изменился — нужно новое предложение" })[row.status] || row.status;
   }
+  function recipientAnswer(row) {
+    const laterDecision = row.recipient_answered_at && row.decided_at && row.recipient_answered_at !== row.decided_at;
+    const declined = row.status === "rejected" && row.decided_by === row.recipient_slug && !laterDecision;
+    const accepted = ["manager_pending", "approved", "stale"].includes(row.status)
+      || (row.status === "rejected" && row.recipient_answered_at && ((row.decided_by && row.decided_by !== row.recipient_slug) || laterDecision));
+    const answer = declined ? "отказался" : accepted ? "согласен" : row.recipient_answered_at ? "ответ получен" : "ещё не ответил";
+    const at = row.recipient_answered_at && new Date(row.recipient_answered_at);
+    const time = at && !Number.isNaN(at.getTime()) ? new Intl.DateTimeFormat("ru-RU", {
+      timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short",
+    }).format(at) + " МСК" : "";
+    return `<p class="sr-recipient-answer"><b>Ответ второго сотрудника:</b> ${esc(row.recipient_name || "Сотрудник")} — <strong>${answer}</strong>${time ? " · " + esc(time) : ""}</p>`;
+  }
   function render(rows) {
     if (admin) rows = rows.filter((row) => row.status !== "recipient_pending" || row.recipient_slug === actor || row.author_slug === actor);
     const signature = JSON.stringify([actor, admin, rows]);
@@ -116,13 +128,14 @@
         <h3>${row.kind === "gift" ? "Передача выходной смены" : "Обмен сменами"}</h3>
         <p>${esc(row.author_name)} → ${esc(row.recipient_name)}</p>
         <p>${dateText(row.own_date)}${row.own_shift ? " · " + esc(row.own_shift) : ""}${row.kind === "swap" ? " ↔ " + dateText(row.target_date) + (row.target_shift ? " · " + esc(row.target_shift) : "") : ""}</p>
+        ${recipientAnswer(row)}
         <p class="sr-status" data-state="${esc(row.status)}">${esc(status(row))}</p>
         ${row.note ? `<p>Комментарий: ${esc(row.note)}</p>` : ""}
         ${row.decision_reason || row.reason ? `<p>Причина решения: ${esc(row.decision_reason || row.reason)}</p>` : ""}
         ${row.status === "approved" ? `<p class="sr-muted">${esc(publication(row))}</p>` : ""}
         ${canAct ? `<label>Комментарий к решению<textarea maxlength="1000" rows="2" aria-label="Комментарий к решению по заявке"></textarea></label>
-          <div class="sr-actions"><button class="btn btn-primary" type="button" data-action="${managerAction ? "approve" : "accept"}">${managerAction ? "Согласовать" : "Согласиться"}</button>
-          <button class="btn btn-ghost" type="button" data-action="${managerAction ? "reject" : "decline"}">Отказать</button></div>` : ""}
+          <div class="sr-actions"><button class="btn btn-primary" type="button" data-action="${managerAction ? "approve" : "accept"}">${managerAction ? "Согласовать" : "Согласен"}</button>
+          <button class="btn btn-ghost" type="button" data-action="${managerAction ? "reject" : "decline"}">${managerAction ? "Отказать" : "Отказ"}</button></div>` : ""}
       </article>`;
     }).join("") : '<p class="sr-muted">Заявок пока нет.</p>';
     list.querySelectorAll(".sr-card textarea").forEach((input) => {

@@ -66,7 +66,7 @@
       profile.src = PREFIX + "assets/js/profile.js?v=20261203-reminders";
       profile.onload = function () {
         var shifts = document.createElement("script");
-        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261203-visible";
+        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261203-answer";
         document.body.appendChild(shifts);
       };
       document.body.appendChild(profile);

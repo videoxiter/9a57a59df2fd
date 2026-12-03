@@ -48,6 +48,8 @@ async function pageFor(role, url, width) {
       }
       if (rpc === "otp_shift_request_respond") {
         rows[0].status = body.p_accept ? "manager_pending" : "rejected";
+        rows[0].recipient_answered_at = "2098-12-03T08:53:00Z";
+        rows[0].decided_by = body.p_accept ? null : b.id;
         rows[0].decision_reason = body.p_reason;
         response = { ok: true, status: rows[0].status };
       }
@@ -56,6 +58,7 @@ async function pageFor(role, url, width) {
         if (failDecision) response = { ok: false, error: "stale_schedule" };
         else {
           rows[0].status = body.p_approve ? "approved" : "rejected";
+          rows[0].decided_by = "admin";
           rows[0].decision_reason = body.p_reason;
           rows[0].publication_tasks = [{ id: "job", kind: "publish_confluence_schedule", stage: "queued" }];
           response = { ok: true, status: rows[0].status };
@@ -97,6 +100,8 @@ async function run(width) {
   await author.page.waitForFunction(() => !document.querySelector('.sr-form [type="submit"]').disabled);
   await form.locator('[type="submit"]').click();
   await author.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Ожидает ответа сотрудника"));
+  assert.match(await author.page.locator('.sr-recipient-answer').textContent(), /ещё не ответил/);
+  assert.equal(await author.page.locator('[data-action="approve"]').count(), 0);
   assert.equal(createBody.p_kind, "gift");
   assert.equal(createBody.p_target_date, null);
   assert.equal(createBody.p_expected.own_shift, "I");
@@ -110,9 +115,15 @@ async function run(width) {
   assert.equal(createBody.p_kind, "swap");
   assert.equal(await author.page.locator(".sr-card script").count(), 0);
   const recipient = await pageFor("recipient", `team/${b.slug}/graph/index.html`, width);
+  assert.equal(await recipient.page.locator('[data-action="accept"]').textContent(), "Согласен");
+  assert.equal(await recipient.page.locator('[data-action="decline"]').textContent(), "Отказ");
   await recipient.page.locator('[data-action="accept"]').click();
   await recipient.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Ожидает решения руководителя"));
   const manager = await pageFor("admin", "1bceb335668c/index.html", width);
+  await manager.page.locator('.sr-recipient-answer').waitFor();
+  const confirmation = await manager.page.locator('.sr-recipient-answer').textContent();
+  assert.ok(confirmation.includes(b.fullName + " — согласен"));
+  assert.match(confirmation, /11:53 МСК/);
   await manager.page.locator('[data-action="approve"]').click();
   await manager.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Confluence: в очереди"));
   assert.equal(decision.p_approve, true);
@@ -128,6 +139,15 @@ async function run(width) {
   await manager.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Отказано"));
   await author.page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await author.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Не хватает покрытия"));
+  assert.match(await manager.page.locator('.sr-recipient-answer').textContent(), /согласен/);
+  rows[0].decided_by = b.id;
+  rows[0].decided_at = "2098-12-03T09:00:00Z";
+  await manager.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await manager.page.waitForFunction(() => document.querySelector('.sr-recipient-answer').textContent.includes('согласен'));
+  rows[0].decided_at = rows[0].recipient_answered_at;
+  await manager.page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await manager.page.waitForFunction(() => document.querySelector('.sr-recipient-answer').textContent.includes('отказался'));
+  assert.equal(await manager.page.locator('[data-action="approve"]').count(), 0);
   const managerView = await pageFor("admin", `team/${a.slug}/graph/index.html`, width);
   await managerView.page.locator('.sr-entry a').click();
   const viewedForm = managerView.page.locator('.sr-form');
