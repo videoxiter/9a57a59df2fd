@@ -14,6 +14,8 @@ jobs:
           node-version: "22"
       - name: Канал и личные уведомления о превышении перерывов
         run: node scripts/test-cron-notifications.js
+      - name: Проверка записи статусов
+        run: node scripts/test-event-sources.js
 
   check:
     runs-on: ubuntu-latest

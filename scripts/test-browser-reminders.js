@@ -93,6 +93,15 @@ async function main() {
       events.push({ id: "qa-return", empSlug: slug, day, type: "break_end", slot: "tech1", at: new Date().toISOString() });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.waitForFunction(() => window.__notices.filter(note => note.title === "Время перерыва закончилось").every(note => note.closed));
+      await page.waitForFunction(() => !document.querySelector("[data-act=slot-tech1]")?.classList.contains("is-run"));
+      assert.equal(await page.locator("[data-act=stop]").isDisabled(), mobile);
+      assert.equal(await page.locator("[data-act=slot-tech2]").isDisabled(), false);
+      assert.equal(await page.locator("[data-act=slot-lunch]").isDisabled(), false);
+      assert.equal(await page.locator("[data-act=absence]").isDisabled(), false);
+      events.push({ id: "qa-absence", empSlug: slug, day, type: "absence_start", slot: "absence", at: new Date().toISOString(), reason: "Тест" });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForFunction(() => document.querySelector("[data-act=absence]")?.classList.contains("is-run"));
+      assert.equal(await page.locator("[data-act=absence]").isDisabled(), mobile);
       await page.evaluate(() => document.documentElement.dataset.theme = "light");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);

@@ -63,7 +63,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261130-legend";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261203-reminders";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261203-actions";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261203-answer";

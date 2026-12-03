@@ -75,14 +75,28 @@ async function api(payload, agent = browserAgent, headers = {}) {
   admin = false;
   const phone = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
   for (const agent of [phone, "Mozilla/5.0 (iPhone) Safari/605.1", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605.1", "Mozilla/5.0 (X11; Linux x86_64) Chrome/131"] ) {
-    for (const type of ["shift_start", "break_end", "absence_end"]) {
+    for (const type of ["shift_start", "shift_stop", "break_end", "absence_end", "unknown_event"]) {
       result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, agent);
       assert.equal(result.status, 403, agent + ": " + type);
       assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_events_insert_with_sources")));
     }
   }
-  result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type: "break_start" }] }, phone);
-  assert.equal(result.status, 200);
+  for (const type of ["break_start", "absence_start"]) {
+    result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, phone);
+    assert.equal(result.status, 200, "Начало паузы доступно: " + type);
+  }
+  result = await api({ path: "otp_time_events", method: "POST", body: [
+    { ...event, type: "break_start" }, { ...event, id: "queued-stop", type: "shift_stop" },
+  ], event_sources: { "queued-stop": { userAgent: browserAgent } } }, phone);
+  assert.equal(result.status, 403, "Смешанная старая очередь отклоняется целиком");
+  assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_events_insert_with_sources")));
+  for (const type of ["shift_start", "shift_stop", "break_end", "absence_end"]) {
+    result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] });
+    assert.equal(result.status, 200, "Windows продолжает работать: " + type);
+    result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }],
+      device: "test-device", client: { kind: "app", os: "Windows" } }, phone);
+    assert.equal(result.status, 403, "Подмена client не разрешает: " + type);
+  }
   result = await api({ path: "otp_time_events", method: "POST", body: [event], client: { kind: "app", os: "Windows" }, device: "test-device" }, phone);
   assert.equal(result.status, 403, "Телефон не может обойти ограничение через client.kind или device");
   result = await api({ path: "otp_time_events", method: "POST", body: [event], event_sources: { [event.id]: { userAgent: browserAgent } } }, phone);

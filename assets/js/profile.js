@@ -2512,7 +2512,7 @@ function robotMenuHtml() {
     let events = [];
     let remindersReady = false;
     const desktopActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.windowsDesktop(navigator) === true;
-    const actionAllowed = (act, st) => desktopActionsAllowed() || !(act === "start" || act === "leave-end"
+    const actionAllowed = (act, st) => desktopActionsAllowed() || !(act === "start" || act === "stop" || act === "leave-end"
       || (act === "absence" && st.active?.type === "absence_start")
       || (String(act).startsWith("slot-") && st.active?.type === "break_start" && st.active.slot === act.slice(5)));
     let timer = null;
