@@ -6,6 +6,7 @@ from datetime import date
 
 from schedule_lines import weekly_lines, line_coverage_issues, coverage_message
 from confluence_absences import build_absences
+from confluence_dates import build_dates
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
 OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
@@ -45,7 +46,7 @@ def template_people(template, employees, user_name=None):
     return ordered, mentions
 
 
-def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None):
+def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None, occasions=None):
     year, number = map(int, month.split("-"))
     total_days = calendar.monthrange(year, number)[1]
     title = f"График на {MONTHS[number]} {year}г."
@@ -161,6 +162,7 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
             label = line_labels.get(line, '<td style="text-align: center;"><strong><u>' + html.escape(line) + '</u></strong></td>')
             line_rows.append('<tr>' + label + ''.join(rendered) + '</tr>')
         body += '<p><br /></p><h2>РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
+    body += build_dates(month, ordered, occasions, person, holidays)
     body += '<h3>Условные обозначения</h3>'
     for symbol, info in (legend or {}).items():
         example = symbol_cell(symbol)

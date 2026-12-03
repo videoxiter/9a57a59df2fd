@@ -60,4 +60,4 @@ def build_absences(month, cell, employees, schedule, person):
                 text += ", замещает " + person(replacement)
             notes.append((list(KINDS).index(symbol), "<p><strong>" + text + ".</strong></p>"))
     content = "".join(text for _, text in sorted(notes, key=lambda item: item[0]))
-    return ('<p><strong>Важные даты:</strong></p>' + content) if notes else ""
+    return ('<p><strong>Отпуска и другие отсутствия:</strong></p>' + content) if notes else ""

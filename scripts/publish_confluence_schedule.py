@@ -19,6 +19,7 @@ import sys
 import urllib.request
 
 from schedule_lines import weekly_lines
+from confluence_dates import load_occasions, update_dates_only
 from confluence_summary import update_summary
 from confluence_month import build_month, template_people, plain, MONTHS as MONTHS_UPPER
 from task_progress import report, fail
@@ -65,7 +66,9 @@ def summary_displays_month(body, month):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--month", required=True)
-    ap.add_argument("--dry-run", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--dates-only", action="store_true", help="Обновить только важные даты существующей месячной страницы")
     ap.add_argument("--monthly-only", action="store_true", help="Обновить месячную страницу без изменения сводной")
     ap.add_argument("--summary-if-current", action="store_true", help="Обновить сводную, только если она показывает выбранный месяц")
     args = ap.parse_args()
@@ -93,7 +96,8 @@ def main():
                 schedule["vacations"][str(year)] = fc.parse_vacations(client, client.body(source["pageId"]), year)
     title, body = build_html(args.month, sch.get("cell") or {}, payload.get("employees") or [],
                              template=template, user_name=client.user if client else None,
-                             schedule=schedule, legend=fc.LEGEND)
+                             schedule=schedule, legend=fc.LEGEND,
+                             occasions=load_occasions(os.environ.get("OTP_INPUT_ROOT", ROOT)))
 
     if args.dry_run:
         out = os.path.join(ROOT, "downloads", f"confluence-{args.month}.html")
@@ -129,8 +133,14 @@ def main():
             raise RuntimeError("Confluence не подтвердил новую версию страницы")
         return f"{fc.BASE}/pages/viewpage.action?pageId={saved['id']}"
 
-    monthly_url = write_page(pid, title, body)
-    if args.monthly_only:
+    page = None
+    if args.dates_only:
+        if not pid:
+            raise RuntimeError("Для обновления важных дат нужна существующая месячная страница")
+        page = client.get(f"/rest/api/content/{pid}?expand=version,space,body.storage")
+        body = update_dates_only(page["body"]["storage"]["value"], body)
+    monthly_url = write_page(pid, page["title"] if page else title, body, page)
+    if args.monthly_only or args.dates_only:
         report("done", 100, "Месячная страница Confluence обновлена", monthly=monthly_url)
         return 0
     report("confluence_summary", 65, "Обновление сводной страницы отдела", monthly=monthly_url)
