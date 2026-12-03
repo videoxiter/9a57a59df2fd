@@ -2146,11 +2146,12 @@ function robotMenuHtml() {
       })
       .catch(() => {});
   }
-  function stEvents(day) {
+  function stEvents(day, strict = false) {
     const mine = (l) => l.filter((e) => e.empSlug === ME_SLUG && e.day === day);
     stFlush();   // догоняем очередь (в т.ч. прошлых дней), не ждём её
     return stApi(`otp_time_events?select=*&day=eq.${day}&empSlug=eq.${ME_SLUG}`)
       .then((rows) => {
+        if (strict && !Array.isArray(rows)) throw new Error("Не подтверждено состояние смены");
         const list = Array.isArray(rows) ? rows : [];
         // события, которые ещё не ушли, показываем сразу (они в локальной очереди)
         const ids = new Set(list.map((e) => e.id));
@@ -2158,7 +2159,7 @@ function robotMenuHtml() {
         if (pending.length) list.push(...pending);
         return mine(list);
       })
-      .catch(() => mine(stLocal()));
+      .catch((error) => { if (strict) throw error; return mine(stLocal()); });
   }
   function stAdd(ev) {
     ev._source = ev._source || { kind: "web", userAgent: navigator.userAgent };
@@ -2337,6 +2338,7 @@ function robotMenuHtml() {
         <div class="st-timer-wrap"><div class="st-timer" id="st-timer">00:00:00</div><div class="st-bar"><div class="st-bar-fg" id="st-bar"></div></div><span class="st-timer-h" id="st-norm-h">отработано за день · МСК</span></div>
       </div>
       <div class="st-actions" id="st-actions"></div>
+      <div class="st-notifications" id="st-notifications"></div>
       <div class="st-outbox" id="st-outbox" hidden></div>
       <div class="st-note" id="st-note"></div>
       <div class="st-week" id="st-week"></div>
@@ -2489,8 +2491,8 @@ function robotMenuHtml() {
     const noteEl = document.getElementById("st-note");
     if (!box || !statusEl) return;
 
-    const today = stIsoDate(new Date());
-    const now = new Date(`${today}T12:00:00`);
+    let today = window.OTP_SHIFT_REMINDERS?.moscowDay(Date.now()) || stIsoDate(new Date());
+    let now = new Date(`${today}T12:00:00`);
     let shiftInfo = stShift(now);
     let dayKind = stDayKind(now, shiftInfo);
     let isWorkDay = dayKind.kind === "work";
@@ -2508,6 +2510,11 @@ function robotMenuHtml() {
         .catch(local);
     };
     let events = [];
+    let remindersReady = false;
+    const desktopActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.windowsDesktop(navigator) === true;
+    const actionAllowed = (act, st) => desktopActionsAllowed() || !(act === "start" || act === "leave-end"
+      || (act === "absence" && st.active?.type === "absence_start")
+      || (String(act).startsWith("slot-") && st.active?.type === "break_start" && st.active.slot === act.slice(5)));
     let timer = null;
     const barEl = document.getElementById("st-bar");
     let absenceOpen = false;
@@ -2658,7 +2665,7 @@ function robotMenuHtml() {
       /* кнопки */
       const btn = (opts) => {
         const isPend = !!pending && opts.act === pending.act;
-        const dis = opts.disabled || (pending && !isPend);   // во время отсчёта — всё, кроме этой
+        const dis = opts.disabled || !actionAllowed(opts.act, st) || (pending && !isPend);
         const label = isPend ? `${pendingLabel(pending)} · ${pendLeft(pending)} с` : opts.label;
         const icon = isPend ? "ph-hourglass" : opts.icon;
         return `<button class="st-btn${opts.run ? " is-run" : ""}${opts.used && !isPend ? " is-used" : ""}${isPend ? " is-pending" : ""}" data-act="${opts.act}" ${dis ? "disabled" : ""}${isPend ? ' title="Повторный клик — применить сразу"' : ""}>
@@ -2693,7 +2700,7 @@ function robotMenuHtml() {
       }));
       if (lwNowActive) {
         const lwPend = !!pending && pending.act === "leave-end";
-        const lwDis = pending && !lwPend;
+        const lwDis = !desktopActionsAllowed() || (pending && !lwPend);
         buttons.push(`<button class="st-btn st-btn-leave${lwPend ? " is-pending" : ""}" data-act="leave-end" ${lwDis ? "disabled" : ""}${lwPend ? ' title="Повторный клик — применить сразу"' : ""}><i class="ph-bold ${lwPend ? "ph-hourglass" : "ph-door-open"}" aria-hidden="true"></i><span>${escHtml(lwPend ? `${pendingLabel(pending)} · ${pendLeft(pending)} с` : "Завершить увольнительную")}</span>${lwPend ? '<i class="st-pend-bar"></i>' : ""}</button>`);
       }
       buttons.push(btn({
@@ -2725,6 +2732,7 @@ function robotMenuHtml() {
        extra передаётся из окна отсчёта: для отсутствия — выбранная причина
        (форма к моменту срабатывания уже перерисована, DOM читать нельзя). */
     const execute = async (act, extra) => {
+      if (!actionAllowed(act, stCalc(events, Date.now(), winsNow()))) return;
       if (act === "start") {
         await window.OTP_LIVE_SCHEDULE?.refresh(true);
         if (!isWorkDay) { render(); return; }
@@ -2826,7 +2834,7 @@ function robotMenuHtml() {
        Анти-двойной-клик 3 с остаётся внутри execute(). */
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]");
-      if (!b) return;
+      if (!b || b.disabled) return;
       const act = b.dataset.act;
       if (act === "cancel-pending") {
         // отмена отметки отсутствия — возвращаем форму с выбранной причиной
@@ -2846,6 +2854,7 @@ function robotMenuHtml() {
         return;                                   // остальные кнопки disabled
       }
       const st = stCalc(events, Date.now(), winsNow());
+      if (!actionAllowed(act, st)) return;
       /* причина отсутствия снимается ДО отсчёта: кнопка «Отметить» исчезнет
          при перерисовке, а через 10 секунд форму уже не прочитать */
       let extra = null;
@@ -2876,13 +2885,31 @@ function robotMenuHtml() {
     renderStOutbox();
     if (emp.canManage) initStartSync();   // главный специалист: синхронизация графика
     loadLeaveWins().then((w) => { leaveWins = w; render(); }).catch(() => {});
-    stEvents(today).then((rows) => { events = rows || []; render(); }).catch(() => {});
+    window.OTP_SHIFT_REMINDERS?.mount({ host: document.getElementById("st-notifications"), slug: ME_SLUG,
+      read: () => ({ day: today, work: isWorkDay, shift: shiftInfo && shiftInfo.sh,
+        ready: remindersReady, state: stCalc(events, Date.now(), winsNow()),
+        onLeave: winsNow().some((w) => Date.now() >= w.from && Date.now() < w.to) }) });
     /* Синхронизация между устройствами: состояние и кнопки подтягиваются из облака,
        поэтому нажатие на телефоне и на компьютере не расходится. */
+    let syncGeneration = 0;
     const stSync = () => {
-      if (document.visibilityState && document.visibilityState !== "visible") return;
-      stEvents(today).then((rows) => { events = rows || []; render(); renderStOutbox(); }).catch(() => {});
+      const currentDay = window.OTP_SHIFT_REMINDERS?.moscowDay(Date.now()) || stIsoDate(new Date());
+      if (today !== currentDay) {
+        today = currentDay;
+        now = new Date(`${today}T12:00:00`);
+        events = []; remindersReady = false; pending = null; leaveWins = [];
+        shiftInfo = stShift(now); dayKind = stDayKind(now, shiftInfo); isWorkDay = dayKind.kind === "work";
+        renderShift(); render();
+        loadLeaveWins().then((w) => { leaveWins = w; render(); }).catch(() => {});
+        window.OTP_LIVE_SCHEDULE?.refresh(true);
+      }
+      const generation = ++syncGeneration;
+      stEvents(today, true).then((rows) => {
+        if (generation !== syncGeneration) return;
+        events = rows || []; remindersReady = true; render(); renderStOutbox();
+      }).catch(() => { if (generation === syncGeneration) remindersReady = false; });
     };
+    stSync();
     setInterval(stSync, 15000);
     document.addEventListener("visibilitychange", stSync);
     window.addEventListener("focus", stSync);

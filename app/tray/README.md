@@ -25,7 +25,8 @@
 ## Windows
 
 1. Готовый файл: `dist\OtpTray\OtpTray.exe` — запусти его из папки сборки вместе с каталогом `_internal`.
-2. Автозапуск при входе в систему:
+2. При установке и обновлении автозапуск включается обязательно без отдельной
+   галочки; установленный EXE восстанавливает его при запуске. Для ручной установки:
    ```
    powershell -ExecutionPolicy Bypass -File install_autostart_windows.ps1
    ```
@@ -35,7 +36,9 @@
      --icon app\assets\app.ico --add-data "app\tray\icons;icons" ^
      --distpath app\tray\dist --workpath app\tray\build app\tray\otp_tray.py
    ```
-4. Удалить автозапуск: `Unregister-ScheduledTask -TaskName 'OTP Tray' -Confirm:$false`.
+4. Обязательные окна начала смены и возврата на лимите описаны в
+   `docs/ОБЯЗАТЕЛЬНЫЕ-НАПОМИНАНИЯ.md`. Они сохраняются до изменения статуса;
+   кнопка применяет его сразу, при ошибке остаётся доступной повторная попытка.
 
 Установщик собирается из папочной сборки через `ISCC.exe app\tray\installer\OTP-Tray-Setup.iss`.
 Для изолированной установки размести установщик в пилотной папке и передай `/PILOT=1`.

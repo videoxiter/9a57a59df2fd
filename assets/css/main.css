@@ -3434,3 +3434,14 @@ html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important
 /* Несоответствие назначений текущей смене видно до сохранения. */
 .sch-line-cell.sch-line-review { outline: 2px solid #fb923c; outline-offset: -2px; }
 #sch-line-review { border: 1px solid #fb923c; padding: 10px 14px; }
+
+/* Обязательная настройка системных уведомлений непосредственно под статусами. */
+.st-notifications { margin: 18px 0; padding: 20px; border: 3px solid #ea8b24; border-radius: 14px;
+  background: var(--surface, #162332); color: var(--text); overflow-wrap: anywhere; }
+.st-notifications > strong { display: block; font-size: 19px; line-height: 1.4; font-weight: 800; }
+.st-notifications p { margin: 12px 0 0; line-height: 1.55; }
+.st-notifications [data-notice-status] { font-weight: 700; }
+.st-notice-buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.st-notice-buttons .btn { white-space: normal; }
+.st-notifications [hidden] { display: none !important; }
+.st-notifications.is-allowed { border-color: var(--op-accent, #34b7c9); }

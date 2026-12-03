@@ -18,10 +18,14 @@ def main():
     exe = Path(os.environ["OTP_TRAY_QA_EXE"]).resolve(strict=True)
     profile = Path(os.environ["OTP_TRAY_QA_PROFILE"]).resolve()
     release = Path(os.environ.get("OTP_TRAY_QA_RELEASE", "G:/LMStudio/Codex/otp-release-2.7.0")).resolve()
-    if not release.is_relative_to(Path("G:/LMStudio/Codex").resolve()):
-        raise ValueError("Папка выпуска должна находиться в G:/LMStudio/Codex")
+    workspace_qa = Path(__file__).resolve().parents[1] / ".verify"
+    if not (release.is_relative_to(Path("G:/LMStudio/Codex").resolve())
+            or release.is_relative_to(workspace_qa)):
+        raise ValueError("Папка выпуска должна находиться в G:/LMStudio/Codex или .verify рабочей копии")
     if not exe.is_relative_to(release) or not profile.is_relative_to(release):
         raise ValueError("Используйте только изолированную сборку и профиль выпуска")
+    if exe.parent.name.lower() != "otptray-pilot":
+        raise ValueError("Тестовая сборка должна быть в OtpTray-pilot: рабочий автозапуск изменять нельзя")
     today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
     payload = {"employee": {"fullName": "Тест графика", "id": "qa-local"},
                "schedule": {"months": {today[:7]: {"shifts": {"Тест графика": {

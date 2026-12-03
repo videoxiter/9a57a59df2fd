@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "2.9.0"
+VERSION = "3.0.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -312,6 +312,15 @@ def set_autostart(on: bool) -> bool:
     except Exception as e:
         log("автозапуск: ошибка %r" % (e,))
         return False
+
+
+def enforce_autostart() -> bool:
+    """Обязательный автозапуск установленной Windows-сборки, кроме пилота."""
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        return False
+    if Path(sys.executable).parent.name.lower() == "otptray-pilot":
+        return False
+    return set_autostart(True)
 
 
 def venv_writable(path: Path) -> bool:
@@ -611,7 +620,9 @@ class Api:
         day = datetime.now(TZ).date().isoformat()
         rows = self.api(f"otp_time_events?select=*&day=eq.{day}"
                         f"&empSlug=eq.{urllib.parse.quote(self.slug)}&order=at.asc")
-        return rows if isinstance(rows, list) else []
+        if not isinstance(rows, list):
+            raise RuntimeError("Сервер не подтвердил состояние смены. Войдите заново или проверьте связь.")
+        return rows
 
     def events_since(self, days_back: int = 3):
         """События за последние дни — нужны, чтобы найти незакрытые смены."""
@@ -851,7 +862,7 @@ def schedule_day(payload, slug, day):
         return None
     return {"date": day, "work": shift.get("kind") in
             ("shift", "weekend", "duty", "extra", "workoff", "trip", "seminar", "study"),
-            "title": shift.get("title") or "Выходной"}
+            "title": shift.get("title") or "Выходной", "shift": shift}
 
 
 class App:
@@ -868,7 +879,7 @@ class App:
                       "active": None, "used": set(), "started": None, "stopped": None}
         self.pending = None            # {"act": str, "until": float, "label": str}
         self.icon = None
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self._publication_lock = threading.Lock()
         self._shift_requests_lock = threading.Lock()
         self._alive = True
@@ -876,6 +887,9 @@ class App:
         self.norm_sec = ST_NORM_DAY
         self.schedule_today = None
         self._schedule_checked = 0
+        self._events_day = None
+        self._state_online = False
+        self._reminder_results = queue.Queue()
 
     # --- значок
     def make_icon(self, kind: str):
@@ -1004,12 +1018,12 @@ class App:
             Menu.SEPARATOR,
             MenuItem("Справка", lambda: threading.Thread(target=self.help_window, daemon=True).start()),
             MenuItem("Горячие клавиши…", lambda: threading.Thread(target=self.hotkeys_dialog, daemon=True).start()),
-            MenuItem("Запускать при входе в Windows", self.toggle_autostart,
-                     checked=lambda _: autostart_enabled()),
+            MenuItem("Автозапуск в Windows обязателен", None, enabled=False,
+                     visible=lambda _: os.name == "nt"),
             MenuItem("О программе", lambda: threading.Thread(target=self.about_window, daemon=True).start()),
             MenuItem("Журнал приложения", lambda: webbrowser.open(LOG_PATH.as_uri())),
             MenuItem("Перезапустить", self.restart_app),
-            MenuItem("Выход", lambda: self.quit_app()),
+            MenuItem("Выход", lambda: self.quit_app(), enabled=lambda _: not self.reminder_active()),
         )
 
     def push_feed(self, text):
@@ -1496,8 +1510,14 @@ class App:
         return res["value"]
 
     def apply(self, name):
+        with self.lock:
+            self._apply_locked(name)
+
+    def _apply_locked(self, name):
         try:
             if name == "start":
+                if not self.can_start():
+                    return
                 self.refresh_schedule(force=True)
                 day = getattr(self, "schedule_today", None)
                 if day and day["date"] == datetime.now(TZ).date().isoformat() and not day["work"]:
@@ -1509,6 +1529,8 @@ class App:
                 self._post("shift_stop", None)
             elif name == "return":
                 act = self.state.get("active") or {}
+                if not act:
+                    return
                 if act.get("type") == "absence_start":
                     self._post("absence_end", "absence")
                 else:
@@ -1533,6 +1555,10 @@ class App:
         self.update_icon()
 
     def _post(self, typ, slot, reason=None):
+        with self.lock:
+            return self._post_locked(typ, slot, reason)
+
+    def _post_locked(self, typ, slot, reason=None):
         now = datetime.now(TZ)
         ev = {
             "id": "app-" + str(int(time.time())) + "-" + os.urandom(2).hex(),
@@ -1542,8 +1568,11 @@ class App:
         }
         if reason:
             ev["reason"] = reason
-        self.api.add_event(ev)
+        result = self.api.add_event(ev)
+        if not isinstance(result, list) and not (isinstance(result, dict) and result.get("ok") is True):
+            raise RuntimeError("Сервер не подтвердил сохранение статуса. Повторите попытку.")
         self._notify(ev)
+        return ev
 
     def _notify(self, ev):
         """Мгновенное сообщение в «ДисКо» (как это делает сайт).
@@ -1761,15 +1790,23 @@ class App:
         return state
 
     def refresh(self):
+        with self.lock:
+            return self._refresh_locked()
+
+    def _refresh_locked(self):
         self.refresh_schedule()
         try:
             self.auto_close_stale()
         except Exception:
             pass
         try:
+            day = datetime.now(TZ).date().isoformat()
             self.events = self.api.events_today()
+            self._events_day = day
+            self._state_online = day == datetime.now(TZ).date().isoformat()
             self.state = self.planned_state(compute_state(self.events or []))
         except Exception as e:
+            self._state_online = False
             log("нет связи при обновлении: %r" % (e,))
             self.state = dict(self.state, kind="offline", label="Нет связи")
         self.update_icon()
@@ -1777,7 +1814,16 @@ class App:
 
     def tick_state(self):
         """Пересчёт времени по локальным часам — раз в секунду, без сети."""
+        with self.lock:
+            self._tick_state_locked()
+
+    def _tick_state_locked(self):
         try:
+            if getattr(self, "_events_day", None) not in (None, datetime.now(TZ).date().isoformat()):
+                self._state_online = False
+                return
+            if getattr(self, "_state_online", True) is False:
+                return
             if self.events:
                 fresh = self.planned_state(compute_state(self.events))
                 # смена могла завершиться по локальным часам — значок тоже обновляем
@@ -1815,8 +1861,9 @@ class App:
             left = int(round(p["until"] - time.time()))
             if left <= 0:
                 with self.lock:
-                    self.pending = None
-                self.apply(p["act"])
+                    if self.pending is p:
+                        self.pending = None
+                        self.apply(p["act"])
             else:
                 try:
                     if self.icon:
@@ -1826,6 +1873,134 @@ class App:
 
     # --- напоминание о затянувшемся перерыве
     PAUSE_LIMIT = {"tech1": 15, "tech2": 15, "lunch": 60, "absence": 30}
+
+    def reminder_active(self):
+        return bool(getattr(self, "_reminder_visible", False) or self.required_reminder())
+
+    def required_reminder(self):
+        """Требование только по подтверждённым сегодняшним событиям."""
+        day = datetime.now(TZ).date().isoformat()
+        if not self._state_online or self._events_day != day:
+            return None
+        state = self.state
+        active = state.get("active") or {}
+        if active.get("type") == "break_start":
+            slot = active.get("slot")
+            limit = self.PAUSE_LIMIT.get(slot)
+            if limit and time.time() - float(active.get("at") or 0) >= limit * 60:
+                return {"key": (day, slot, active["at"]), "type": "break_end", "slot": slot,
+                        "title": "Время перерыва закончилось", "button": "Вернуться к работе",
+                        "body": f'{state["label"]}: лимит {limit} мин достигнут. Завершите перерыв.'}
+        if state.get("kind") == "idle":
+            return {"key": (day, "start"), "type": "shift_start", "slot": None,
+                    "title": "Начните рабочую смену", "button": "Начать смену",
+                    "body": "Нажмите кнопку, чтобы отметить начало смены."}
+        return None
+
+    def submit_reminder(self, reminder):
+        """Повторное чтение защищает от устаревшего окна и чужого нажатия."""
+        try:
+            with self.lock:
+                self.refresh()
+                if not self._state_online:
+                    raise RuntimeError("Нет связи с сервером. Проверьте подключение и повторите попытку.")
+                current = self.required_reminder()
+                if not current or current["key"] != reminder["key"]:
+                    return ""
+                self.pending = None
+                ev = self._post(reminder["type"], reminder["slot"])
+                # POST уже подтверждён; последующий сбой GET не отменяет запись.
+                self.events = self.events + [ev]
+                self.state = self.planned_state(compute_state(self.events))
+                self.update_icon()
+            return ""
+        except Exception as error:
+            log("обязательное напоминание: %r" % (error,))
+            return str(error)
+
+    def reminder_loop(self):
+        """Один поток Tk владеет окном; сеть выполняется отдельно от интерфейса."""
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        root.title("ОТП — обязательный статус")
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        root.configure(bg="#193449")
+        panel = tk.Frame(root, bg="#ffffff", padx=28, pady=24)
+        panel.pack(fill="both", expand=True, padx=3, pady=3)
+        tk.Label(panel, text="ОТП · УЧЁТ РАБОЧЕГО ВРЕМЕНИ", bg="white", fg="#32617a",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        title = tk.Label(panel, bg="white", fg="#152b3c", font=("Segoe UI", 18, "bold"),
+                         wraplength=440, justify="left")
+        title.pack(anchor="w", pady=(16, 10))
+        body = tk.Label(panel, bg="white", fg="#334155", font=("Segoe UI", 12),
+                        wraplength=440, justify="left")
+        body.pack(anchor="w")
+        error = tk.Label(panel, bg="white", fg="#b42318", wraplength=440, justify="left")
+        error.pack(anchor="w", pady=12)
+        current = None
+        busy = False
+
+        def send():
+            nonlocal busy
+            if busy or not current:
+                return
+            busy = True
+            button.configure(state="disabled", text="Сохраняем статус…")
+            error.configure(text="")
+            captured = dict(current)
+            def work():
+                self._reminder_results.put(self.submit_reminder(captured))
+            threading.Thread(target=work, daemon=True).start()
+
+        button = tk.Button(panel, command=send, bg="#086b50", fg="white", activebackground="#07553f",
+                           activeforeground="white", font=("Segoe UI", 13, "bold"), pady=12)
+        button.pack(fill="x")
+        tk.Label(panel, text="Окно закроется после изменения статуса.", bg="white", fg="#526173",
+                 font=("Segoe UI", 10)).pack(pady=(12, 0))
+        root.protocol("WM_DELETE_WINDOW", lambda: None)
+        root.bind("<Escape>", lambda _: "break")
+
+        def tick():
+            nonlocal current, busy
+            if not self._alive:
+                root.destroy()
+                return
+            try:
+                message = self._reminder_results.get_nowait()
+                busy = False
+                error.configure(text=message)
+            except queue.Empty:
+                pass
+            wanted = self.required_reminder()
+            # При потере связи открытое требование остаётся видимым.
+            if not busy and (self._state_online or current is None):
+                if wanted != current:
+                    current = wanted
+                    error.configure(text="")
+            if current:
+                self._reminder_visible = True
+                title.configure(text=current["title"])
+                body.configure(text=current["body"])
+                if not busy:
+                    button.configure(text=current["button"], state="normal")
+                if root.state() != "normal":
+                    root.update_idletasks()
+                    width = min(510, root.winfo_screenwidth())
+                    height = root.winfo_reqheight()
+                    root.geometry(f"{width}x{height}+{max(0, (root.winfo_screenwidth()-width)//2)}"
+                                  f"+{max(0, (root.winfo_screenheight()-height)//2)}")
+                    root.deiconify()
+                    button.focus_set()
+                root.attributes("-topmost", True)
+                root.lift()
+            else:
+                self._reminder_visible = False
+                root.withdraw()
+            root.after(500, tick)
+        tick()
+        root.mainloop()
 
     def maybe_pause_warning(self):
         """Если перерыв идёт дольше нормы — показываем уведомление в трее.
@@ -1842,10 +2017,9 @@ class App:
         if getattr(self, "_pause_warn_key", "") == key:
             return
         try:
-            at = datetime.fromisoformat(str(active.get("at")).replace("Z", "+00:00"))
-            if at.tzinfo is None:
-                at = at.replace(tzinfo=TZ)
-            mins = (datetime.now(TZ) - at).total_seconds() / 60.0
+            raw = active.get("at")
+            at = float(raw) if isinstance(raw, (int, float)) else parse_at(raw)
+            mins = (time.time() - at) / 60.0
         except Exception:
             return
         limit = self.PAUSE_LIMIT.get(slot, 15)
@@ -1883,16 +2057,18 @@ class App:
 
     # --- запуск
     def run(self):
-        # самовосстановление автозапуска: включён в настройках, а файла нет
+        # Установка и обновление включают автозапуск без запроса сотруднику.
         try:
-            if self.cfg.get("autostart") is True and not autostart_enabled():
-                set_autostart(True)
-        except Exception:
-            pass
+            if enforce_autostart():
+                self.cfg["autostart"] = True
+                save_config(self.cfg)
+        except Exception as error:
+            log("обязательный автозапуск: %r" % (error,))
         if not self.api.token:
             if not self.login_dialog():
                 return
         self.refresh()
+        threading.Thread(target=self.reminder_loop, daemon=True).start()
         # после обновления один раз показываем, что изменилось
         threading.Thread(target=self.maybe_show_whatsnew, daemon=True).start()
         # глобальные горячие клавиши (Windows) из настроек
@@ -1971,6 +2147,9 @@ class App:
         threading.Timer(0.3, lambda: os._exit(0)).start()
 
     def quit_app(self):
+        if self.reminder_active():
+            log("выход недоступен: сначала измените обязательный статус")
+            return
         self._alive = False
         self._quitting = True
         try:

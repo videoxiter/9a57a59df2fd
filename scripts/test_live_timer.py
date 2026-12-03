@@ -7,6 +7,7 @@
 import os
 import sys
 import time
+import threading
 from datetime import datetime, timedelta
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +32,7 @@ def main():
 
     # проверяем именно тот метод, что обновляет окно: tick_state
     app = object.__new__(otp_tray.App)
+    app.lock = threading.RLock()
     app.events = events
     app.state = otp_tray.compute_state(events)
     app.icon = None
