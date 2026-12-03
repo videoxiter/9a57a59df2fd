@@ -39,6 +39,12 @@ begin
   assert result#>>'{months,2098-12,shifts,Тест Графика,1,sym}'='Т', 'draft leaked';
   assert result#>>'{months,2098-12,shifts,Тест Графика,31,time}'='05:00–10:00', 'Dec31 hours';
   assert result#>>'{months,2098-12,lines,L1.1,weeks,0,0}'='Тест Графика', 'line assignment lost';
+  update public.otp_schedule_published set cell=jsonb_set(cell,'{__assignments,2}',
+    '{"L1.1":["__qa_live_hash"],"L1.2":["__qa_live_hash"],"L2.4":[]}'::jsonb) where month='2098-12';
+  result := public.otp_schedule_effective(base);
+  assert result#>>'{months,2098-12,lines,L1.1,weeks,1,0}'='Тест Графика', 'repeated line roster lost';
+  assert result#>>'{months,2098-12,lines,L1.2,weeks,0,0}'='Тест Графика', 'roster cache mixed lines';
+  assert result#>'{months,2098-12,lines,L2.4,weeks,0}'='[]'::jsonb, 'empty roster changed';
   assert not has_function_privilege('anon','public.otp_schedule_effective(jsonb)','EXECUTE'), 'private helper exposed';
   assert public.otp_profile_get(token,'__data')->>'error'='auth', 'anonymous profile exposed';
 end $$;

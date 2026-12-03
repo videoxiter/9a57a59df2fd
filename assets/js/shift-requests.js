@@ -9,7 +9,7 @@
   const prefix = B.prefix || "";
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = prefix + "assets/css/shift-requests.css?v=20261201";
+  css.href = prefix + "assets/css/shift-requests.css?v=20261203-visible";
   if (!document.getElementById("otp-shift-css")) document.head.appendChild(css);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new Date());
@@ -45,7 +45,15 @@
   box.id = "shift-requests";
   box.innerHTML = '<h2>Обмен и передача смен</h2><p class="sr-muted">Сначала отвечает второй сотрудник, затем решение принимает руководитель.</p>'
     + '<p class="sr-message" role="status" aria-live="polite"></p><div class="sr-form-host"></div><div class="sr-list"></div>';
-  if (personal) host.appendChild(box);
+  if (personal) {
+    host.appendChild(box);
+    if (section === "graph") {
+      const entry = document.createElement("p");
+      entry.className = "sr-entry";
+      entry.innerHTML = '<a class="btn btn-primary" href="#shift-requests">Обменять смену</a>';
+      host.insertBefore(entry, host.firstChild);
+    }
+  }
   else host.insertAdjacentElement("afterend", box);
   const message = (text, error = false) => {
     const node = box.querySelector(".sr-message");
@@ -137,7 +145,7 @@
       actor = response.actor;
       admin = !!response.admin;
       render(response.list || []);
-      if (!formReady && personal && section === "graph" && !admin) mountForm();
+      if (!formReady && personal && section === "graph") mountForm();
       if (!loaded) message("");
       loaded = true;
     } catch (error) { message("Не удалось обновить заявки. Последний загруженный список сохранён.", true); }
@@ -145,9 +153,9 @@
   function mountForm() {
     formReady = true;
     const target = box.querySelector(".sr-form-host");
-    target.innerHTML = `<form class="sr-form">
+    target.innerHTML = `${admin ? '<p class="sr-muted">Просмотр руководителя: видны форма и заявки. Предложение отправляет сам сотрудник из своего аккаунта.</p>' : ''}<form class="sr-form">
       <label>Действие<select name="kind"><option value="swap">Поменяться сменами</option><option value="gift">Отдать выходную смену</option></select></label>
-      <label>Дата вашей смены<input name="date" type="date" min="${today}" value="${today}" required></label>
+      <label>${admin ? "Дата смены сотрудника" : "Дата вашей смены"}<input name="date" type="date" min="${today}" value="${today}" required></label>
       <label>Другой сотрудник<select name="recipient" required><option value="">Загрузка сотрудников…</option></select></label>
       <label class="sr-target-label">Дата смены другого сотрудника<input name="targetDate" type="date" min="${today}" value="${today}" required></label>
       <div class="sr-preview sr-wide" role="status" aria-live="polite">Выберите даты.</div>
@@ -162,6 +170,7 @@
     let previewSnapshot = null;
     async function preview() {
       const current = ++revision;
+      const owner = admin ? window.OTP_EMP.employee.id : actor;
       previewSnapshot = null;
       const gift = field("kind").value === "gift";
       form.querySelector(".sr-target-label").hidden = gift;
@@ -174,15 +183,15 @@
         if (current !== revision) return;
         if (!own || !other) { previewBox.textContent = "Выберите обе даты."; return; }
         const selected = field("recipient").value;
-        const people = (own.employees || []).filter((p) => p.slug !== actor);
+        const people = (own.employees || []).filter((p) => p.slug !== owner);
         field("recipient").innerHTML = people.map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join("");
         if (people.some((p) => p.slug === selected)) field("recipient").value = selected;
-        const me = own.employees?.find((p) => p.slug === actor);
+        const me = own.employees?.find((p) => p.slug === owner);
         const person = other.employees?.find((p) => p.slug === field("recipient").value);
         const shift = me?.days?.[String(Number(date.slice(8)))];
         const otherShift = person?.days?.[String(Number(targetDate.slice(8)))];
         const recipientOnOwn = own.employees?.find((p) => p.slug === field("recipient").value);
-        const selfOnTarget = other.employees?.find((p) => p.slug === actor);
+        const selfOnTarget = other.employees?.find((p) => p.slug === owner);
         const ownDay = String(Number(date.slice(8)));
         const targetDay = String(Number(targetDate.slice(8)));
         const lines = (person, day) => [...(person?.lines?.[day] || [])];
@@ -194,19 +203,19 @@
           const special = iso.endsWith("-12-31") ? { I: "05:00–10:00", II: "08:00–13:00", III: "10:00–15:00" }[sym] : null;
           return sym ? sym + " · " + (special || data.legend?.[sym]?.time || data.legend?.[sym]?.title || "по графику") : "нет смены";
         };
-        previewBox.textContent = "Ваша смена " + dateText(date) + ": " + label(shift, own, date) + ". "
+        previewBox.textContent = (admin ? "Смена сотрудника " : "Ваша смена ") + dateText(date) + ": " + label(shift, own, date) + ". "
           + (person?.name || "Другой сотрудник") + " " + dateText(targetDate) + ": " + label(otherShift, other, targetDate) + ". "
           + (previewSnapshot.own_lines.length ? "Ваши линии: " + previewSnapshot.own_lines.join(", ") + ". " : "")
           + (!gift && previewSnapshot.target_lines.length ? "Линии второй смены: " + previewSnapshot.target_lines.join(", ") + ". " : "")
           + (gift ? "Вы отдаёте смену без встречного обмена." : "Смены и назначенные на них линии будут переданы друг другу после согласования.");
-        submit.disabled = !shift || !person || (!gift && !otherShift);
+        submit.disabled = admin || !shift || !person || (!gift && !otherShift);
       } catch (error) { if (current === revision) previewBox.textContent = errText(error.message); }
     }
     form.addEventListener("change", preview);
     refreshPreview = preview;
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (busy || submit.disabled) return;
+      if (admin || busy || submit.disabled) return;
       const displayed = JSON.stringify(previewSnapshot);
       busy = true;
       refreshGeneration++;

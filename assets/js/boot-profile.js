@@ -58,7 +58,7 @@
       profile.src = PREFIX + "assets/js/profile.js?v=20261201-monitor-bonus";
       profile.onload = function () {
         var shifts = document.createElement("script");
-        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261201";
+        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261203-visible";
         document.body.appendChild(shifts);
       };
       document.body.appendChild(profile);

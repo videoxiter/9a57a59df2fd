@@ -7,7 +7,7 @@ const root = process.cwd();
 const dataRoot = process.env.OTP_QA_DATA_ROOT || root;
 const raw = fs.readFileSync(path.join(dataRoot, "assets/js/data.js"), "utf8");
 const data = JSON.parse(raw.split("window.OTP_DATA = ")[1].trim().replace(/;$/, ""));
-const people = data.employees.filter((e) => e.status !== "left" && fs.existsSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"))).slice(0, 2);
+const people = data.employees.filter((e) => e.status !== "left" && fs.existsSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"))).sort((l, r) => Number(r.id === "agarov") - Number(l.id === "agarov")).slice(0, 2);
 assert.equal(people.length, 2);
 const [a, b] = people;
 data.schedule.months["2098-12"] = { shifts: { [a.fullName]: { 1: { sym: "2", kind: "shift" }, 2: { sym: "2", kind: "shift" } } },
@@ -32,7 +32,7 @@ async function pageFor(role, url, width) {
       const rpc = parsed.pathname.split("/").at(-1);
       const body = request.postDataJSON() || {};
       let response = { ok: true, list: [] };
-      if (rpc === "otp_profile_get") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[account.slug] };
+      if (rpc === "otp_profile_get") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
       if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
       if (rpc === "otp_shift_options") response = { ok: true, actor: account.id, admin: false, employees: [
         { slug: a.id, name: a.fullName, days: { 6: "I", 12: "В" } },
@@ -63,6 +63,12 @@ async function pageFor(role, url, width) {
       }
       return route.fulfill({ json: response });
     }
+    if (name === "version.txt") {
+      const pagePath = new URL(request.frame().url()).pathname.slice(1);
+      const html = fs.readFileSync(path.join(root, pagePath), "utf8");
+      const version = JSON.parse(html.match(/window.OTP_BOOT = (\{[^;]+\})/)[1]).v;
+      return route.fulfill({ body: version });
+    }
     if (parsed.hostname !== "otp.test") return route.fulfill({ json: [] });
     const target = path.resolve(root, name || "1bceb335668c/index.html");
     if (!target.startsWith(root + path.sep) || !fs.existsSync(target)) return route.fulfill({ status: 404, body: "" });
@@ -77,6 +83,8 @@ async function pageFor(role, url, width) {
 async function run(width) {
   rows = [];
   const author = await pageFor("author", `team/${a.slug}/graph/index.html`, width);
+  await author.page.locator('.sr-entry a[href="#shift-requests"]').waitFor();
+  assert.equal(await author.page.locator('.sr-entry a').textContent(), "Обменять смену");
   const form = author.page.locator(".sr-form");
   await form.waitFor();
   await form.locator('[name="date"]').fill("2098-12-06");
@@ -120,6 +128,20 @@ async function run(width) {
   await manager.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Отказано"));
   await author.page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await author.page.waitForFunction(() => document.querySelector(".sr-list")?.textContent.includes("Не хватает покрытия"));
+  const managerView = await pageFor("admin", `team/${a.slug}/graph/index.html`, width);
+  await managerView.page.locator('.sr-entry a').click();
+  const viewedForm = managerView.page.locator('.sr-form');
+  await viewedForm.waitFor();
+  assert.match(await managerView.page.locator('#shift-requests').textContent(), /Просмотр руководителя/);
+  await viewedForm.locator('[name="date"]').fill("2098-12-06");
+  await viewedForm.locator('[name="targetDate"]').fill("2098-12-12");
+  await viewedForm.locator('[name="recipient"]').selectOption(b.id);
+  await managerView.page.waitForFunction(() => document.querySelector('.sr-preview').textContent.includes('05:00–14:00'));
+  assert.equal(await viewedForm.locator('[name="recipient"] option[value="'+a.id+'"]').count(), 0);
+  assert.equal(await viewedForm.locator('[type="submit"]').isDisabled(), true);
+  const lastCreate = createBody;
+  await viewedForm.evaluate(form => form.dispatchEvent(new Event('submit', {bubbles:true,cancelable:true})));
+  assert.equal(createBody, lastCreate);
   const duties = await pageFor("admin", "1bceb335668c/duties/index.html", width);
   await duties.page.locator(".dt-calendar").waitFor();
   assert.equal(await duties.page.locator('[data-duty-mode="month"]').getAttribute("aria-pressed"), "true");
@@ -134,7 +156,7 @@ async function run(width) {
   assert.equal(await duties.page.locator(".dt-calendar thead th").count(), 8);
   await duties.page.locator('[data-duty-mode="day"]').click();
   assert.equal(await duties.page.locator("#duty-board .dt-day").count(), 1);
-  for (const result of [author, recipient, manager, duties]) {
+  for (const result of [author, recipient, manager, managerView, duties]) {
     assert.deepEqual(result.errors, []);
     assert.ok(await result.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), `Переполнение: ${width}`);
     await result.context.close();

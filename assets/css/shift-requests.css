@@ -34,3 +34,6 @@
 @media (max-width: 640px) { .sr-form { grid-template-columns: 1fr; } .shift-requests { padding: 16px; } .dt-toolbar label { width: 100%; } .dt-calendar tbody th { min-width: 130px; } }
 
 html[data-theme="light"] .sr-message[data-error="true"], html[data-theme="light"] .sr-card [data-state="rejected"], html[data-theme="light"] .sr-card [data-state="stale"] { color: #a51d2d; }
+
+.sr-entry { margin: 0 0 18px; }
+#shift-requests { scroll-margin-top: 24px; }
