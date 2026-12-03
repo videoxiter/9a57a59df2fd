@@ -22,6 +22,7 @@ def main():
     cls = otp_tray.tray_icon_class()
     fake = object.__new__(cls)          # без инициализации окна: проверяем только обработчик
     fake._running = False               # чтобы __del__ pystray не ругался
+    fake._icon_handle = None
     messages = {
         "левый одиночный (0x0202)": 0x0202,
         "левый двойной (0x0203)": 0x0203,

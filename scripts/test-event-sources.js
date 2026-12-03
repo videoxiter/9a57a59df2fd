@@ -2,6 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
+const { execFileSync } = require("node:child_process");
 const { stripTypeScriptTypes } = require("node:module");
 const code = stripTypeScriptTypes(fs.readFileSync("supabase/functions/api/index.ts", "utf8"));
 const browserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0";
@@ -19,7 +20,7 @@ vm.runInNewContext(code, {
     calls.push({ url, body });
     if (url.includes("/otp_sessions?")) return response([{ slug: "example" }]);
     if (url.includes("/otp_staff?")) return response([{ is_admin: admin, active: true }]);
-    if (url.includes("/otp_devices?")) return response([{ device: "test-device" }]);
+    if (url.includes("/otp_devices?")) return response(url.includes("device=eq.test-device") ? [{ device: "test-device" }] : []);
     if (url.includes("/otp_requests?")) return response([]);
     if (url.endsWith("/rpc/otp_events_insert_with_sources")) return response(body.p_rows);
     if (url.endsWith("/rpc/otp_event_sources_get")) return response([{ event_id: event.id, source: { kind: "app", host: "TEST-PC" } }]);
@@ -112,6 +113,25 @@ async function api(payload, agent = browserAgent, headers = {}) {
   assert.equal(result.status, 403);
   result = await api({ path: "otp_requests?empSlug=eq.example&id=eq.test", method: "PATCH", body: { to: "12:00" } });
   assert.equal(result.status, 200);
+  const packets = JSON.parse(execFileSync(process.env.OTP_TEST_PYTHON || (process.platform === "win32" ? "python" : "python3"),
+    ["-B", "scripts/test_tray_actions.py", "--packets"], { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } }));
+  for (const packet of packets) {
+    const type = packet.body[0].type;
+    result = await api(packet, "Python-urllib/3.13");
+    assert.equal(result.status, 200, "Пакет настоящего приложения: " + type);
+    assert.ok(calls.some(call => call.url.includes("/rpc/otp_events_insert_with_sources")));
+    if (type !== "absence_start") assert.ok(calls.some(call => call.url.includes("/otp_devices?")));
+    result = await api({ ...packet, client: undefined }, "Python-urllib/3.13");
+    assert.equal(result.status, 200, "Совместимость старого приложения: " + type);
+    result = await api({ ...packet, device: "unknown-device" }, "Python-urllib/3.13");
+    assert.equal(result.status, type === "absence_start" ? 200 : 403, "Незарегистрированное устройство: " + type);
+    for (const ua of [phone, "Mozilla/5.0 (iPhone) Safari/605.1"]) {
+      result = await api(packet, ua);
+      assert.equal(result.status, type === "absence_start" ? 200 : 403, "Тот же пакет со смартфона: " + type);
+      if (type !== "absence_start") assert.ok(!calls.some(call => call.url.includes("/rpc/otp_events_insert_with_sources")));
+    }
+  }
+  console.log("12 настоящих пакетов приложения: зарегистрированное/чужое устройство, старый клиент, Android и iPhone проверены.");
   console.log("Источники событий: запись, очередь, старое приложение и доступ руководителя проверены.");
   console.log("Ограничение платформы: Windows, смартфоны, планшеты, Mac/Linux, Client Hints, пакеты и приложение проверены.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

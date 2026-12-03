@@ -29,8 +29,9 @@ async function main() {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const browser = await chromium.launch({ executablePath: process.env.OTP_BROWSER_EXE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   try {
-    for (const mobile of [false, true]) {
-      const context = await browser.newContext(mobile ? devices["iPhone 13"] : { viewport: { width: 1440, height: 1100 } });
+    for (const scenario of ["windows", "iphone", "android"]) {
+      const mobile = scenario !== "windows";
+      const context = await browser.newContext(mobile ? devices[scenario === "iphone" ? "iPhone 13" : "Pixel 5"] : { viewport: { width: 1440, height: 1100 } });
       let events = [];
       await context.addInitScript(({ slug }) => {
         localStorage.setItem("otp_sess_" + slug, "synthetic-test-session");
@@ -98,6 +99,10 @@ async function main() {
       assert.equal(await page.locator("[data-act=slot-tech2]").isDisabled(), mobile);
       assert.equal(await page.locator("[data-act=slot-lunch]").isDisabled(), mobile);
       assert.equal(await page.locator("[data-act=absence]").isDisabled(), false);
+      await page.locator("[data-act=absence]").click();
+      await page.locator("#st-reason").waitFor();
+      await page.locator("[data-act=absence-cancel]").click();
+      assert.equal(await page.locator("#st-reason").count(), 0);
       events.push({ id: "qa-absence", empSlug: slug, day, type: "absence_start", slot: "absence", at: new Date().toISOString(), reason: "Тест" });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.waitForFunction(() => document.querySelector("[data-act=absence]")?.classList.contains("is-run"));
@@ -106,9 +111,9 @@ async function main() {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);
       fs.mkdirSync(path.join(root, ".verify"), { recursive: true });
-      await page.screenshot({ path: path.join(root, ".verify", mobile ? "reminders-mobile.png" : "reminders-windows.png"), fullPage: true });
+      await page.screenshot({ path: path.join(root, ".verify", "reminders-" + scenario + ".png"), fullPage: true });
       await context.close();
-      console.log(mobile ? "Смартфон: кнопки недоступны без пояснений, разрешение и напоминания работают." : "Windows: кнопки доступны, блок под статусами, разрешение, проверка и снятие уведомления работают.");
+      console.log(mobile ? scenario + ": доступно только начало временного отсутствия; возврат и остальные статусы закрыты." : "Windows: кнопки доступны, блок под статусами, разрешение, проверка и снятие уведомления работают.");
     }
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }
