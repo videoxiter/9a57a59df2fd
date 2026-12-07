@@ -6,6 +6,8 @@
 // Вызов: POST /functions/v1/notify  {"event": {"id","type","slot","reason","empName","empSlug","day","at"}}
 // Совместимость: {"kind":"shift_start","fio":"Иванов Иван"} — тоже работает.
 
+import { forwardStatus, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+
 const SB = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
 const BOT = Deno.env.get("YANDEX_BOT_TOKEN") || "";
@@ -31,7 +33,8 @@ const headers = { apikey: KEY, Authorization: `Bearer ${KEY}`, "Content-Type": "
 const T = (ms: number) => AbortSignal.timeout(ms);
 
 async function sb(path: string, init?: RequestInit) {
-  const r = await fetch(`${SB}/rest/v1/${path}`, { ...(init || {}), headers, signal: T(8000) });
+  const r = await fetch(`${SB}/rest/v1/${path}`, { ...(init || {}), headers: { ...headers, ...init?.headers }, signal: T(8000) });
+  if (!r.ok) throw new Error(`supabase ${r.status}`);
   const text = await r.text();
   return text ? JSON.parse(text) : null;
 }
@@ -48,8 +51,6 @@ async function send(text: string, threadId?: number) {
   });
   return await r.json().catch(() => ({ ok: false }));
 }
-
-const SLOT: Record<string, string> = { tech1: "технологический перерыв №1", tech2: "технологический перерыв №2", lunch: "обед" };
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -83,19 +84,27 @@ Deno.serve(async (req: Request) => {
   }
   if (!fio) fio = "Сотрудник";
 
-  let text = "";
-  if (type === "shift_start") text = `🚀 ${fio} — начало смены`;
-  else if (type === "shift_stop") text = `🏁 ${fio} — смена завершена`;
-  else if (type === "break_start" && slot === "lunch") text = `🍽️ Обеденный перерыв — ${fio}, приятного аппетита!`;
-  else if (type === "break_start") text = `☕ ${fio} — ${SLOT[slot] || "перерыв"}`;
-  else if (type === "break_end") text = `✅ ${fio} — снова в деле`;
-  else if (type === "absence_start") text = `🚶 ${fio} — временное отсутствие${reason ? ": " + reason : ""}`;
-  else if (type === "absence_end") text = `✅ ${fio} — вернулся`;
-  else if (payload.text) text = String(payload.text);
+  const text = statusText({ type, slot, reason }, fio) || String(payload.text || "");
   if (!text) return json({ ok: true, skipped: "unknown event" });
 
   // отметка об отправке: тот же ключ, что у cron — дублей не будет
   const evId = ev && ev.id ? String(ev.id) : "";
+  if (statusWebhookEnabled && evId) {
+    // Используем только событие, записанное в базе.
+    const saved = await sb(`otp_time_events?select=id,day,at,type,slot,reason,empName,empSlug&id=eq.${encodeURIComponent(evId)}&limit=1`)
+      .then(rows => Array.isArray(rows) ? rows[0] : null).catch(() => null);
+    if (saved?.id === evId) {
+      let savedFio = String(saved.empName || "").trim();
+      if ((!savedFio || savedFio === saved.empSlug) && saved.empSlug) {
+        const enc = encodeURIComponent(saved.empSlug);
+        const staff = await sb(`otp_staff?select=fio&or=(slug.eq.${enc},page_hash.eq.${enc})`).catch(() => []);
+        savedFio = String(staff?.[0]?.fio || "").trim();
+      }
+      if (await forwardStatus(sb, saved, statusText(saved, savedFio || "Сотрудник")) === "failed") {
+        console.warn("n8n: отправку статуса повторит cron");
+      }
+    }
+  }
   const key = evId ? `${day}:ev:${evId}:${type}:${fio}` : `${day}:${type}:${fio}:${Date.now()}`;
   const sentRows = await sb(`otp_time_notices?select=id&id=eq.${encodeURIComponent(key)}`).catch(() => []) || [];
   if (Array.isArray(sentRows) && sentRows.length) return json({ ok: true, skipped: "already sent" });

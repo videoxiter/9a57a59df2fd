@@ -12,6 +12,8 @@
 //   3. для активного перерыва/обеда дольше 15/60 минут — «затянулся»;
 //   4. пишет отправленные факты в otp_time_notices, чтобы не дублировать.
 
+import { forwardStatus, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+
 const SB = Deno.env.get("SUPABASE_URL") || "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
 const BOT = Deno.env.get("YANDEX_BOT_TOKEN") || "";
@@ -46,7 +48,7 @@ const T = (ms: number) => AbortSignal.timeout(ms);
 const TIMEOUT = 8000;
 
 async function sb(path: string, init?: RequestInit) {
-  const r = await fetch(`${SB}/rest/v1/${path}`, { ...(init || {}), headers, signal: T(TIMEOUT) });
+  const r = await fetch(`${SB}/rest/v1/${path}`, { ...(init || {}), headers: { ...headers, ...init?.headers }, signal: T(TIMEOUT) });
   if (!r.ok) throw new Error(`supabase ${r.status}: ${await r.text()}`);
   const text = await r.text();
   return text ? JSON.parse(text) : null;
@@ -85,7 +87,8 @@ Deno.serve(async (req?: Request) => {
     const staff: any[] = await sb("otp_staff?select=slug,fio&active=eq.true");
     const missing = staff.filter(person => person.slug !== "admin" && person.fio !== "Яковлев Евгений Евгеньевич"
       && !String(LOGINS[String(person.fio).trim()] || "").trim()).map(person => person.fio);
-    return json({ ok: true, handler: "otp-cron", release: "20261202-break-notices",
+    return json({ ok: true, handler: "otp-cron", release: "otp-status-webhook",
+      statusWebhookConfigured: statusWebhookEnabled,
       personalRecipients: Object.keys(LOGINS).length, missingPersonalRecipients: missing,
       extraLoginsConfigured: Boolean(Deno.env.get("TEAM_LOGINS_EXTRA")),
       botConfigured: Boolean(BOT), channelConfigured: Boolean(CHAT) });
@@ -189,7 +192,6 @@ Deno.serve(async (req?: Request) => {
 
     /* Уведомления о действиях сотрудников — из облака, а не из браузера.
        Начало смены открывает сообщение в канале, всё остальное идёт в его тред. */
-    const SLOT_NAME: Record<string, string> = { tech1: "технологический перерыв №1", tech2: "технологический перерыв №2", lunch: "обед" };
     /* Имя сотрудника: в событиях старого приложения бывает пусто или код страницы.
        Без этого cron подписывал сообщение кодом (e5d35a6fc921) и его ключ
        дедупликации не совпадал с ключом мгновенной отправки — выходил дубль. */
@@ -200,16 +202,8 @@ Deno.serve(async (req?: Request) => {
 
     for (const e of events) {
       const fio = await resolveFio(String(e.empSlug || ""), String(e.empName || ""));
-      const slot = String(e.slot || "");
       const isStart = e.type === "shift_start";
-      let text = "";
-      if (isStart) text = `🚀 ${fio} — начало смены`;
-      else if (e.type === "shift_stop") text = `🏁 ${fio} — смена завершена`;
-      else if (e.type === "break_start" && slot === "lunch") text = `🍽️ Обеденный перерыв — ${fio}, приятного аппетита!`;
-      else if (e.type === "break_start") text = `☕ ${fio} — ${SLOT_NAME[slot] || "перерыв"}`;
-      else if (e.type === "break_end") text = `✅ ${fio} — снова в деле`;
-      else if (e.type === "absence_start") text = `🚶 ${fio} — временное отсутствие${e.reason ? ": " + e.reason : ""}`;
-      else if (e.type === "absence_end") text = `✅ ${fio} — вернулся`;
+      const text = statusText(e, fio);
       if (!text) continue;
       const at = new Date(e.at).getTime();
       if (!at || Date.now() - at > 12 * 3600 * 1000) continue;
@@ -376,6 +370,17 @@ Deno.serve(async (req?: Request) => {
           }]),
         }).catch(() => {});
         await notifyOnce("auto_stop", emp, `🏁 Смена закрыта автоматически (забыли нажать «Завершить») — ${emp}`, true);
+      }
+    }
+
+    if (statusWebhookEnabled) {
+      // Ограничиваем число сетевых вызовов за один проход планировщика.
+      let attempts = 0;
+      for (const event of events) {
+        const fio = await resolveFio(String(event.empSlug || ""), String(event.empName || ""));
+        const result = await forwardStatus(sb, event, statusText(event, fio), sent);
+        if (result === "failed") errors.push("n8n: вебхук не подтвердил доставку статуса");
+        if (result !== "skipped" && ++attempts >= 5) break;
       }
     }
 
