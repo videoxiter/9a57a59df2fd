@@ -1,12 +1,15 @@
 /* Сценарии времени напоминаний без сети, реальных разрешений и личных данных. */
 "use strict";
 const assert = require("node:assert/strict");
-const { candidates, moscowDay, windowsDesktop } = require("../assets/js/shift-reminders.js");
-assert.equal(windowsDesktop({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131" }), true);
-for (const userAgent of ["Android Mobile", "iPhone", "iPad", "Macintosh", "Linux x86_64", "Windows Phone", "Windows NT 10.0 Mobile"]) {
-  assert.equal(windowsDesktop({ userAgent }), false, userAgent);
+const { candidates, moscowDay, isSmartphone, windowsDesktop } = require("../assets/js/shift-reminders.js");
+for (const userAgent of ["Windows NT 10.0", "Macintosh; Intel Mac OS X 14_7", "Linux x86_64", "iPad Mobile Safari", "Macintosh Mobile Safari", "Android 15; Tablet"]) {
+  assert.equal(isSmartphone({ userAgent }), false, userAgent);
+  assert.equal(windowsDesktop({ userAgent }), true, "Совместимость старого загрузчика: " + userAgent);
 }
-assert.equal(windowsDesktop({ userAgent: "Windows NT 10.0", userAgentData: { mobile: true } }), false);
+for (const userAgent of ["Android Mobile", "iPhone", "iPod", "Windows Phone", "Windows NT 10.0 Mobile"]) {
+  assert.equal(isSmartphone({ userAgent }), true, userAgent);
+}
+assert.equal(isSmartphone({ userAgent: "Windows NT 10.0", userAgentData: { mobile: true } }), true);
 const now = Date.parse("2026-12-03T10:45:00+03:00");
 const base = () => ({ day: "2026-12-03", ready: true, work: true,
   state: { started: now - 3600000, stopped: null, active: null, used: new Set() },

@@ -75,12 +75,24 @@ async function api(payload, agent = browserAgent, headers = {}) {
   assert.ok(queued._source, "Источник должен сохраниться в локальной очереди");
   admin = false;
   const phone = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36";
-  for (const agent of [phone, "Mozilla/5.0 (iPhone) Safari/605.1", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605.1", "Mozilla/5.0 (X11; Linux x86_64) Chrome/131"] ) {
+  for (const agent of [phone, "Mozilla/5.0 (iPhone) Safari/605.1"] ) {
     for (const type of ["shift_start", "shift_stop", "break_start", "break_end", "absence_end", "unknown_event"]) {
       result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, agent);
       assert.equal(result.status, 403, agent + ": " + type);
       assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_events_insert_with_sources")));
     }
+  }
+  const computers = [browserAgent, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) Version/18.0 Safari/605.1.15",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) Chrome/131.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", "Mozilla/5.0 (iPad) Mobile Safari/605.1",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X) Mobile/15E148 Safari/604.1", "Mozilla/5.0 (Linux; Android 15; Tablet) Safari/537.36"];
+  for (const agent of computers) {
+    for (const type of ["shift_start", "shift_stop", "break_start", "break_end", "absence_start", "absence_end"]) {
+      result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, agent);
+      assert.equal(result.status, 200, "Браузер компьютера/планшета: " + agent + ": " + type);
+    }
+    result = await api({ path: "otp_requests?empSlug=eq.example&id=eq.test", method: "PATCH", body: { to: "12:00" } }, agent);
+    assert.equal(result.status, 200, "Возврат из увольнительной: " + agent);
   }
   for (const type of ["absence_start"]) {
     result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, phone);

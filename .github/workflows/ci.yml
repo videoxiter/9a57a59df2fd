@@ -15,7 +15,9 @@ jobs:
       - name: Канал и личные уведомления о превышении перерывов
         run: node scripts/test-cron-notifications.js
       - name: Проверка записи статусов
-        run: node scripts/test-event-sources.js
+        run: |
+          node scripts/test-event-sources.js
+          node scripts/test-shift-reminders.js
 
   check:
     runs-on: ubuntu-latest

@@ -17,11 +17,15 @@ const CORS = {
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
-function windowsDesktopRequest(req: Request) {
+function smartphoneRequest(req: Request) {
   const ua = req.headers.get("user-agent") || "";
-  return /Windows NT/i.test(ua) && !/Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(ua)
-    && req.headers.get("sec-ch-ua-mobile") !== "?1"
-    && (!req.headers.has("sec-ch-ua-platform") || req.headers.get("sec-ch-ua-platform") === '"Windows"');
+  if (/iPhone|iPod|Windows Phone|BlackBerry|BB10|webOS/i.test(ua)) return true;
+  if (/iPad|Tablet|Macintosh/i.test(ua)) return false;
+  return req.headers.get("sec-ch-ua-mobile") === "?1" || /\bMobi(?:le)?\b/i.test(ua);
+}
+
+function browserRequest(req: Request) {
+  return !smartphoneRequest(req) && /Mozilla\/|Windows NT|Macintosh|Mac OS|X11|Linux|iPad|Android/i.test(req.headers.get("user-agent") || "");
 }
 
 function eventSource(client: any, device: string, userAgent: string) {
@@ -108,16 +112,16 @@ Deno.serve(async (req: Request) => {
       }
     }
     const guarded = rows.some((r) => r.type !== "absence_start");
-    const desktop = windowsDesktopRequest(req);
-    const mobile = /Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(req.headers.get("user-agent") || "")
-      || req.headers.get("sec-ch-ua-mobile") === "?1";
-    const appDevice = p.device && p.client?.kind !== "web" && (!p.client?.os || p.client.os === "Windows");
-    if (guarded && !desktop && (mobile || !appDevice)) {
+    const browser = browserRequest(req);
+    const phone = smartphoneRequest(req);
+    const appDevice = p.device && p.client?.kind !== "web"
+      && !/Android|iOS|iPhone|iPad|iPod|Windows Phone/i.test(String(p.client?.os || ""));
+    if (guarded && (phone || (!browser && !appDevice))) {
       return json({ ok: false, error: "action_unavailable" }, 403);
     }
     // v17: «старт смены только из приложения». Проверяем токен устройства,
     // который приложение получает через otp_device_claim и присылает в p.device.
-    if ((guarded && !desktop) || (s.onlyApp && !s.admin && rows.some((r) => r && r.type === "shift_start"))) {
+    if ((guarded && !browser) || (s.onlyApp && !s.admin && rows.some((r) => r && r.type === "shift_start"))) {
       const dev = String(p.device || "");
       if (!dev) return json({ ok: false, error: "start_only_from_app" }, 403);
       const dq = await fetch(
@@ -165,7 +169,7 @@ Deno.serve(async (req: Request) => {
     }
   }
   // Возврат из увольнительной также меняет текущий статус.
-  if (table === "otp_requests" && method === "PATCH" && !windowsDesktopRequest(req)) {
+  if (table === "otp_requests" && method === "PATCH" && !browserRequest(req)) {
     const rows = Array.isArray(p.body) ? p.body : [p.body];
     if (rows.some((row) => row && Object.hasOwn(row, "to"))) {
       return json({ ok: false, error: "action_unavailable" }, 403);

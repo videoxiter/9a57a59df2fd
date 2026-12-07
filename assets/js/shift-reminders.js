@@ -2,11 +2,11 @@
 (function (root) {
   "use strict";
   const slots = { tech1: [15, "Техперерыв 1"], tech2: [15, "Техперерыв 2"], lunch: [60, "Обед"] };
-  function windowsDesktop(nav) {
+  function isSmartphone(nav) {
     const ua = String(nav.userAgent || "");
-    if (/Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone/i.test(ua)) return false;
-    if (nav.userAgentData?.mobile) return false;
-    return /Windows NT/i.test(ua) && (!nav.userAgentData?.platform || nav.userAgentData.platform === "Windows");
+    if (/iPhone|iPod|Windows Phone|BlackBerry|BB10|webOS/i.test(ua)) return true;
+    if (/iPad|Tablet|Macintosh/i.test(ua)) return false;
+    return nav.userAgentData?.mobile === true || /\bMobi(?:le)?\b/i.test(ua);
   }
   const moscowDay = (now) => new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit",
@@ -144,7 +144,8 @@
     root.addEventListener("beforeunload", () => root.clearInterval(timer), { once: true });
     tick();
   }
-  const api = { candidates, moscowDay, mount, windowsDesktop };
+  // Старый загрузчик использует прежнее имя проверки доступности действий.
+  const api = { candidates, moscowDay, mount, isSmartphone, windowsDesktop: (nav) => !isSmartphone(nav) };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OTP_SHIFT_REMINDERS = api;
 })(typeof window !== "undefined" ? window : globalThis);

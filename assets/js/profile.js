@@ -2511,8 +2511,8 @@ function robotMenuHtml() {
     };
     let events = [];
     let remindersReady = false;
-    const desktopActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.windowsDesktop(navigator) === true;
-    const actionAllowed = (act, st) => desktopActionsAllowed() || !(act === "start" || act === "stop" || act === "leave-end"
+    const statusActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.isSmartphone(navigator) === false;
+    const actionAllowed = (act, st) => statusActionsAllowed() || !(act === "start" || act === "stop" || act === "leave-end"
       || (act === "absence" && st.active?.type === "absence_start")
       || String(act).startsWith("slot-"));
     let timer = null;
@@ -2700,7 +2700,7 @@ function robotMenuHtml() {
       }));
       if (lwNowActive) {
         const lwPend = !!pending && pending.act === "leave-end";
-        const lwDis = !desktopActionsAllowed() || (pending && !lwPend);
+        const lwDis = !statusActionsAllowed() || (pending && !lwPend);
         buttons.push(`<button class="st-btn st-btn-leave${lwPend ? " is-pending" : ""}" data-act="leave-end" ${lwDis ? "disabled" : ""}${lwPend ? ' title="Повторный клик — применить сразу"' : ""}><i class="ph-bold ${lwPend ? "ph-hourglass" : "ph-door-open"}" aria-hidden="true"></i><span>${escHtml(lwPend ? `${pendingLabel(pending)} · ${pendLeft(pending)} с` : "Завершить увольнительную")}</span>${lwPend ? '<i class="st-pend-bar"></i>' : ""}</button>`);
       }
       buttons.push(btn({

@@ -29,10 +29,20 @@ async function main() {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const browser = await chromium.launch({ executablePath: process.env.OTP_BROWSER_EXE || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", headless: true });
   try {
-    for (const scenario of ["windows", "iphone", "android"]) {
-      const mobile = scenario !== "windows";
-      const context = await browser.newContext(mobile ? devices[scenario === "iphone" ? "iPhone 13" : "Pixel 5"] : { viewport: { width: 1440, height: 1100 } });
+    const computer = { viewport: { width: 1440, height: 1100 } };
+    const cases = [
+      ["windows", false, computer],
+      ["mac-safari", false, { ...computer, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15" }],
+      ["mac-chrome", false, { ...computer, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36" }],
+      ["linux", false, { ...computer, userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0 Safari/537.36" }],
+      ["ipad", false, { viewport: { width: 834, height: 1194 }, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1" }],
+      ["iphone", true, devices["iPhone 13"]],
+      ["android", true, devices["Pixel 5"]],
+    ];
+    for (const [scenario, phone, options] of cases) {
+      const context = await browser.newContext(options);
       let events = [];
+      const written = [];
       await context.addInitScript(({ slug }) => {
         localStorage.setItem("otp_sess_" + slug, "synthetic-test-session");
         window.__notices = [];
@@ -52,7 +62,13 @@ async function main() {
         if (req.url().includes("otp_profile_get")) response = { ok: true, payload };
         else if (req.url().includes("otp_check_session")) response = { ok: true, admin: false };
         else if (req.url().includes("/functions/v1/api")) {
-          if (String(body.path).startsWith("otp_time_events")) response = events;
+          if (String(body.path).startsWith("otp_time_events")) {
+            if (body.method === "POST") {
+              response = Array.isArray(body.body) ? body.body : [body.body];
+              events.push(...response);
+              written.push(...response);
+            } else response = events;
+          }
         }
         return route.fulfill({ json: response });
       });
@@ -61,7 +77,7 @@ async function main() {
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.address().port}/team/${slug}/start/`);
       await page.locator("#st-actions [data-act=start]").waitFor();
-      assert.equal(await page.locator("[data-act=start]").isDisabled(), mobile);
+      assert.equal(await page.locator("[data-act=start]").isDisabled(), phone);
       assert.equal(await page.locator("#st-notifications strong").isVisible(), true);
       const above = await page.locator("#st-actions").boundingBox();
       const below = await page.locator("#st-notifications").boundingBox();
@@ -89,15 +105,15 @@ async function main() {
       ];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.waitForFunction(() => document.querySelector("[data-act=slot-tech1]")?.classList.contains("is-run"));
-      assert.equal(await page.locator("[data-act=slot-tech1]").isDisabled(), mobile);
+      assert.equal(await page.locator("[data-act=slot-tech1]").isDisabled(), phone);
       await page.waitForFunction(() => window.__notices.some(note => note.title === "Время перерыва закончилось"));
       events.push({ id: "qa-return", empSlug: slug, day, type: "break_end", slot: "tech1", at: new Date().toISOString() });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.waitForFunction(() => window.__notices.filter(note => note.title === "Время перерыва закончилось").every(note => note.closed));
       await page.waitForFunction(() => !document.querySelector("[data-act=slot-tech1]")?.classList.contains("is-run"));
-      assert.equal(await page.locator("[data-act=stop]").isDisabled(), mobile);
-      assert.equal(await page.locator("[data-act=slot-tech2]").isDisabled(), mobile);
-      assert.equal(await page.locator("[data-act=slot-lunch]").isDisabled(), mobile);
+      assert.equal(await page.locator("[data-act=stop]").isDisabled(), phone);
+      assert.equal(await page.locator("[data-act=slot-tech2]").isDisabled(), phone);
+      assert.equal(await page.locator("[data-act=slot-lunch]").isDisabled(), phone);
       assert.equal(await page.locator("[data-act=absence]").isDisabled(), false);
       await page.locator("[data-act=absence]").click();
       await page.locator("#st-reason").waitFor();
@@ -106,14 +122,27 @@ async function main() {
       events.push({ id: "qa-absence", empSlug: slug, day, type: "absence_start", slot: "absence", at: new Date().toISOString(), reason: "Тест" });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.waitForFunction(() => document.querySelector("[data-act=absence]")?.classList.contains("is-run"));
-      assert.equal(await page.locator("[data-act=absence]").isDisabled(), mobile);
+      assert.equal(await page.locator("[data-act=absence]").isDisabled(), phone);
+      if (scenario.startsWith("mac-")) {
+        events = [];
+        await page.reload();
+        await page.locator("[data-act=start]:not(:disabled)").waitFor();
+        await page.locator("[data-act=start]").click();
+        await page.locator("[data-act=start]").click();
+        await page.waitForFunction(() => document.querySelector("[data-act=start]")?.classList.contains("is-used"));
+        assert.ok(written.some(row => row.type === "shift_start"), "macOS: начало смены отправлено");
+        await page.locator("[data-act=slot-lunch]").click();
+        await page.locator("[data-act=slot-lunch]").click();
+        await page.waitForFunction(() => document.querySelector("[data-act=slot-lunch]")?.classList.contains("is-run"));
+        assert.ok(written.some(row => row.type === "break_start" && row.slot === "lunch"), "macOS: обед отправлен");
+      }
       await page.evaluate(() => document.documentElement.dataset.theme = "light");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);
       fs.mkdirSync(path.join(root, ".verify"), { recursive: true });
       await page.screenshot({ path: path.join(root, ".verify", "reminders-" + scenario + ".png"), fullPage: true });
       await context.close();
-      console.log(mobile ? scenario + ": доступно только начало временного отсутствия; возврат и остальные статусы закрыты." : "Windows: кнопки доступны, блок под статусами, разрешение, проверка и снятие уведомления работают.");
+      console.log(phone ? scenario + ": доступно только начало временного отсутствия; возврат и остальные статусы закрыты." : scenario + ": смена, перерывы и возврат доступны.");
     }
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }

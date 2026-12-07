@@ -52,7 +52,7 @@
 
   function loadProfileJs() {
     var reminders = document.createElement("script");
-    reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261203";
+    reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261207-deviceb";
     reminders.onload = loadProfileWithReminders;
     reminders.onerror = function () { fail("Не удалось загрузить напоминания.", true); };
     document.body.appendChild(reminders);
@@ -63,7 +63,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261130-legend";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261203-actionsa";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261207-actionsb";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261203-answer";
