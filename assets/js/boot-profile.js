@@ -52,7 +52,7 @@
 
   function loadProfileJs() {
     var reminders = document.createElement("script");
-    reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261207-deviceb";
+    reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261207-notices";
     reminders.onload = loadProfileWithReminders;
     reminders.onerror = function () { fail("Не удалось загрузить напоминания.", true); };
     document.body.appendChild(reminders);

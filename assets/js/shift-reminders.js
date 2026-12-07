@@ -47,16 +47,28 @@
   function mount({ host, slug, read }) {
     if (!host) return;
     const supported = "Notification" in root && root.isSecureContext;
-    host.innerHTML = `<strong>ОБЯЗАТЕЛЬНО: включите уведомления ОТП в браузере и Windows</strong>
+    const nav = root.navigator;
+    const ua = String(nav.userAgent || "");
+    const mac = /Macintosh|Mac OS X/i.test(ua) && !/iPhone|iPad|iPod|Android/i.test(ua)
+      && !(nav.platform === "MacIntel" && nav.maxTouchPoints > 1);
+    const windows = /Windows NT/i.test(ua) && !isSmartphone(nav);
+    const system = mac ? "macOS" : windows ? "Windows" : "настройках системы";
+    const browserSettings = mac
+      ? 'В Safari: «Safari» → «Настройки» → «Веб-сайты» → «Уведомления» → сайт ОТП → «Разрешить». В Chrome и Edge: значок настроек слева от адреса → разрешения сайта → уведомления → «Разрешить».'
+      : 'Если уже запрещены: значок настроек слева от адреса → «Разрешения для сайта» → «Уведомления» → «Разрешить».';
+    const systemSettings = mac
+      ? 'macOS: меню Apple → «Системные настройки» → «Уведомления». Выберите браузер или сайт ОТП и включите допуск уведомлений и баннеры. В Пункте управления проверьте, что «Фокусирование» / «Не беспокоить» выключено.'
+      : windows
+        ? 'Windows: «Пуск» → «Параметры» → «Система» → «Уведомления» (в Windows 10 — «Уведомления и действия»). Включите уведомления и баннеры для своего браузера. Выключите «Не беспокоить» / «Фокусировка внимания».'
+        : 'Откройте настройки уведомлений устройства и разрешите показ для браузера. Выключите режим «Не беспокоить».';
+    host.innerHTML = `<strong>ОБЯЗАТЕЛЬНО: включите уведомления ОТП в браузере и ${system}</strong>
       <p data-notice-status role="status" aria-live="polite"></p>
       <div class="st-notice-buttons"><button type="button" class="btn btn-primary" data-notice-enable>Разрешить уведомления</button>
       <button type="button" class="btn btn-ghost" data-notice-test>Проверить уведомление</button></div>
       <p><b>1.</b> Нажмите «Разрешить уведомления» и выберите «Разрешить» в запросе браузера.
-      Если уже запрещены: значок настроек слева от адреса → «Разрешения для сайта» → «Уведомления» → «Разрешить».</p>
-      <p><b>2.</b> Windows: «Пуск» → «Параметры» → «Система» → «Уведомления»
-      (в Windows 10 — «Уведомления и действия»). Включите уведомления и баннеры для своего браузера.
-      Выключите «Не беспокоить» / «Фокусировка внимания».</p>
-      <p><b>3.</b> Нажмите «Проверить уведомление» и убедитесь, что Windows показала баннер.</p>
+      ${browserSettings}</p>
+      <p><b>2.</b> ${systemSettings}</p>
+      <p><b>3.</b> Нажмите «Проверить уведомление» и убедитесь, что появился баннер уведомления.</p>
       <p>Напоминания: начать смену, завершить перерыв на лимите и выйти на перерыв по графику.
       <b>Оставляйте стартовую страницу открытой.</b> Сон ПК и приостановка вкладки могут задержать уведомление.
       При закрытом браузере используйте запущенное приложение ОТП.</p>`;
@@ -76,7 +88,7 @@
       enable.hidden = value === "granted" || value === "unsupported";
       test.disabled = value !== "granted";
       status.textContent = {
-        granted: "Браузер разрешает уведомления. Проверьте баннер Windows кнопкой ниже.",
+        granted: "Браузер разрешает уведомления. Проверьте показ баннера кнопкой ниже.",
         denied: "Уведомления ЗАБЛОКИРОВАНЫ. Разрешите их в настройках сайта — шаг 1 ниже.",
         default: "Уведомления НЕ РАЗРЕШЕНЫ. Нажмите кнопку ниже и разрешите показ.",
         unsupported: "Этот браузер не поддерживает уведомления здесь. Откройте сайт по HTTPS в Edge или Chrome либо используйте приложение ОТП.",
@@ -90,7 +102,7 @@
         activeNotes.set(item.key, note);
       }
       note.onclick = () => { root.focus(); host.scrollIntoView({ block: "center" }); note.close(); };
-      note.onerror = () => { status.textContent = "Браузер не смог показать уведомление. Проверьте настройки Windows по шагу 2."; };
+      note.onerror = () => { status.textContent = "Браузер не смог показать уведомление. Проверьте настройки системы по шагу 2."; };
       return note;
     };
     const tick = async () => {
@@ -122,7 +134,7 @@
           else deliver();
         }
       } catch (_) {
-        status.textContent = "Не удалось показать уведомление. Проверьте разрешения браузера и Windows.";
+        status.textContent = "Не удалось показать уведомление. Проверьте разрешения браузера и системы.";
       } finally { running = false; }
     };
     enable.addEventListener("click", async () => {
@@ -135,8 +147,8 @@
       } catch (_) { status.textContent = "Запрос не выполнен. Разрешите уведомления в настройках сайта."; }
     });
     test.addEventListener("click", () => {
-      try { show({ title: "ОТП: проверка уведомлений", body: "Если виден этот баннер Windows — уведомления работают." }); }
-      catch (_) { status.textContent = "Пробное уведомление не отправлено. Проверьте настройки браузера и Windows."; }
+      try { show({ title: "ОТП: проверка уведомлений", body: "Если видно это уведомление — уведомления работают." }); }
+      catch (_) { status.textContent = "Пробное уведомление не отправлено. Проверьте настройки браузера и системы."; }
     });
     const timer = root.setInterval(tick, 1000);
     root.addEventListener("focus", tick);
