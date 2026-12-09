@@ -1987,8 +1987,11 @@ function robotMenuHtml() {
     { slot: "lunch", label: "Обед", short: "Обед", icon: "ph-fork-knife", min: 60, kind: "lunch", over: "lunch_over" },
     { slot: "tech2", label: "Технологический перерыв №2", short: "Тех.перерыв 2", icon: "ph-coffee", min: 15, kind: "break2", over: "break_over" },
   ];
+  const ST_MEETING = "Собрание/созвон";
+  const ST_MEETING_DETAILS = "Название собрания или с кем";
   const ST_ABSENCE = [
     "Без заявки",
+    ST_MEETING,
     "Передохнуть на пару минут",
     "Зарядка для глаз",
     "Покурить",
@@ -2714,8 +2717,8 @@ function robotMenuHtml() {
         buttons.push(`<div class="st-absence">
           <label><span>Причина отсутствия</span>
             <select id="st-reason">${ST_ABSENCE.map((r) => `<option${r === absenceReason ? " selected" : ""}>${escHtml(r)}</option>`).join("")}</select></label>
-          <label class="st-custom" id="st-custom-wrap"><span>Опиши причину (необязательно)</span>
-            <input id="st-custom" type="text" maxlength="120" placeholder="например: поймала бухгалтерия по принтеру, или срочно ЕВ вызвала" value="${escHtml(customReason)}"></label>
+          <label class="st-custom" id="st-custom-wrap"><span>${absenceReason === ST_MEETING ? ST_MEETING_DETAILS : "Опиши причину (необязательно)"}</span>
+            <input id="st-custom" type="text" maxlength="120" placeholder="${absenceReason === ST_MEETING ? "Например, планёрка отдела" : "Короткое пояснение"}" value="${escHtml(customReason)}"></label>
           <div class="st-absence-a">
             <button class="btn btn-primary" data-act="absence-ok"><i class="ph-bold ph-check"></i> Отметить</button>
             <button class="btn btn-ghost" data-act="absence-cancel">Отмена</button>
@@ -2875,7 +2878,12 @@ function robotMenuHtml() {
     });
 
     box.addEventListener("change", (e) => {
-      if (e.target.id === "st-reason") absenceReason = e.target.value;
+      if (e.target.id === "st-reason") {
+        absenceReason = e.target.value;
+        const meeting = absenceReason === ST_MEETING;
+        box.querySelector("#st-custom-wrap span").textContent = meeting ? ST_MEETING_DETAILS : "Опиши причину (необязательно)";
+        box.querySelector("#st-custom").placeholder = meeting ? "Например, планёрка отдела" : "Короткое пояснение";
+      }
       if (e.target.id === "st-custom") customReason = e.target.value;
     });
     box.addEventListener("input", (e) => { if (e.target.id === "st-custom") customReason = e.target.value; });
