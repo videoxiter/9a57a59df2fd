@@ -10,6 +10,8 @@
 
 - Статический сайт «Сайт ОТП» (HTML/CSS/JS без сборки), хостинг GitHub Pages:
   `https://videoxiter.github.io/9a57a59df2fd/1bceb335668c/`.
+  Пока сотрудники открывают GitHub Pages, выпускай изменения сайта одним и тем же
+  коммитом в `main` GitHub и корпоративного GitLab. Сверяй опубликованные страницы.
 - Бэкенд — Supabase (см. `supabase/functions/api`, `notify`, `cron`; SQL — `scripts/*.sql`).
 - Контроль перерывов ДисКо — `docs/timetrack.md`, функция `cron`; регрессия
   `node scripts/test-cron-notifications.js` требует Node 22+. JWT включён,
