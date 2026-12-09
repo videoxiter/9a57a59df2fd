@@ -2193,6 +2193,7 @@ function robotMenuHtml() {
       return null;
     });
   }
+  const stWorkingAbsence = (reason) => ["Без заявки", ST_MEETING].some((kind) => String(reason || "").trim().startsWith(kind));
   function stCalc(events, nowMs, windows) {
     const wins = windows || [];
     const overlap = (a, b) => wins.reduce((s, w) => s + Math.max(0, Math.min(b, w.to) - Math.max(a, w.from)), 0);
@@ -2213,9 +2214,8 @@ function robotMenuHtml() {
         if (!running) { running = true; last = t; }
         active = null;
       } else if (e.type === "absence_start") {
-        // «Без заявки» — статус показываем, рабочее время НЕ останавливаем.
-        // Отсутствие с указанной причиной (по заявке) — пауза.
-        noStopAbsence = String(e.reason || "").trim().startsWith("Без заявки");
+        // «Без заявки» и созвон сохраняют рабочий интервал. Остальные причины ставят его на паузу.
+        noStopAbsence = stWorkingAbsence(e.reason);
         if (!noStopAbsence && running) { acc += (t - last) - overlap(last, t); running = false; }
         active = { slot: "absence", reason: e.reason || "", at: t, type: "absence_start" };
       } else if (e.type === "absence_end") {
@@ -2644,7 +2644,7 @@ function robotMenuHtml() {
       else if (st.active) {
         const slot = ST_SLOTS.find((s) => s.slot === st.active.slot);
         if (st.active.type === "absence_start") {
-          const ns = String(st.active.reason || "").trim().startsWith("Без заявки");
+          const ns = stWorkingAbsence(st.active.reason);
           icon = "ph-walking";
           text = `Временное отсутствие · ${st.active.reason || "без причины"}${ns ? " (время идёт)" : ""}`;
           cls = "pause";

@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.0.0"
+VERSION = "3.1.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -99,8 +99,10 @@ def tray_icon_class(on_double_click=None):
 
 
 # причины временного отсутствия — те же, что на сайте
+ABSENCE_MEETING = "Собрание/созвон"
 ABSENCE_REASONS = [
     "Без заявки",
+    ABSENCE_MEETING,
     "Передохнуть на пару минут",
     "Зарядка для глаз",
     "Покурить",
@@ -652,8 +654,8 @@ def parse_at(s: str) -> float:
 
 
 def is_no_stop_absence(reason) -> bool:
-    """«Без заявки» — статус отмечаем, но рабочее время НЕ останавливаем."""
-    return str(reason or "").strip().lower().startswith("без заявки")
+    """Статус отмечаем, а созвон и отсутствие без заявки входят в рабочее время."""
+    return str(reason or "").strip().lower().startswith(("без заявки", ABSENCE_MEETING.lower()))
 
 
 def compute_state(events: list) -> dict:
@@ -1471,7 +1473,7 @@ class App:
         res = {"value": None}
         root = tk.Tk()
         root.title("ОТП — временное отсутствие")
-        root.geometry("580x430")
+        root.geometry("580x460")
         tk.Label(root, text="Укажите причину отсутствия",
                  font=("Segoe UI", 12, "bold")).pack(pady=(14, 8))
         tk.Label(root, text="Причина попадёт в журнал и в сообщение руководителю.",
@@ -1485,11 +1487,23 @@ class App:
         other = tk.Entry(row)
         other.pack(side="left", fill="x", expand=True, padx=(8, 0))
 
+        meeting_label = tk.Label(root, text="Название собрания или с кем", anchor="w")
+        meeting_label.pack(fill="x", padx=18, pady=(8, 0))
+        meeting_details = tk.Entry(root)
+        meeting_details.pack(fill="x", padx=18)
+
+        def update_meeting_field(*_):
+            meeting_details.configure(state="normal" if var.get() == ABSENCE_MEETING else "disabled")
+
+        var.trace_add("write", update_meeting_field)
+        update_meeting_field()
+
         def ok():
             value = var.get()
             if value == "__other__":
                 value = other.get().strip() or "Иное"
-            res["value"] = value
+            note = meeting_details.get().strip()[:120] if value == ABSENCE_MEETING else ""
+            res["value"] = f"{value} — {note}" if note else value
             try:
                 self.cfg["absenceReason"] = value
                 save_config(self.cfg)
