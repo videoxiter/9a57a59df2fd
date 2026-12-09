@@ -6,7 +6,7 @@ const { execFileSync } = require("node:child_process");
 const { stripTypeScriptTypes } = require("node:module");
 const code = stripTypeScriptTypes(fs.readFileSync("supabase/functions/api/index.ts", "utf8"));
 const browserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0";
-let handler, admin = false, calls = [];
+let handler, admin = false, canSync = false, sessionSlug = "example", calls = [];
 const event = { id: "example-event", empSlug: "example", type: "shift_start", at: "2026-11-30T06:00:00Z", day: "2026-11-30" };
 const response = data => new Response(JSON.stringify(data), { status: 200 });
 vm.runInNewContext(code, {
@@ -18,8 +18,9 @@ vm.runInNewContext(code, {
   fetch: async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : null;
     calls.push({ url, body });
-    if (url.includes("/otp_sessions?")) return response([{ slug: "example" }]);
-    if (url.includes("/otp_staff?")) return response([{ is_admin: admin, active: true }]);
+    if (url.includes("/otp_sessions?")) return response([{ slug: sessionSlug }]);
+    if (url.includes("select=slug,page_hash,fio")) return response([{ slug: "example", page_hash: "example-page", fio: "Тест" }]);
+    if (url.includes("/otp_staff?")) return response([{ is_admin: admin, active: true, can_sync: canSync }]);
     if (url.includes("/otp_devices?")) return response(url.includes("device=eq.test-device") ? [{ device: "test-device" }] : []);
     if (url.includes("/otp_requests?")) return response([]);
     if (url.endsWith("/rpc/otp_events_insert_with_sources")) return response(body.p_rows);
@@ -36,6 +37,18 @@ async function api(payload, agent = browserAgent, headers = {}) {
   }));
 }
 (async () => {
+  const roster = { path: "now_board_staff", method: "GET" };
+  assert.equal((await api(roster)).status, 403);
+  sessionSlug = "bolgov";
+  assert.deepEqual(await (await api(roster)).json(), [{ slug: "example", page_hash: "example-page", fio: "Тест" }]);
+  assert.equal((await api({ path: "now_board_staff?select=*", method: "GET" })).status, 400);
+  assert.equal((await api({ path: "now_board_staff", method: "POST" })).status, 400);
+  sessionSlug = "frolov";
+  canSync = true;
+  assert.equal((await api(roster)).status, 200);
+  canSync = false;
+  sessionSlug = "example";
+
   let result = await api({ path: "otp_time_events", method: "POST", body: [event],
     event_sources: { [event.id]: { kind: "web", userAgent: browserAgent } } });
   assert.equal(result.status, 200);

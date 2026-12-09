@@ -94,6 +94,17 @@ Deno.serve(async (req: Request) => {
   const path = String(p.path || "");
   const table = path.split("?")[0].split("/")[0];
   const method = String(p.method || "GET").toUpperCase();
+  if (table === "now_board_staff") {
+    if (path !== table || method !== "GET") return json({ ok: false, error: "invalid board request" }, 400);
+    if (!s.admin && !s.canSync && s.slug !== "bolgov") {
+      return json({ ok: false, error: "board not allowed" }, 403);
+    }
+    const result = await fetch(SB + "/rest/v1/otp_staff?select=slug,page_hash,fio&active=eq.true&order=fio.asc", {
+      headers: { apikey: SRV, Authorization: "Bearer " + SRV },
+    });
+    if (!result.ok) return json({ ok: false, error: "board staff unavailable" }, 502);
+    return json(await result.json());
+  }
   if (!ALLOWED[table]) return json({ ok: false, error: "table not allowed" }, 403);
   if (!ALLOWED[table].includes(method)) return json({ ok: false, error: "method not allowed for table" }, 403);
 

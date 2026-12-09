@@ -3364,7 +3364,8 @@ function robotMenuHtml() {
     };
     const refresh = () => {
       const day = stIsoDate(new Date());
-      const staffP = (window.OTP_AUTH && window.OTP_AUTH.staffList) ? window.OTP_AUTH.staffList().catch(() => []) : Promise.resolve([]);
+      const staffP = stApi("now_board_staff").catch(() =>
+        window.OTP_AUTH?.staffList ? window.OTP_AUTH.staffList().catch(() => []) : []);
       Promise.all([
         stApi(`otp_time_events?select=*&day=eq.${day}&order=at.asc`),
         stApi(`otp_requests?select=*&status=eq.approved&date=eq.${day}`).catch(() => []),
@@ -3396,7 +3397,7 @@ function robotMenuHtml() {
            Раньше без админ-токена список был пуст, и «Сейчас на смене» показывал нули
            (так было у Болгова и главного специалиста). */
         const src = (Array.isArray(staff) && staff.length)
-          ? staff.map((x) => ({ id: x.slug, slug: x.slug, fullName: x.fio || x.slug }))
+          ? staff.map((x) => ({ id: x.slug, slug: x.page_hash || x.slug, fullName: x.fio || x.slug }))
           : ((D.schedule && D.schedule.people && D.schedule.people.length)
             ? D.schedule.people.map((p) => ({ id: p.slug, slug: p.slug, fullName: p.fio }))
             : ((D.employees || []).slice()));
@@ -3404,9 +3405,11 @@ function robotMenuHtml() {
         const list = src.filter((e) => e.status !== "left"
           && e.id !== "cb3d9562760a" && e.slug !== "cb3d9562760a"
           && e.fullName !== "Яковлев Евгений Евгеньевич").map((e) => {
-          const slug = e.slug || e.id;
-          const events = byEmp.get(slug) || byEmp.get(e.fullName);
-          const st = events ? stateOf(events, leaveByEmp.get(`${events[0].empSlug}|${day}`)) : { kind: "idle", label: "не начинал", icon: "ph-moon", since: null, sec: 0 };
+          const aliases = [...new Set([e.id, e.slug].filter(Boolean))];
+          const identified = aliases.flatMap((id) => byEmp.get(id) || []);
+          const events = [...new Set(identified.length ? identified : byEmp.get(e.fullName) || [])];
+          const windows = aliases.flatMap((id) => leaveByEmp.get(id + "|" + day) || []);
+          const st = stateOf(events, windows);
           if (st.kind === "idle") { const a = absent(e); if (a) return { emp: e, st: a }; }
           return { emp: e, st };
         }).sort((a, b) => order[a.st.kind] - order[b.st.kind] || String(a.emp.fullName).localeCompare(String(b.emp.fullName), "ru"));
@@ -3785,16 +3788,34 @@ function robotMenuHtml() {
     const passBtn = document.getElementById("self-pass-save");
     if (passBtn && AUTH) {
       passBtn.addEventListener("click", async () => {
-        const p1 = (document.getElementById("self-pass1") || {}).value || "";
-        const p2 = (document.getElementById("self-pass2") || {}).value || "";
-        if (p1.length < 4) return selfSay("Пароль — минимум 4 символа", false);
-        if (p1 !== p2) return selfSay("Пароли не совпадают", false);
-        const r = await AUTH.selfUpdate(String(emp.id), p1, null);
-        if (r && r.ok) {
-          document.getElementById("self-pass1").value = "";
-          document.getElementById("self-pass2").value = "";
-          selfSay("Пароль обновлён", true);
-        } else selfSay("Не удалось сохранить пароль", false);
+        const pass1 = document.getElementById("self-pass1");
+        const pass2 = document.getElementById("self-pass2");
+        const password = pass1.value;
+        if (password.length < 6) return selfSay("Пароль — минимум 6 символов", false);
+        if (password !== pass2.value) return selfSay("Пароли не совпадают", false);
+
+        passBtn.disabled = true;
+        try {
+          const ids = [...new Set([emp.id, emp.slug].filter(Boolean).map(String))];
+          for (const id of ids) {
+            if (!AUTH.token(id)) continue;
+            const session = await AUTH.session(id);
+            if (!session || !ids.includes(String(session.slug))) continue;
+            const result = await AUTH.selfUpdate(id, password, null);
+            if (result?.ok) {
+              pass1.value = "";
+              pass2.value = "";
+              selfSay("Пароль обновлён", true);
+              return;
+            }
+            if (result?.error !== "unauthorized") break;
+          }
+          selfSay("Не удалось сохранить пароль. Войдите в свою учётную запись заново.", false);
+        } catch {
+          selfSay("Не удалось сохранить пароль. Проверьте подключение и повторите.", false);
+        } finally {
+          passBtn.disabled = false;
+        }
       });
     }
     document.querySelectorAll("#set-themes .set-opt").forEach((b) => {

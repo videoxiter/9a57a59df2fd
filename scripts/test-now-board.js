@@ -123,7 +123,7 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
   }
 
   /* Личная доска: проверяем все три источника списка сотрудников. */
-  for (const source of ["staff", "schedule", "employees"]) {
+  for (const source of ["api", "staff", "schedule", "employees"]) {
     const box = element(), host = { closest: () => ({ appendChild: () => {} }) };
     const people = [boss, chief, worker];
     const context = {
@@ -132,7 +132,19 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
         ? people.map((e) => ({ slug: e === boss ? "admin" : e.id, fio: e.fullName })) : [] } },
       document: { getElementById: (id) => id === "st-actions" ? host : null, createElement: () => box },
       stIsoDate: () => "2026-12-01", stHm: () => "13:00", stHms: () => "00:00:00",
-      stApi: async () => [], stLeaveWins: () => new Map(), setInterval: () => {}, Date: Clock,
+      stApi: async (path) => {
+        if (path === "now_board_staff") {
+          if (source !== "api") throw Error("Старая версия API");
+          return people.map((e) => ({ slug: e.id, page_hash: e.id + "-page", fio: e.fullName }));
+        }
+        if (source === "api" && path.startsWith("otp_time_events")) return [
+          { empSlug: chief.id, type: "shift_start" },
+          { empSlug: chief.id + "-page", type: "break_end" },
+        ];
+        return [];
+      },
+      stCalc: (events) => ({ sec: 0, running: events.length > 0, started: events.length === 2 ? Date.now() : null }),
+      stLeaveWins: () => new Map(), setInterval: () => {}, Date: Clock,
     };
     vm.createContext(context);
     vm.runInContext(extract("  function initNowBoard()", "  function initStartReport()"), context);
@@ -140,8 +152,11 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
     await new Promise(setImmediate);
     assert.doesNotMatch(box.innerHTML, /Яковлев/);
     assert.match(box.innerHTML, /Фролов Павел Александрович/);
-    assert.match(box.innerHTML, /<b>2<\/b> не начинали/);
+    if (source === "api") {
+      assert.match(box.innerHTML, /<b>1<\/b> работают/);
+      assert.match(box.innerHTML, /<b>1<\/b> не начинали/);
+    } else assert.match(box.innerHTML, /<b>2<\/b> не начинали/);
   }
 
-  console.log("Проверки доски пройдены: таблица, сессии, Москва, исключение руководителя в 5 состояниях и 3 источниках.");
+  console.log("Проверки доски пройдены: таблица, сессии, Москва, исключение руководителя в 5 состояниях и 4 источниках.");
 })().catch((e) => { console.error(e); process.exit(1); });
