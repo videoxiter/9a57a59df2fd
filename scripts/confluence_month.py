@@ -14,6 +14,19 @@ OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
 WEEKEND = {"I", "II", "III", "1!", "2!", "2Р", "3Р"}
 COLORS = {"1": "#0000ff", "3": "#ff6600", "Т": "#808000", "Ср": "#333333"}
 
+ROLE_DESCRIPTIONS = {
+    "SV": "Супервайзинг. Дежурит главный или ведущий специалист, либо AI.",
+    "OLD": "Обработка небольших тикетов пользователей от самых старых к новым. При отсутствии задач — ALL.",
+    "ALL": "Обработка всех задач от наивысшего приоритета к низшему.",
+    "ЦО-С": "Обработка задач ЦО Северодвинска. При отсутствии задач — ALL.",
+    "ЦО-А": "Обработка задач ЦО Архангельска. При отсутствии задач — ALL.",
+    "С10": "Обработка сервисных задач. Назначается сотруднику со сменой с 10:00. При отсутствии задач — ALL.",
+    "КС": "Корпоративная связь, делопроизводство и взаимодействие с контрагентами.",
+    "UPR": "Оперативное управление ОТП и развитие. Роль главного и ведущих специалистов.",
+    "RUK": "Стратегическое управление ОТП, развитие и управление персоналом.",
+    "TN": "Обработка тикетов ООО МКК «Тания».",
+}
+
 
 
 def plain(value):
@@ -47,7 +60,7 @@ def template_people(template, employees, user_name=None):
     return ordered, mentions
 
 
-def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None, occasions=None):
+def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None, occasions=None, mentions_template=""):
     year, number = map(int, month.split("-"))
     total_days = calendar.monthrange(year, number)[1]
     title = f"График на {MONTHS[number]} {year}г."
@@ -56,6 +69,10 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     if not employees:
         raise ValueError("В графике нет известных сотрудников")
     ordered, mentions = template_people(template, employees, user_name)
+    roles_mode = cell.get("__role_version") == 1
+    if roles_mode and mentions_template:
+        _, current_mentions = template_people(mentions_template, employees, user_name)
+        mentions.update(current_mentions)
     person = lambda name: mentions.get(name, html.escape(name))
     # Точные стили известных обозначений берём из календарной таблицы образца.
     symbol_cells = {}
@@ -138,10 +155,9 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     header = '<tr><th style="text-align: center;">ФИО</th>' + ''.join(date_header(day) for day in range(1,total_days+1)) + '</tr>'
     body += table_open(1,85.2632) + '<tbody>' + header + ''.join(calendar_rows) + '</tbody></table>'
     if '__assignments' in cell:
-        issues = line_coverage_issues(month, cell, employees)
+        issues = [] if roles_mode else line_coverage_issues(month, cell, employees)
         if issues:
-            review_title = "Замечания по ролям" if cell.get("__role_version") == 1 else "Замечания по линиям"
-            body += f'<h3>{review_title}</h3><ul>' + ''.join(
+            body += '<h3>Замечания по линиям</h3><ul>' + ''.join(
                 '<li>' + html.escape(coverage_message(month, issue)) + '</li>' for issue in issues) + '</ul>'
         labels, lines = weekly_lines(month,cell,employees)
         line_header = '<tr><th></th>' + ''.join('<th class="highlight-red" data-highlight-colour="red" style="text-align: center;">' + html.escape(label) + '</th>' for label in labels) + '</tr>'
@@ -166,9 +182,12 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
                 rendered.append('<td style="text-align: center;">' + '<br/>'.join(values) + '</td>')
             label = line_labels.get(line, '<td style="text-align: center;"><strong><u>' + html.escape(line) + '</u></strong></td>')
             line_rows.append('<tr>' + label + ''.join(rendered) + '</tr>')
-        body += '<p><br /></p><h2>РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
+        heading = "РАСПРЕДЕЛЕНИЕ ПО РОЛЯМ" if roles_mode else "РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ"
+        body += f'<p><br /></p><h2>{heading}</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
     body += '<h3>Условные обозначения</h3>'
     for symbol, info in (legend or {}).items():
+        if roles_mode and symbol == "Т":
+            continue
         example = symbol_cell(symbol)
         if symbol in WEEKEND:
             body += '<table class="wrapped"><tbody><tr>' + example + '</tr></tbody></table>'
@@ -186,4 +205,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
         body += '.</p>'
     if number == 12:
         body += '<p><strong>31 декабря:</strong> I — 05:00–10:00; II — 08:00–13:00; III — 10:00–15:00. Все три смены без обеда.</p>'
+    if roles_mode:
+        body += '<h4>Обозначения ролей</h4><ul>' + ''.join(
+            f'<li><strong>{html.escape(code)}</strong> — {html.escape(info)}</li>'
+            for code, info in ROLE_DESCRIPTIONS.items()) + '</ul>'
     return title, highlight_elapsed_days(body, month)

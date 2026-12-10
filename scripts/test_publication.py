@@ -43,6 +43,24 @@ class PublicationTest(unittest.TestCase):
         self.assertIn('L1.2 (3-я смена)', body)
         self.assertIn('22 рабочих дней и 9 выходных', body)
 
+    def test_roles_keep_current_mentions_and_omit_tania_from_shift_legend(self):
+        template = '<table><tr><th>ФИО</th></tr><tr><td>Первый Тест</td></tr></table>'
+        current = ('<table><tr><th>ФИО</th></tr>'
+                   '<tr><td><ac:link><ri:user ri:userkey="employee-one" /></ac:link></td></tr></table>')
+        cell = {
+            "__role_version": 1, "one": {"1": "2", "2": "О"},
+            "two": {"1": "3"}, "__assignments": {"1": {"TN": ["one"], "С10": ["two"]}},
+        }
+        _, body = build_month("2026-12", cell, self.employees, template=template,
+                              mentions_template=current, user_name=lambda _: "Первый Тест",
+                              legend={"Т": {"title": "Дежурство «Тания»"}, "О": {"title": "Отпуск"}})
+        self.assertIn("РАСПРЕДЕЛЕНИЕ ПО РОЛЯМ", body)
+        self.assertNotIn("Замечания по линиям", body)
+        self.assertNotIn("Дежурство «Тания»", body)
+        self.assertIn("Обозначения ролей", body)
+        self.assertIn("Обработка тикетов ООО МКК «Тания»", body)
+        self.assertGreaterEqual(body.count('ri:userkey="employee-one"'), 3)
+
     def test_summary_preserves_contacts_and_replaces_month_and_both_tables(self):
         body = ('<h3><u><strong>НОЯБРЬ 2026</strong></u></h3><p>Справочная информация</p>'
                 '<table class="wrapped"><tr><th>Даты</th></tr><tr><td>ночная смена</td></tr></table>'

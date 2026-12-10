@@ -94,10 +94,18 @@ def main():
             year = int(source["year"])
             if year in years:
                 schedule["vacations"][str(year)] = fc.parse_vacations(client, client.body(source["pageId"]), year)
+    page = None
+    existing = client.children(fc.SHIFTS_ROOT) if client else {}
+    normalized = lambda value: "".join(value.casefold().split())
+    expected_title = f"График на {MONTHS_UPPER[int(args.month[5:])]} {args.month[:4]}г."
+    pid = next((value for name, value in existing.items() if normalized(name) == normalized(expected_title)), None)
+    if pid and (args.dates_only or (sch.get("cell") or {}).get("__role_version") == 1):
+        page = client.get(f"/rest/api/content/{pid}?expand=version,space,body.storage")
     title, body = build_html(args.month, sch.get("cell") or {}, payload.get("employees") or [],
                              template=template, user_name=client.user if client else None,
                              schedule=schedule, legend=fc.LEGEND,
-                             occasions=load_occasions(os.environ.get("OTP_INPUT_ROOT", ROOT)))
+                             occasions=load_occasions(os.environ.get("OTP_INPUT_ROOT", ROOT)),
+                             mentions_template=page["body"]["storage"]["value"] if page else "")
 
     if args.dry_run:
         out = os.path.join(ROOT, "downloads", f"confluence-{args.month}.html")
@@ -107,9 +115,6 @@ def main():
         return 0
 
     report("confluence_monthly", 30, "Создание или обновление месячной страницы Confluence")
-    existing = client.children(fc.SHIFTS_ROOT)
-    normalized = lambda value: "".join(value.casefold().split())
-    pid = next((value for name, value in existing.items() if normalized(name) == normalized(title)), None)
     headers = {"Authorization": "Basic " + client.auth, "Content-Type": "application/json",
                "Accept": "application/json"}
 
@@ -133,11 +138,9 @@ def main():
             raise RuntimeError("Confluence не подтвердил новую версию страницы")
         return f"{fc.BASE}/pages/viewpage.action?pageId={saved['id']}"
 
-    page = None
     if args.dates_only:
-        if not pid:
+        if not page:
             raise RuntimeError("Для обновления важных дат нужна существующая месячная страница")
-        page = client.get(f"/rest/api/content/{pid}?expand=version,space,body.storage")
         body = update_dates_only(page["body"]["storage"]["value"], body)
     monthly_url = write_page(pid, page["title"] if page else title, body, page)
     if args.monthly_only or args.dates_only:
