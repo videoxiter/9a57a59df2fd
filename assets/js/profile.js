@@ -908,7 +908,9 @@ function robotMenuHtml() {
   }
   function shiftOn(fio, dt) {
     const days = schedFor(fio, isoOf(dt));
-    return days ? days[String(dt.getDate())] || null : null;
+    const shift = days?.[dt.getDate()] || null;
+    return dt.getMonth() === 0 && dt.getDate() <= 2 && ["X", "Х"].includes(shift?.sym)
+      ? { ...shift, kind: "off", title: "Общий выходной" } : shift;
   }
   function lineOn(fio, dt) {
     if (shiftOn(fio, dt)?.approvedDayoff) return null;
@@ -1166,8 +1168,8 @@ function robotMenuHtml() {
         if (GS.scope === "me") { panel.innerHTML = head + dayCard(dt, ME_FIO, { mine: true }); return; }
         const M = SCHED.months[isoOf(dt)] || { shifts: {} };
         const working = [], offs = [];
-        for (const [fio, days] of Object.entries(M.shifts || {})) {
-          const sh = days[String(dt.getDate())];
+        for (const fio of Object.keys(M.shifts || {})) {
+          const sh = shiftOn(fio, dt);
           if (!sh) continue;
           (isWork(sh) ? working : offs).push([fio, sh]);
         }
@@ -1244,7 +1246,7 @@ function robotMenuHtml() {
       const rows = fios.map((fio) => `<tr class="${samePerson(fio, ME_FIO) ? "mine" : ""}">
         <td class="gs-fio-td">${fio}${samePerson(fio, ME_FIO) ? ' <span class="gs-you">ты</span>' : ""}</td>
         ${Array.from({ length: lastDay }, (_, i) => {
-          const sh = (M.shifts[fio] || {})[String(i + 1)];
+          const sh = shiftOn(fio, new Date(y, m - 1, i + 1));
           return `<td class="gs-td${sh ? " k-" + sh.kind : ""}" title="${sh ? sh.title : ""}">${sh ? sh.sym : ""}</td>`;
         }).join("")}</tr>`).join("");
       panel.innerHTML = head + `<div class="gs-scroll"><table class="gs-table gs-month">

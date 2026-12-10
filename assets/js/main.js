@@ -2352,12 +2352,14 @@
       };
 
       for (const day of days) {
+        const januaryClosure = selected.endsWith("-01") && day.d <= 2;
         const noShifts = day.noShifts || flagOf(day.d) === "holiday";
         const dec31 = selected.endsWith("-12") && day.d === 31;
         const weekend = day.wd === 0 || day.wd === 6 || day.holiday;
         const transition = overlap && day.d <= 7 - overlap;
         for (const e of emps) {
-          putAuto(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
+          if (januaryClosure) put(e.slug, day.d, "X");
+          else putAuto(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
         }
         const available = (e) => get(e.slug, day.d) === "В" && !offDay(e, day.d) && hasRoom(e);
 

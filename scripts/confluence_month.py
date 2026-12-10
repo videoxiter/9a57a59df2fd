@@ -210,6 +210,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
         body += "<h3>Место работы</h3>" + table_open(1, 85.2632) + "<tbody>" + work_header + "".join(work_rows) + "</tbody></table>"
         body += "<p>ЦО-С — ЦО Северодвинск · ЦО-А — ЦО Архангельск · Дист. — дистанционно · — нет смены</p>"
     body += '<h3>Условные обозначения</h3>'
+    if number == 1:
+        body += "<p>1 и 2 января: X — общий выходной.</p>"
     for symbol, info in (legend or {}).items():
         if roles_mode and symbol == "Т":
             continue

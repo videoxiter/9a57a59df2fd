@@ -26,6 +26,11 @@ class AbsencesTest(unittest.TestCase):
         self.assertNotIn("замещает", body)
         self.assertNotIn("31 декабря (", body)
 
+    def test_january_closure_is_not_reported_as_personal_leave(self):
+        body = self.build({"one": {"1": "X", "2": "Х", "11": "X"}}, month="2027-01")
+        self.assertIn("отгул за свой счёт 11 января (1 день)", body)
+        self.assertNotIn("отгул за свой счёт с 01 января по 02 января", body)
+
     def test_stale_vacation_does_not_override_actual_cells(self):
         vacations = {"2026": {"Первый Тест": [{"from": "2026-12-01", "to": "2026-12-06",
                                                 "days": 6, "replacement": "Второй Тест"}]}}

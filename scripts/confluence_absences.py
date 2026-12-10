@@ -28,6 +28,8 @@ def build_absences(month, cell, employees, schedule, person):
         for day in range(1, last_day + 1):
             symbol = days.get(str(day), "")
             symbol = "X" if symbol == "Х" else symbol
+            if symbol == "X" and number == 1 and day <= 2:
+                continue
             if symbol not in KINDS:
                 continue
             matches = [i for i, (a, b, _) in enumerate(periods)

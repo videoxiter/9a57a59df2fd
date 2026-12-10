@@ -371,9 +371,11 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
   assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
   const january = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
-    answers: [answer("agarov", {weekend_dates: [7], weekend_times: {7: "10:00"}, remote_dates: [11]})],
+    answers: [answer("agarov", {weekend_dates: [7], weekend_times: {7: "10:00"}, remote_dates: [11]}),
+      answer("yakovlev", {weekend_none: true, off_dates: [1, 2]})],
     displayNames: { agarov: "Агарков", pestovsky: "Пестовский", yuryev: "Юрьев", vtorygin: "Вторыгин" },
-    vacations: [{emp_slug: "profile-vtorygin", from_day: 12, to_day: 12}],
+    vacations: [{emp_slug: "profile-vtorygin", from_day: 12, to_day: 12},
+      {emp_slug: "profile-pestovsky", from_day: 1, to_day: 2}],
   });
   await january.click("sch-load");
   january.select("#sch-wish-priority").listeners.change({ target: { value: "profile-agarov" } });
@@ -384,7 +386,12 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.deepEqual(Array.from(jan.__workplaces[11].arkhangelsk), Array.from(jan.__assignments[11]["ЦО-А"]));
   assert.equal(at(jan, "vtorygin", 12), "О");
   assert.ok(!jan.__workplaces[12].north.includes("profile-vtorygin"));
-  for (const day of [1, 2]) assert.ok(Object.entries(jan).filter(([id]) => !id.startsWith("__")).every(([, row]) => row[day] === "В"));
+  for (const day of [1, 2]) {
+    for (const [id, row] of Object.entries(jan).filter(([id]) => !id.startsWith("__"))) {
+      assert.equal(row[day], "X", `${id}, ${day} января`);
+    }
+    assert.equal(jan.__workplaces[day], undefined);
+  }
   for (const day of [3, 4, 5, 6, 8, 9, 10, 16, 17]) {
     assert.equal(shiftsOn(jan, day, "I"), 1);
     assert.equal(shiftsOn(jan, day, "II"), 1);
