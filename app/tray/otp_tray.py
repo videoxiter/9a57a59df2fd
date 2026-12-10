@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.1.1"
+VERSION = "3.1.2"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -301,6 +301,9 @@ def set_autostart(on: bool) -> bool:
         else:
             if target.exists():
                 target.unlink()
+            shortcut = target.with_suffix(".lnk")
+            if shortcut.exists():
+                shortcut.unlink()
             try:
                 import winreg
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
@@ -316,13 +319,18 @@ def set_autostart(on: bool) -> bool:
         return False
 
 
-def enforce_autostart() -> bool:
-    """Обязательный автозапуск установленной Windows-сборки, кроме пилота."""
+def is_manager_profile(cfg: dict) -> bool:
+    """Руководитель входит отдельной учётной записью admin."""
+    return cfg.get("slug") == "admin"
+
+
+def enforce_autostart(cfg=None) -> bool:
+    """Сотруднику включаем автозапуск; руководителю снимаем, включая старые ярлыки."""
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return False
     if Path(sys.executable).parent.name.lower() == "otptray-pilot":
         return False
-    return set_autostart(True)
+    return set_autostart(not is_manager_profile(cfg or {}))
 
 
 def venv_writable(path: Path) -> bool:
@@ -894,6 +902,9 @@ class App:
         self._reminder_results = queue.Queue()
 
     # --- значок
+    def is_manager(self):
+        return is_manager_profile({"slug": getattr(getattr(self, "api", None), "slug", "")})
+
     def make_icon(self, kind: str):
         """Значок состояния; при открытом опросе — с красной точкой."""
         img = self._make_icon_base(kind)
@@ -928,6 +939,8 @@ class App:
         return "Вернуться с перерыва"
 
     def status_line(self, item=None):
+        if self.is_manager():
+            return "Руководитель · учёт смены не требуется"
         st = self.state
         extra = f" · {hms(st['sec'])}" if st["kind"] in ("work", "pause", "absence") else ""
         title = f"{st['label']}{extra}"
@@ -957,9 +970,11 @@ class App:
 
     # --- доступность пунктов
     def can_start(self, item=None):
-        return self.state["kind"] == "idle"
+        return not self.is_manager() and self.state["kind"] == "idle"
 
     def can_slot(self, slot):
+        if self.is_manager():
+            return False
         st = self.state
         if st["kind"] in ("idle", "done", "offline", "off"):
             return False
@@ -969,10 +984,10 @@ class App:
         return slot not in st.get("used", set())
 
     def can_finish(self, item=None):
-        return self.state["kind"] in ("work", "pause", "absence")
+        return not self.is_manager() and self.state["kind"] in ("work", "pause", "absence")
 
     def can_return(self, item=None):
-        return bool(self.state.get("active"))
+        return not self.is_manager() and bool(self.state.get("active"))
 
     # --- меню
     def menu_dot(self, colour):
@@ -1020,7 +1035,7 @@ class App:
             Menu.SEPARATOR,
             MenuItem("Справка", lambda: threading.Thread(target=self.help_window, daemon=True).start()),
             MenuItem("Горячие клавиши…", lambda: threading.Thread(target=self.hotkeys_dialog, daemon=True).start()),
-            MenuItem("Автозапуск в Windows обязателен", None, enabled=False,
+            MenuItem("Автозапуск отключён" if self.is_manager() else "Автозапуск в Windows обязателен", None, enabled=False,
                      visible=lambda _: os.name == "nt"),
             MenuItem("О программе", lambda: threading.Thread(target=self.about_window, daemon=True).start()),
             MenuItem("Журнал приложения", lambda: webbrowser.open(LOG_PATH.as_uri())),
@@ -1435,6 +1450,8 @@ class App:
 
     # --- действия
     def act(self, name):
+        if self.is_manager():
+            return
         # «Временное отсутствие» спрашивает причину сразу, без 10-секундного отсчёта:
         # ждать подтверждения, чтобы потом ответить на вопрос — слишком долго
         if name == "absence" and not (self.state.get("active") or {}).get("slot") == "absence":
@@ -1528,6 +1545,8 @@ class App:
             self._apply_locked(name)
 
     def _apply_locked(self, name):
+        if self.is_manager():
+            return
         try:
             if name == "start":
                 if not self.can_start():
@@ -1605,6 +1624,8 @@ class App:
     # --- опрос и отсчёт
     def auto_close_stale(self):
         """Закрывает забытые смены: 23:59:59 того дня, когда смена началась."""
+        if self.is_manager():
+            return
         try:
             rows = self.api.events_since(3)
         except Exception as e:
@@ -1797,6 +1818,9 @@ class App:
                 save_config(self.cfg)
 
     def planned_state(self, state):
+        if self.is_manager():
+            return dict(state, kind="idle", label="Руководитель · учёт смены не требуется",
+                        sec=0, active=None, started=None, stopped=None)
         day = getattr(self, "schedule_today", None)
         if (state.get("kind") == "idle" and day and not day["work"]
                 and day["date"] == datetime.now(TZ).date().isoformat()):
@@ -1893,6 +1917,8 @@ class App:
 
     def required_reminder(self):
         """Требование только по подтверждённым сегодняшним событиям."""
+        if self.is_manager():
+            return None
         day = datetime.now(TZ).date().isoformat()
         if not self._state_online or self._events_day != day:
             return None
@@ -2022,6 +2048,8 @@ class App:
         Своё напоминание, не зависящее от «ДисКо»: сотрудник видит его даже
         при свёрнутом приложении. Одно уведомление на один перерыв.
         """
+        if self.is_manager():
+            return
         active = (self.state.get("active") or {}) if isinstance(self.state, dict) else {}
         if not active:
             self._pause_warn_key = ""
@@ -2071,16 +2099,16 @@ class App:
 
     # --- запуск
     def run(self):
-        # Установка и обновление включают автозапуск без запроса сотруднику.
-        try:
-            if enforce_autostart():
-                self.cfg["autostart"] = True
-                save_config(self.cfg)
-        except Exception as error:
-            log("обязательный автозапуск: %r" % (error,))
         if not self.api.token:
             if not self.login_dialog():
                 return
+        # Установка и обновление включают автозапуск без запроса сотруднику.
+        try:
+            if enforce_autostart(self.cfg):
+                self.cfg["autostart"] = not self.is_manager()
+                save_config(self.cfg)
+        except Exception as error:
+            log("обязательный автозапуск: %r" % (error,))
         self.refresh()
         threading.Thread(target=self.reminder_loop, daemon=True).start()
         # после обновления один раз показываем, что изменилось

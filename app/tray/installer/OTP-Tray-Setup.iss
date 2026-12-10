@@ -5,7 +5,7 @@
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "3.1.1"
+#define AppVersion "3.1.2"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"
 
@@ -50,12 +50,12 @@ Source: "..\README-СОТРУДНИК.md"; DestDir: "{app}"; Flags: ignoreversio
 [Icons]
 Name: "{group}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsPilotMode
 Name: "{group}\Инструкция (Markdown)"; Filename: "{app}\README-СОТРУДНИК.md"; Check: not IsPilotMode
-Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsPilotMode
+Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Check: ShouldAutostart
 Name: "{userdesktop}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsPilotMode
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Check: not IsPilotMode
+    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Check: ShouldAutostart
 
 [Run]
 ; запуск через cmd start: процесс отвязывается от установщика и не гаснет
@@ -85,6 +85,24 @@ begin
     Result := ExpandConstant('{src}\OtpTray-pilot')
   else
     Result := ExpandConstant('{autopf}\OtpTray');
+end;
+
+function ShouldAutostart: Boolean;
+var
+  ProfileText: AnsiString;
+  CompactText: String;
+begin
+  Result := not IsPilotMode;
+  if not Result then Exit;
+  if LoadStringFromFile(ExpandConstant('{userappdata}\OtpTray\config.json'), ProfileText) then
+  begin
+    CompactText := String(ProfileText);
+    StringChangeEx(CompactText, ' ', '', True);
+    StringChangeEx(CompactText, #9, '', True);
+    StringChangeEx(CompactText, #13, '', True);
+    StringChangeEx(CompactText, #10, '', True);
+    Result := Pos('"slug":"admin"', CompactText) = 0;
+  end;
 end;
 
 { Перед копированием файлов закрываем запущенное приложение.

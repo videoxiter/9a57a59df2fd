@@ -181,6 +181,47 @@ class RemindersTest(unittest.TestCase):
             with patch.object(tray.sys, "frozen", False):
                 self.assertFalse(tray.enforce_autostart())
 
+    def test_manager_has_no_required_status_or_pause_warning(self):
+        app = self.app()
+        app.api.slug = "admin"
+        app.icon = Mock()
+        self.assertIsNone(app.required_reminder())
+        app.state = {"kind": "pause", "label": "Обед", "active": {
+            "type": "break_start", "slot": "lunch", "at": tray.time.time() - 7200}}
+        self.assertIsNone(app.required_reminder())
+        app.maybe_pause_warning()
+        app.icon.notify.assert_not_called()
+        self.assertFalse(app.can_start() or app.can_finish() or app.can_return() or app.can_slot("lunch"))
+
+    def test_manager_cannot_write_status_via_hotkey_or_countdown(self):
+        app = self.app()
+        app.api.slug = "admin"
+        for action in ("start", "return", "stop", "slot-lunch", "absence"):
+            app.act(action)
+            app.apply(action)
+        app.auto_close_stale()
+        app.api.add_event.assert_not_called()
+        app.api.events_since.assert_not_called()
+        self.assertIsNone(app.pending)
+
+    def test_manager_autostart_is_removed_employee_kept(self):
+        with patch.object(tray.os, "name", "nt"), patch.object(tray.sys, "frozen", True, create=True), \
+             patch.object(tray.sys, "executable", "G:/apps/OtpTray/OtpTray.exe"), \
+             patch.object(tray, "set_autostart", return_value=True) as enable:
+            self.assertTrue(tray.enforce_autostart({"slug": "admin", "autostart": True}))
+            enable.assert_called_once_with(False)
+            enable.reset_mock()
+            self.assertTrue(tray.enforce_autostart({"slug": "employee", "autostart": False}))
+            enable.assert_called_once_with(True)
+
+    def test_manager_view_is_not_a_personal_shift(self):
+        app = self.app()
+        app.api.slug = "admin"
+        view = app.planned_state({"kind": "work", "sec": 3600, "started": 1})
+        self.assertIsNone(view["started"])
+        self.assertEqual(view["sec"], 0)
+        self.assertIn("Руководитель", view["label"])
+
 
 if __name__ == "__main__":
     unittest.main()
