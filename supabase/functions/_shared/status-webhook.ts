@@ -23,6 +23,20 @@ export function statusText(event: StatusEvent, fio: string) {
 
 type Database = (path: string, init?: RequestInit) => Promise<any>;
 
+export async function claimDiscoEvent(sb: Database, day: string, eventId: string, type: string, fio: string) {
+  const id = `${day}:disco-event:${eventId}:${type}`;
+  const claimed = await sb("otp_time_notices?on_conflict=id", {
+    method: "POST",
+    headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
+    body: JSON.stringify([{ id, day, kind: "disco_claim", emp: fio }]),
+  });
+  return Array.isArray(claimed) && claimed.length === 1 ? id : null;
+}
+
+export async function releaseDiscoEvent(sb: Database, claim: string) {
+  await sb(`otp_time_notices?id=eq.${encodeURIComponent(claim)}`, { method: "DELETE" });
+}
+
 export async function forwardStatus(sb: Database, event: StatusEvent, text: string, sent?: Set<string>) {
   const at = Date.parse(event.at || "");
   if (!statusWebhookEnabled || !text || !event.id || !event.day || !Number.isFinite(at) || at < from) return "skipped";

@@ -12,7 +12,7 @@
 //   3. для активного перерыва/обеда дольше 15/60 минут — «затянулся»;
 //   4. пишет отправленные факты в otp_time_notices, чтобы не дублировать.
 
-import { forwardStatus, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
 
 const SB = Deno.env.get("SUPABASE_URL") || "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -55,13 +55,13 @@ async function sb(path: string, init?: RequestInit) {
 }
 
 async function send(text: string, login?: string, userId?: string, threadId?: number) {
-  if (!BOT) return { ok: false, error: "secrets not set" };
+  if (!BOT) return { ok: false, rejected: true, error: "secrets not set" };
   const body: Record<string, unknown> = { text };
   if (threadId) body.thread_id = threadId;   // ответ внутри треда смены
   if (userId) body.user_id = userId;    // личное по UUID
   else if (login) body.login = login;   // личное по логину
   else {
-    if (!CHAT) return { ok: false, error: "DISCO_CHAT_ID не задан" };
+    if (!CHAT) return { ok: false, rejected: true, error: "DISCO_CHAT_ID не задан" };
     body.chat_id = CHAT;               // в общий канал «ДисКо»
   }
   try {
@@ -71,8 +71,10 @@ async function send(text: string, login?: string, userId?: string, threadId?: nu
       body: JSON.stringify(body),
       signal: T(TIMEOUT),
     });
-    const result = await r.json().catch(() => ({ ok: false }));
-    return r.ok && result?.ok === true ? result : { ok: false, status: r.status, error: result };
+    const result = await r.json().catch(() => null);
+    if (r.ok && result?.ok === true) return result;
+    return { ok: false, rejected: (r.status >= 400 && r.status < 500 && r.status !== 408)
+      || (r.ok && result?.ok === false), status: r.status, error: result };
   } catch (error) { return { ok: false, error: String(error) }; }
 }
 
@@ -208,36 +210,54 @@ Deno.serve(async (req?: Request) => {
       const at = new Date(e.at).getTime();
       if (!at || Date.now() - at > 12 * 3600 * 1000) continue;
 
-      if (isStart) {
-        // начало смены — отдельное сообщение в канале, оно же становится тредом
-        const id = `${today}:ev:${e.id}:${e.type}:${fio}`;
-        // тот же ключ мог быть записан мгновенной отправкой (notify) — тогда не дублируем
-        const prefix = `${today}:ev:${e.id}:${e.type}`;
-        if (sent.has(id) || sentEventPrefix.has(prefix)) continue;
-        const res: any = await send(text);
-        if (res && res.ok !== false && res.message_id) {
-          threads.set(fio, Number(res.message_id));
-          await sb("otp_shift_threads", {
-            method: "POST",
-            headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-            body: JSON.stringify([{ emp: fio, day: today, message_id: Number(res.message_id) }]),
-          }).catch(() => {});
-          sent.add(id);
-          sentEventPrefix.add(prefix);
-          await sb("otp_time_notices", {
-            method: "POST", headers: { Prefer: "return=minimal" },
-            body: JSON.stringify([{ id, day: today, kind: "shift_start", emp: fio }]),
-          }).catch(() => {});
-          out.push(`shift_start: ${fio} (тред ${res.message_id})`);
-        } else {
-          errors.push(`shift_start: ${fio}: ${JSON.stringify(res).slice(0, 160)}`);
+      const prefix = `${today}:ev:${e.id}:${e.type}`;
+      const id = `${prefix}:${fio}`;
+      if (sent.has(id) || sentEventPrefix.has(prefix)) continue;
+      // Начало мог зарезервировать notify, пока в снимке cron ещё нет его треда.
+      const lastStart = (byEmp.get(fio) || []).filter(start =>
+        start.type === "shift_start" && new Date(start.at).getTime() <= at).at(-1);
+      if (!isStart && !threads.get(fio) && lastStart
+          && !sentEventPrefix.has(`${today}:ev:${lastStart.id}:shift_start`)) {
+        try {
+          const current = await sb(`otp_shift_threads?select=message_id&day=eq.${today}&emp=eq.${encodeURIComponent(fio)}`);
+          const thread = Number(current?.[0]?.message_id) || 0;
+          if (!thread) continue; // Следующий проход подхватит событие после создания треда.
+          threads.set(fio, thread);
+        } catch {
+          errors.push(`${e.type}: ${fio}: не удалось проверить тред смены`);
+          continue;
         }
+      }
+      let claim: string | null;
+      try {
+        claim = await claimDiscoEvent(sb, today, e.id, e.type, fio);
+      } catch {
+        errors.push(`${e.type}: ${fio}: не удалось зарезервировать событие`);
         continue;
       }
+      if (!claim) continue;
 
-      // всё остальное — в тред смены этого сотрудника
-      const threadId = threads.get(fio);
-      await notifyOnce(`ev:${e.id}:${e.type}`, fio, text, false, threadId);
+      const res: any = await send(text, undefined, undefined, isStart ? undefined : threads.get(fio));
+      if (res?.ok !== true) {
+        if (res?.rejected) await releaseDiscoEvent(sb, claim).catch(() => {});
+        errors.push(`${e.type}: ${fio}: ${JSON.stringify(res).slice(0, 160)}`);
+        continue;
+      }
+      if (isStart && res.message_id) {
+        threads.set(fio, Number(res.message_id));
+        await sb("otp_shift_threads", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify([{ emp: fio, day: today, message_id: Number(res.message_id) }]),
+        }).catch(() => {});
+      }
+      sent.add(id);
+      sentEventPrefix.add(prefix);
+      await sb("otp_time_notices", {
+        method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify([{ id, day: today, kind: isStart ? "shift_start" : `ev:${e.id}:${e.type}`, emp: fio }]),
+      }).catch(() => {});
+      out.push(`${e.type}: ${fio} (канал)`);
     }
 
     // 1. опоздание: смена по графику началась, а «Начало» не нажато

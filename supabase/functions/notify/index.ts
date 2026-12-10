@@ -1,12 +1,12 @@
 // Supabase Edge Function `notify` — мгновенная отправка события в канал «ДисКо».
 // Клиент вызывает её сразу после записи события в базу, поэтому сообщение уходит
 // в моменте. Функция `cron` остаётся страховкой (если вкладка была свёрнута),
-// и обе пишут отметку в otp_time_notices — дублей не бывает.
+// и обе резервируют ID события в otp_time_notices перед отправкой.
 //
 // Вызов: POST /functions/v1/notify  {"event": {"id","type","slot","reason","empName","empSlug","day","at"}}
 // Совместимость: {"kind":"shift_start","fio":"Иванов Иван"} — тоже работает.
 
-import { forwardStatus, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
 
 const SB = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -40,7 +40,7 @@ async function sb(path: string, init?: RequestInit) {
 }
 
 async function send(text: string, threadId?: number) {
-  if (!BOT || !CHAT) return { ok: false, error: "secrets not set" };
+  if (!BOT || !CHAT) return { ok: false, rejected: true, error: "secrets not set" };
   const body: Record<string, unknown> = { chat_id: CHAT, text };
   if (threadId) body.thread_id = threadId;
   const r = await fetch(API, {
@@ -49,7 +49,10 @@ async function send(text: string, threadId?: number) {
     body: JSON.stringify(body),
     signal: T(8000),
   });
-  return await r.json().catch(() => ({ ok: false }));
+  const result = await r.json().catch(() => null);
+  if (r.ok && result?.ok === true) return result;
+  return { ok: false, rejected: (r.status >= 400 && r.status < 500 && r.status !== 408)
+    || (r.ok && result?.ok === false), status: r.status };
 }
 
 Deno.serve(async (req: Request) => {
@@ -87,7 +90,7 @@ Deno.serve(async (req: Request) => {
   const text = statusText({ type, slot, reason }, fio) || String(payload.text || "");
   if (!text) return json({ ok: true, skipped: "unknown event" });
 
-  // отметка об отправке: тот же ключ, что у cron — дублей не будет
+  // Старые отметки учитываются для событий, отправленных до выпуска.
   const evId = ev && ev.id ? String(ev.id) : "";
   if (statusWebhookEnabled && evId) {
     // Используем только событие, записанное в базе.
@@ -106,16 +109,17 @@ Deno.serve(async (req: Request) => {
     }
   }
   const key = evId ? `${day}:ev:${evId}:${type}:${fio}` : `${day}:${type}:${fio}:${Date.now()}`;
-  const sentRows = await sb(`otp_time_notices?select=id&id=eq.${encodeURIComponent(key)}`).catch(() => []) || [];
-  if (Array.isArray(sentRows) && sentRows.length) return json({ ok: true, skipped: "already sent" });
-  /* та же защита, но без хвоста с ФИО: если cron успел отправить с другим
-     написанием имени, дубль всё равно не появится */
-  if (evId) {
-    const prefix = `${day}:ev:${evId}:${type}`;
-    const near: any[] = await sb(
-      `otp_time_notices?select=id&id=like.${encodeURIComponent(prefix)}*`,
-    ).catch(() => []) || [];
-    if (Array.isArray(near) && near.length) return json({ ok: true, skipped: "already sent (prefix)" });
+  try {
+    const sentRows = await sb(`otp_time_notices?select=id&id=eq.${encodeURIComponent(key)}`) || [];
+    if (Array.isArray(sentRows) && sentRows.length) return json({ ok: true, skipped: "already sent" });
+    /* Старые отметки проверяем без имени. Сбой чтения не означает отсутствие доставки. */
+    if (evId) {
+      const prefix = `${day}:ev:${evId}:${type}:`;
+      const near: any[] = await sb(`otp_time_notices?select=id&id=like.${encodeURIComponent(prefix)}*`) || [];
+      if (Array.isArray(near) && near.length) return json({ ok: true, skipped: "already sent (prefix)" });
+    }
+  } catch {
+    return json({ ok: false, error: "could not check delivery" }, 503);
   }
 
   // тред смены этого сотрудника
@@ -125,13 +129,46 @@ Deno.serve(async (req: Request) => {
     if (Array.isArray(th) && th.length) threadId = Number(th[0].message_id) || 0;
   } catch { /* нет треда — отправим в канал */ }
 
-  const res: any = await send(text, threadId || undefined);
-  if (!res || res.ok === false) return json({ ok: false, error: res, text }, 502);
+  if (evId && type !== "shift_start" && !threadId && empSlug) {
+    try {
+      const starts = await sb(`otp_time_events?select=id&day=eq.${day}&type=eq.shift_start`
+        + `&or=(empSlug.eq.${encodeURIComponent(empSlug)},empName.eq.${encodeURIComponent(fio)})`
+        + `&at=lte.${encodeURIComponent(ev.at || new Date().toISOString())}&order=at.desc&limit=1`);
+      if (Array.isArray(starts) && starts.length) {
+        const startPrefix = `${day}:ev:${starts[0].id}:shift_start:`;
+        const delivered = await sb(`otp_time_notices?select=id&id=like.${encodeURIComponent(startPrefix)}*`);
+        if (!Array.isArray(delivered) || !delivered.length) {
+          return json({ ok: true, skipped: "waiting for shift thread" }, 202);
+        }
+        // Тред мог появиться между первым чтением и подтверждением начала.
+        const current = await sb(`otp_shift_threads?select=message_id&day=eq.${day}&emp=eq.${encodeURIComponent(fio)}`);
+        threadId = Number(current?.[0]?.message_id) || 0;
+      }
+    } catch {
+      return json({ ok: false, error: "could not check shift thread" }, 503);
+    }
+  }
 
-  await sb("otp_time_notices", {
-    method: "POST", headers: { Prefer: "return=minimal" },
-    body: JSON.stringify([{ id: key, day, kind: type, emp: fio }]),
-  }).catch(() => {});
+  let claim: string | null = null;
+  try {
+    if (evId) {
+      claim = await claimDiscoEvent(sb, day, evId, type, fio);
+      if (!claim) return json({ ok: true, skipped: "already claimed" });
+    }
+  } catch {
+    return json({ ok: false, error: "could not claim event" }, 503);
+  }
+
+  let res: any;
+  try {
+    res = await send(text, type === "shift_start" ? undefined : threadId || undefined);
+  } catch {
+    return json({ ok: false, error: "delivery uncertain" }, 502);
+  }
+  if (res?.ok !== true) {
+    if (claim && res?.rejected) await releaseDiscoEvent(sb, claim).catch(() => {});
+    return json({ ok: false, error: "delivery failed" }, 502);
+  }
 
   // начало смены открывает тред: запоминаем его message_id
   if (type === "shift_start" && res.message_id) {
@@ -140,6 +177,12 @@ Deno.serve(async (req: Request) => {
       body: JSON.stringify([{ emp: fio, day, message_id: Number(res.message_id) }]),
     }).catch(() => {});
   }
+
+  // Отметка подтверждает окончание обработки, включая попытку сохранить тред.
+  await sb("otp_time_notices", {
+    method: "POST", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify([{ id: key, day, kind: type, emp: fio }]),
+  }).catch(() => {});
 
   return json({ ok: true, sent: text, message_id: res.message_id || null, thread_id: threadId || null });
 });
