@@ -18,13 +18,23 @@ class ImportantDatesTest(unittest.TestCase):
                 {"name": "Второй Тест", "birthday": "11-17", "started": "2098-12-03"}]
         body = build_dates("2098-12", self.employees, rows, html.escape)
         self.assertIn("1 год работы", body)
-        self.assertIn("🎂 День рождения — Первый Тест", body)
+        self.assertIn("🎂 День рождения — Первый Тест (исполняется 118 лет)", body)
         self.assertNotIn("1980", body)
         self.assertNotIn("0 лет", body)
         self.assertNotIn("Второй Тест", body)
         self.assertLess(body.index("02.12.2098"), body.index("20.12.2098"))
         self.assertLess(body.index("20.12.2098"), body.index("31.12.2098"))
         self.assertIn("🎄 Канун Нового года — особый график смен", body)
+
+    def test_january_birthday_age_uses_schedule_year(self):
+        body = build_dates("2027-01", self.employees,
+                           [{"name": "Первый Тест", "birthday": "2000-01-27"},
+                            {"name": "Второй Тест", "birthday": "01-24"}], html.escape)
+        self.assertIn("01.01.2027</strong> — 🎉 Новый год", body)
+        self.assertIn("07.01.2027</strong> — 🎉 Рождество Христово", body)
+        self.assertIn("27.01.2027</strong> — 🎂 День рождения — Первый Тест (исполняется 27 лет)", body)
+        self.assertIn("🎂 День рождения — Второй Тест</li>", body)
+        self.assertNotIn("2000", body)
 
     def test_same_day_events_and_duplicate_records(self):
         row = {"name": "  Первый  Тест ", "birthday": "12-02", "started": "2096-12-02"}

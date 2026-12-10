@@ -65,18 +65,19 @@ def build_dates(month, employees, occasions, person, nonworking=()):
             continue
         birthday = row.get("birthday")
         if birthday:
-            # Проверка даты не требует публикации года рождения или возраста.
-            if len(birthday) == 10:
-                date.fromisoformat(birthday)
-                birthday = birthday[5:]
-            birth = date.fromisoformat("2000-" + birthday)
-            if birth.month == number:
+            has_birth_year = len(birthday) == 10
+            birth = date.fromisoformat(birthday if has_birth_year else "2000-" + birthday)
+            if birth.month == number and (not has_birth_year or birth.year <= year):
                 try:
                     date(year, number, birth.day)
                 except ValueError:  # 29 февраля не переносится на другую дату.
                     pass
                 else:
-                    add(birth.day, 1, name, "🎂 День рождения — " + person(name))
+                    text = "🎂 День рождения — " + person(name)
+                    if has_birth_year:
+                        age = year - birth.year
+                        text += f" (исполняется {age} {year_unit(age)})"
+                    add(birth.day, 1, name, text)
         if row.get("started"):
             started = date.fromisoformat(row["started"])
             years = year - started.year

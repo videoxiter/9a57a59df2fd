@@ -186,6 +186,10 @@ def main():
     if os.path.exists(calendar_path):
         with open(calendar_path, encoding="utf-8") as source:
             calendar = json.load(source)
+        for occasion in calendar:
+            birthday = occasion.get("birthday")
+            if birthday and len(birthday) == 10:
+                occasion["birthday"] = birthday[5:]
     os.makedirs(TEAM_DIR, exist_ok=True)
     n = 0
     made = 0
