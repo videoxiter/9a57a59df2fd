@@ -14,6 +14,31 @@
     ["II", "08:00–13:00", "09:30–09:45 и 10:45–11:00"],
     ["III", "10:00–15:00", "11:30–11:45 и 12:30–12:45"],
   ];
+  const januaryShifts = [
+    ["1!", "05:00–11:00", "07:30–07:45 и 09:30–09:45"],
+    ["2!", "10:00–16:00", "11:30–11:45 и 13:30–13:45"],
+  ];
+  const ordinaryWeekend = [["05:00", "I"], ["08:00", "II"]];
+  function weekendSlots(month, day) {
+    if ((month.endsWith("-01") && day <= 2) || (month.endsWith("-03") && day === 8)) return [];
+    if (month === "2027-01" && day === 7) return januaryShifts.map(([code, time]) => [time.slice(0, 5), code]);
+    if (month.endsWith("-12") && day === 31) return eveShifts.map(([code, time]) => [time.slice(0, 5), code]);
+    return ordinaryWeekend;
+  }
+  const roles = [
+    { line: "SV", need: 1, max: 1, title: "Супервайзинг. Ведущий или главный специалист либо AI" },
+    { line: "OLD", need: 1, max: 1, title: "Небольшие тикеты пользователей, начиная с самых старых. При отсутствии задач — ALL" },
+    { line: "ALL", need: 1, max: 9, title: "Все задачи, начиная с наивысшего приоритета" },
+    { line: "ЦО-С", need: 1, max: 1, title: "ЦО Северодвинска. При отсутствии задач — ALL" },
+    { line: "ЦО-А", need: 1, max: 1, title: "ЦО Архангельска. При отсутствии задач — ALL" },
+    { line: "С10", need: 1, max: 1, shift: "3", title: "Сервисные задачи с 10:00 до 19:00. При отсутствии задач — ALL" },
+    { line: "КС", need: 1, max: 1, title: "Корпоративная связь, делопроизводство и взаимодействие с контрагентами" },
+    { line: "UPR", need: 1, max: 3, title: "Оперативное управление ОТП и развитие. Главный и ведущие специалисты" },
+    { line: "RUK", need: 1, max: 1, title: "Стратегическое управление, развитие и персонал. Руководитель ОТП" },
+    { line: "TN", need: 1, max: 1, shift: "Т", title: "Тикеты ООО МКК «Тания»" },
+  ];
+  const roleCodes = new Set(roles.map((role) => role.line));
+  const showAssignment = (month, code) => month < "2026-12" || roleCodes.has(code);
   const legendGroups = [
     ["Будничные смены и дежурства", [
       ["1", "первая смена, 05:00–13:00"], ["2", "вторая смена, 09:00–18:00"],
@@ -46,9 +71,15 @@
           <li>Выделенная дата в таблице руководителя — выходной, праздник или день без смен</li>
         </ul></div>
       </div>
+      <h5>Роли</h5>
+      <ul>${roles.map(({ line, title }) => `<li><b>${line}</b> — ${title}</li>`).join("")}</ul>
       <h5>${newYearEve} 31 декабря</h5>
       <p>Три укороченные смены без обеда.</p>
       <ul>${eveShifts.map(([code, time, breaks]) =>
+        `<li><b>${code}</b> — ${time}, перерывы ${breaks}</li>`).join("")}</ul>
+      <h5>7 января 2027</h5>
+      <p>Две укороченные выходные смены без обеда.</p>
+      <ul>${januaryShifts.map(([code, time, breaks]) =>
         `<li><b>${code}</b> — ${time}, перерывы ${breaks}</li>`).join("")}</ul>
       <p>1 и 2 января и 8 марта смен нет. Другие дни без смен и укороченные дни отмечаются в графике.</p>
     </section>`;
@@ -75,5 +106,5 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend };
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment };
 })();

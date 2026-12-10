@@ -11,7 +11,7 @@ from confluence_elapsed import highlight_elapsed_days
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
 OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
-WEEKEND = {"I", "II", "III", "2Р", "3Р"}
+WEEKEND = {"I", "II", "III", "1!", "2!", "2Р", "3Р"}
 COLORS = {"1": "#0000ff", "3": "#ff6600", "Т": "#808000", "Ср": "#333333"}
 
 
@@ -96,8 +96,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
         name = employee.get("fullName") or employee.get("fio") or str(employee.get("id"))
         days = row_for(employee)
         symbols = [str(days.get(str(day)) or "") for day in range(1, total_days + 1)]
-        night = symbols.count("I")
-        day = sum(symbol in WEEKEND and symbol != "I" for symbol in symbols)
+        night = sum(symbol in ("I", "1!") for symbol in symbols)
+        day = sum(symbol in WEEKEND and symbol not in ("I", "1!") for symbol in symbols)
         weekend = night + day
         total = sum(symbol not in OFF for symbol in symbols)
         weekday = total - weekend
@@ -112,6 +112,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     fixed = {"01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04"}
     transfers = {2026: {"01-09", "03-09", "05-11", "12-31"}, 2027: {"02-22", "05-03", "05-10", "06-14", "11-05", "12-31"}}
     holidays = fixed | transfers.get(year, set())
+    if month == "2027-01":
+        holidays = holidays | {"01-09", "01-10"}
     rest = {day for day in range(1, total_days + 1) if date(year, number, day).weekday() >= 5 or f"{number:02d}-{day:02d}" in holidays}
     intro = f'<p><strong>Всего в этом месяце {total_days-len(rest)} рабочих дней и {len(rest)} выходных/праздничных дней.</strong></p>'
     special = [f"{day:02d}.{number:02d}" for day in range(1, total_days+1) if f"{number:02d}-{day:02d}" in holidays]
@@ -138,7 +140,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     if '__assignments' in cell:
         issues = line_coverage_issues(month, cell, employees)
         if issues:
-            body += '<h3>Замечания по линиям</h3><ul>' + ''.join(
+            title = "Замечания по ролям" if cell.get("__role_version") == 1 else "Замечания по линиям"
+            body += f'<h3>{title}</h3><ul>' + ''.join(
                 '<li>' + html.escape(coverage_message(month, issue)) + '</li>' for issue in issues) + '</ul>'
         labels, lines = weekly_lines(month,cell,employees)
         line_header = '<tr><th></th>' + ''.join('<th class="highlight-red" data-highlight-colour="red" style="text-align: center;">' + html.escape(label) + '</th>' for label in labels) + '</tr>'

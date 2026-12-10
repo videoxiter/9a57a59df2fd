@@ -11,13 +11,14 @@ const people = data.employees.filter((e) => e.status !== "left" && fs.existsSync
 assert.equal(people.length, 2);
 const [a, b] = people;
 data.schedule.months["2098-12"] = { shifts: { [a.fullName]: { 1: { sym: "2", kind: "shift" }, 2: { sym: "2", kind: "shift" } } },
-  lines: { L9: { title: "Проверка точного дня", labels: ["02.12 - 02.12"], weeks: [[a.fullName]] } } };
+  lines: { OLD: { title: "Проверка точного дня", labels: ["02.12 - 02.12"], weeks: [[a.fullName]] } } };
 const profiles = Object.fromEntries(people.map((e) => [e.slug, JSON.parse(fs.readFileSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"), "utf8"))]));
 let rows = [];
 let createBody = null;
 let decision = null;
 let failDecision = false;
 let browser;
+let januaryPollAnswer;
 async function pageFor(role, url, width) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "Europe/Moscow", reducedMotion: "reduce" });
   const account = role === "author" ? a : b;
@@ -33,6 +34,8 @@ async function pageFor(role, url, width) {
       const body = request.postDataJSON() || {};
       let response = { ok: true, list: [] };
       if (rpc === "otp_profile_get") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
+      if (rpc === "otp_poll_my") response = { ok: true, answers: {}, poll: { id: "p-2027-01", month: "2027-01", status: "open" } };
+      if (rpc === "otp_poll_save") { januaryPollAnswer = body.p_answers; response = { ok: true }; }
       if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
       if (rpc === "otp_shift_options") response = { ok: true, actor: account.id, admin: false, employees: [
         { slug: a.id, name: a.fullName, days: { 6: "I", 12: "В" } },
@@ -170,13 +173,30 @@ async function run(width) {
   await duties.page.locator("#duty-date").press("Tab");
   assert.equal(await duties.page.locator("#duty-date").inputValue(), "2098-12-01");
   const personRow = duties.page.locator(".dt-calendar tbody tr").filter({ hasText: a.fullName });
-  assert.doesNotMatch(await personRow.locator("td").nth(0).textContent(), /L9/);
-  assert.match(await personRow.locator("td").nth(1).textContent(), /L9/);
+  assert.doesNotMatch(await personRow.locator("td").nth(0).textContent(), /OLD/);
+  assert.match(await personRow.locator("td").nth(1).textContent(), /OLD/);
   await duties.page.locator('[data-duty-mode="week"]').click();
   assert.equal(await duties.page.locator(".dt-calendar thead th").count(), 8);
   await duties.page.locator('[data-duty-mode="day"]').click();
   assert.equal(await duties.page.locator("#duty-board .dt-day").count(), 1);
-  for (const result of [author, recipient, manager, managerView, duties]) {
+  const january = await pageFor("author", `team/${a.slug}/poll/index.html`, width);
+  const poll = january.page.locator(".poll-ui");
+  await poll.waitFor();
+  const dayButtons = (day) => poll.locator(`[data-cal="weekend"][data-day="${day}"]`);
+  for (const day of [1, 2, 11]) assert.equal(await dayButtons(day).count(), 0);
+  for (const day of [3, 4, 5, 6, 8, 9, 10, 16, 17]) {
+    assert.deepEqual(await dayButtons(day).allTextContents(), ["05:00", "08:00"]);
+  }
+  assert.deepEqual(await dayButtons(7).allTextContents(), ["05:00", "10:00"]);
+  assert.match(await poll.textContent(), /07:30–07:45 и 09:30–09:45/);
+  assert.match(await poll.textContent(), /11:30–11:45 и 13:30–13:45/);
+  await dayButtons(7).last().click();
+  assert.equal(await dayButtons(7).last().evaluate((el) => el.classList.contains("is-sel")), true);
+  await poll.locator("#poll-save").click();
+  await poll.getByText("Сохранено. Можно поправить до срока.").waitFor();
+  assert.deepEqual(januaryPollAnswer.weekend_dates, [7]);
+  assert.deepEqual(januaryPollAnswer.weekend_times, {7: "10:00"});
+  for (const result of [author, recipient, manager, managerView, duties, january]) {
     assert.deepEqual(result.errors, []);
     assert.ok(await result.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), `Переполнение: ${width}`);
     await result.context.close();
@@ -184,6 +204,6 @@ async function run(width) {
 }
 (async () => {
   browser = await chromium.launch({ executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" });
-  try { for (const width of [1440, 390]) await run(width); console.log("Обмен, передача, ответы, отказ, устаревшие данные и месяц/неделя/день проверены на 1440/390 px."); }
+  try { for (const width of [1440, 390]) await run(width); console.log("Обмен, передача, ответы, отказ, устаревшие данные и месяц/неделя/день и январский опрос проверены на 1440/390 px."); }
   finally { await browser.close(); }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

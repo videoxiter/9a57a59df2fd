@@ -6,7 +6,7 @@ from datetime import date
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ",
           "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
-WEEKEND = {"I", "II", "III", "2Р", "3Р"}
+WEEKEND = {"I", "II", "III", "1!", "2!", "2Р", "3Р"}
 WORK = {"1", "2", "3", "Т", "Ср", "Д", "Я", "К", "С"}
 
 
@@ -73,7 +73,7 @@ def update_summary(body, month, cell, employees, known_mentions=None):
     weekday_table = table(tables[0][0], labels, [
         ("ночная смена", [content(pair[0]) for _, _, _, pair in groups]),
         ("вечерняя смена", [content(pair[1]) for _, _, _, pair in groups])])
-    shifts = [("1 смена", {"I", "1"}), ("2 смена", {"II", "2Р", "2"})]
+    shifts = [("1 смена", {"I", "1!", "1"}), ("2 смена", {"II", "2!", "2Р", "2"})]
     if any(names(day, {"III", "3Р", "3"}) for day in weekends):
         shifts.append(("3 смена", {"III", "3Р", "3"}))
     values = []

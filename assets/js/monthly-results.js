@@ -91,7 +91,7 @@
     const maxDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
     const days = Object.entries(shifts[name]).filter(([day, info]) => {
       const sym = String(typeof info === "string" ? info : info?.sym || "").trim().toUpperCase().replace(/P/g, "Р");
-      return /^\d{1,2}$/.test(day) && Number(day) >= 1 && Number(day) <= maxDay && ["I", "II", "III", "2Р", "3Р"].includes(sym);
+      return /^\d{1,2}$/.test(day) && Number(day) >= 1 && Number(day) <= maxDay && ["I", "II", "III", "1!", "2!", "2Р", "3Р"].includes(sym);
     }).map(([day]) => Number(day)).sort((a, b) => a - b);
     const nightCount = days.filter((day) => { const info = shifts[name][String(day)]; return String(typeof info === "string" ? info : info?.sym || "").trim().toUpperCase() === "I"; }).length;
     return { count: days.length, days, nightCount };

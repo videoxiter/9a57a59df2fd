@@ -60,13 +60,13 @@
 
   function loadProfileWithReminders() {
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/calendar.js?v=20261130-legend";
+    s.src = PREFIX + "assets/js/calendar.js?v=20261210-roles";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261210-msk";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261210-roles";
       profile.onload = function () {
         var shifts = document.createElement("script");
-        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261203-answer";
+        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261210-roles";
         document.body.appendChild(shifts);
       };
       document.body.appendChild(profile);

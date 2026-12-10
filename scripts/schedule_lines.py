@@ -5,6 +5,15 @@ from datetime import date
 
 LINE_NAMES = ("L0", "L1.1", "L1.2", "L2.2", "L2.1", "L2.3", "L2.4", "L3", "ночной", "L1.2 (3-я смена)")
 DEFAULT_NEEDS = dict(zip(LINE_NAMES, (1, 3, 0, 1, 2, 1, 1, 0, 1, 1)))
+ROLE_NEEDS = dict(zip(("SV", "OLD", "ALL", "ЦО-С", "ЦО-А", "С10", "КС", "UPR", "RUK", "TN"), (1,) * 10))
+ROLE_LIMITS = {**ROLE_NEEDS, "ALL": 9, "UPR": 3}
+ROLE_SHIFTS = {"С10": "3", "TN": "Т"}
+
+
+def assignment_codes(cell):
+    return ROLE_NEEDS if cell.get("__role_version") == 1 else DEFAULT_NEEDS
+
+
 WORKING = {"1", "2", "3", "Т", "Ср", "Д", "Я"}
 
 
@@ -31,8 +40,8 @@ def line_need(month, cell, day, line):
             value = value.get("need")
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return max(0, int(value))
-        return DEFAULT_NEEDS[line]
-    return DEFAULT_NEEDS[line]
+        return assignment_codes(cell)[line]
+    return assignment_codes(cell)[line]
 
 
 def line_coverage_issues(month, cell, employees):
@@ -43,9 +52,13 @@ def line_coverage_issues(month, cell, employees):
     issues = []
     for day in line_days(month, cell):
         lines = (cell.get("__assignments") or {}).get(str(day)) or {}
-        for line in LINE_NAMES:
+        roles = cell.get("__role_version") == 1
+        for line in assignment_codes(cell):
             people, unknown, unavailable, mismatch = {}, set(), set(), set()
             for key in lines.get(line, []):
+                if roles and line == "SV" and key == "__role_ai":
+                    people[key] = "AI"
+                    continue
                 employee = by_key.get(str(key))
                 if employee is None:
                     unknown.add(str(key))
@@ -53,7 +66,10 @@ def line_coverage_issues(month, cell, employees):
                 name = employee.get("fullName") or employee.get("fio") or str(key)
                 row = cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
                 shift = row.get(str(day))
-                if (line == "L1.2 (3-я смена)" and shift in WORKING and shift != "3") or (line != "L1.2 (3-я смена)" and shift == "3"):
+                wrong_shift = (line in ROLE_SHIFTS and shift in WORKING and shift != ROLE_SHIFTS[line]) if roles else (
+                    (line == "L1.2 (3-я смена)" and shift in WORKING and shift != "3")
+                    or (line != "L1.2 (3-я смена)" and shift == "3"))
+                if wrong_shift:
                     mismatch.add(name)
                 elif shift in WORKING:
                     people[str(employee.get("id") or employee["slug"])] = name
@@ -67,15 +83,18 @@ def line_coverage_issues(month, cell, employees):
                     key = str(employee.get("id") or employee.get("slug"))
                     if row.get(str(day)) == "3" and key not in people:
                         missing.add(employee.get("fullName") or employee.get("fio") or key)
-            if len(people) < need or unknown or unavailable or mismatch or missing:
+            maximum = ROLE_LIMITS[line] if roles and len(people) > ROLE_LIMITS[line] else None
+            if len(people) < need or unknown or unavailable or mismatch or missing or maximum:
                 issues.append(dict(day=day, line=line, have=len(people), need=need,
                                    names=sorted(people.values()), unknown=sorted(unknown), unavailable=sorted(unavailable),
-                                   mismatch=sorted(mismatch), missing=sorted(missing)))
+                                   mismatch=sorted(mismatch), missing=sorted(missing), maximum=maximum))
     return issues
 
 
 def coverage_message(month, issue):
     value = f"{issue['day']:02d}.{month[5:]}: {issue['line']} — {issue['have']} из {issue['need']}"
+    if issue.get("maximum"):
+        value += f"; максимум {issue['maximum']}"
     if issue["unknown"]:
         value += "; неизвестные сотрудники: " + ", ".join(issue["unknown"])
     if issue["unavailable"]:
@@ -88,7 +107,7 @@ def coverage_message(month, issue):
 
 
 def assignment_names(cell, employees):
-    names = {}
+    names = {"__role_ai": "AI"} if cell.get("__role_version") == 1 else {}
     for employee in employees:
         for key in (employee.get("id"), employee.get("slug")):
             if key:
@@ -99,7 +118,7 @@ def assignment_names(cell, employees):
             continue
         result[str(day)] = {
             line: sorted({names[slug] for slug in lines.get(line, []) if slug in names})
-            for line in LINE_NAMES
+            for line in assignment_codes(cell)
         }
     return result
 
@@ -132,7 +151,7 @@ def weekly_lines(month, cell, employees):
         or any(assignments.get(str(day), {}).values())
     }
     rows = []
-    for line in LINE_NAMES:
+    for line in assignment_codes(cell):
         columns = []
         for days in weeks.values():
             groups = OrderedDict()

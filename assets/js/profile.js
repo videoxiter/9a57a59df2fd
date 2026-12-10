@@ -895,7 +895,7 @@ function robotMenuHtml() {
   const graphPeriod = { "-1": "prev", 0: "month", 1: "next" }[graphMonthOffset] || "today";
   const GS = { period: graphPeriod, scope: "me", year: CUR_YEAR, day: calendarToday.getDate(), showPast: false };
   /* порядок отделa: сначала по времени смены, затем по линии (L0 → L3) */
-  const LINE_ORDER = ["L0", "L1.1", "L1.2", "L2.1", "L2.2", "L2.3", "L2.4", "L3"];
+  const LINE_ORDER = [...calendar.roles.map((role) => role.line), "L0", "L1.1", "L1.2", "L2.1", "L2.2", "L2.3", "L2.4", "L3"];
   const timeRank = (sh) => { const h = sh && sh.time ? parseInt(String(sh.time).slice(0, 2), 10) : NaN; return Number.isFinite(h) ? h : 9; };
   const lineRank = (ln) => (ln ? (LINE_ORDER.indexOf(ln.id) < 0 ? 50 : LINE_ORDER.indexOf(ln.id)) : 99);
 
@@ -918,6 +918,7 @@ function robotMenuHtml() {
     const d0 = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate());
     const found = [];
     for (const [lid, info] of Object.entries(M.lines)) {
+      if (!calendar.showAssignment(isoOf(dt), lid)) continue;
       const labels = info.labels || [];
       const weeks = info.weeks || [];
       for (let i = 0; i < labels.length; i++) {
@@ -1065,7 +1066,7 @@ function robotMenuHtml() {
     const scopes = [["me", "Только я", "ph-user"], ["team", "Весь отдел", "ph-users-three"]];
     return `
     <section class="p-sec" data-reveal>
-      <div class="p-sec-head"><h2><i class="ph-bold ph-calendar-check"></i> Мой график</h2><span class="p-sec-hint">смены, линии, отпуска и накопленные часы</span></div>
+      <div class="p-sec-head"><h2><i class="ph-bold ph-calendar-check"></i> Мой график</h2><span class="p-sec-hint">смены, роли, отпуска и накопленные часы</span></div>
 
       <div class="gs-controls">
         <div class="gs-switch" id="gs-period">
@@ -3063,7 +3064,7 @@ function robotMenuHtml() {
       const lastDay = new Date(y, m, 0).getDate();
       const mm = String(m).padStart(2, "0");
       const dow = (d) => new Date(y, m - 1, d).getDay();
-      const isHoliday = (d) => FIXED.includes(mm + "-" + String(d).padStart(2, "0"));
+      const isHoliday = (d) => (poll.month === "2027-01" && d <= 10) || FIXED.includes(mm + "-" + String(d).padStart(2, "0"));
       const isFree = (d) => dow(d) === 0 || dow(d) === 6 || isHoliday(d);
       const chk = (arr, v) => (arr || []).map(String).includes(String(v)) ? "checked" : "";
 
@@ -3100,8 +3101,12 @@ function robotMenuHtml() {
           }
           if (kind === "weekend") {
             // обычный выходной — 05:00 и 08:00; 31 декабря — три смены (05, 08, 10)
-            const times = (m === 12 && d === 31) ? ["05:00", "08:00", "10:00"] : ["05:00", "08:00"];
-            const cur = on ? (wtimes[String(d)] || defTime) : "";
+            const times = calendar.weekendSlots(poll.month, d).map(([time]) => time);
+            if (!times.length) {
+              cells.push(`<span class="poll-day is-work${hold}" title="Смен нет">${d}</span>`);
+              continue;
+            }
+            const cur = on && times.includes(wtimes[String(d)]) ? wtimes[String(d)] : "";
             const halves = times.map((t) => {
               const cls = t === "05:00" ? "h05" : (t === "08:00" ? "h08" : "h10");
               return `<button type="button" class="poll-half ${cls}${cur === t ? " is-sel" : ""}"
@@ -3128,6 +3133,7 @@ function robotMenuHtml() {
       };
 
       const hidden = (kind, arr) => `<div class="poll-hidden">${freeDays
+        .filter((d) => kind !== "weekend" || calendar.weekendSlots(poll.month, d).length)
         .map((d) => `<input type="checkbox" data-pd="${kind}" value="${d}" ${chk(arr, d)}>`).join("")}</div>`;
 
       const box = document.createElement("div");
@@ -3144,21 +3150,17 @@ function robotMenuHtml() {
           <span class="poll-due"><i class="ph-bold ph-clock"></i> сдать до ${escHtml(due)}</span>
         </div>
 
-        <section class="poll-note">
-          <div class="poll-note-head"><i class="ph-bold ph-info"></i> 31 декабря — смены будут</div>
-          <ul class="poll-note-list">
-            <li><b>1-я смена</b> 05:00–10:00 · перерывы 07:00–07:15 и 08:30–08:45 · без обеда</li>
-            <li><b>2-я смена</b> 08:00–13:00 · перерывы 09:30–09:45 и 10:45–11:00 · без обеда</li>
-            <li><b>3-я смена</b> 10:00–15:00 · перерывы 11:30–11:45 и 12:30–12:45 · без обеда</li>
-            <li><b>Как выбрать:</b> у обычного дня две кнопки — <b>05:00</b> и <b>08:00</b>.
-              У 31 декабря их <b>три</b>: 05:00, 08:00 и 10:00 — выберите нужную в календаре.</li>
-          </ul>
-        </section>
+        ${m === 12 || poll.month === "2027-01" ? `<section class="poll-note">
+          <div class="poll-note-head"><i class="ph-bold ph-info"></i> ${m === 12 ? "31 декабря — три смены" : "7 января — две смены"}</div>
+          <ul class="poll-note-list">${(m === 12 ? calendar.eveShifts : calendar.januaryShifts).map(([code, time, breaks]) =>
+            `<li><b>${code}</b> ${time} · перерывы ${breaks} · без обеда</li>`).join("")}</ul>
+          ${m === 1 ? "<p>1 и 2 января смен нет. Выходные смены идут с 3 по 10 января, затем по субботам и воскресеньям.</p>" : ""}
+        </section>` : ""}
 
         <section class="poll-sec">
           <header class="poll-sec-head"><b>1. Желаемые выходные смены</b>
             <span>Оплата 4 000 ₽ за смену. Обычный день делится на 05:00 (голубая) и 08:00
-            (тёмно-зелёная); у 31 декабря три варианта — 05:00, 08:00 и 10:00 (фиолетовая).
+            (тёмно-зелёная). Особые смены выделены в календаре.
             Повторное нажатие снимает выбор.</span></header>
           ${calHtml("weekend")}${hidden("weekend", saved.weekend_dates)}
           <div class="poll-row">

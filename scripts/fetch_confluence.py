@@ -37,6 +37,8 @@ MONTHS_RU = {"января": 1, "февраля": 2, "марта": 3, "апре�
 MONTHS_NOM = {"ЯНВАРЬ": 1, "ФЕВРАЛЬ": 2, "МАРТ": 3, "АПРЕЛЬ": 4, "МАЙ": 5, "ИЮНЬ": 6,
               "ИЮЛЬ": 7, "АВГУСТ": 8, "СЕНТЯБРЬ": 9, "ОКТЯБРЬ": 10, "НОЯБРЬ": 11, "ДЕКАБРЬ": 12}
 
+from schedule_lines import ROLE_NEEDS
+
 # Легенда графика: символ → (тип, время, перерывы, линия-подсказка)
 LEGEND = {
     "1":   {"kind": "shift", "title": "Смена 1", "time": "05:00–13:00",
@@ -51,6 +53,10 @@ LEGEND = {
             "breaks": ["10:15–10:30", "15:00–15:15"], "lunch": "12:00–13:00"},
     "III": {"kind": "weekend", "title": "Дневная дополнительная выходная смена", "time": None,
             "breaks": [], "lunch": None},
+    "1!":  {"kind": "weekend", "title": "1 выходная смена", "time": "05:00–11:00",
+            "breaks": ["07:30–07:45", "09:30–09:45"], "lunch": None},
+    "2!":  {"kind": "weekend", "title": "2 выходная смена", "time": "10:00–16:00",
+            "breaks": ["11:30–11:45", "13:30–13:45"], "lunch": None},
     "Ср":  {"kind": "duty", "title": "Дежурный по срочке", "time": "09:00–18:00",
             "breaks": ["10:45–11:00", "15:45–16:00"], "lunch": "13:00–14:00"},
     "Т":   {"kind": "duty", "title": "Дежурство «Тания»", "time": "09:00–18:00",
@@ -195,11 +201,11 @@ def parse_month(client: Client, html: str, iso: str):
         if is_grid:
             grids.append(tb)
         # распределение по линиям: строки вида «L0(супервайзинг…)», далее недели
-        elif any(re.match(r"^L\d", (r[0]["t"] if r else "")) for r in tb):
+        elif any(r and (re.match(r"^L\d", r[0]["t"]) or r[0]["t"].strip() in ROLE_NEEDS) for r in tb):
             week_labels = [c["t"] for c in tb[0][1:]]
             for r in tb:
                 line = (r[0]["t"] if r else "").strip()
-                if not re.match(r"^L\d", line) and line.casefold() != "ночной":
+                if line not in ROLE_NEEDS and not re.match(r"^L\d", line) and line.casefold() != "ночной":
                     continue
                 m = re.match(r"(L[\d.]+)\s*\((.*?)\)?$", line)
                 lid, lname = (m.group(1), m.group(2)) if m else (line, line)

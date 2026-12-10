@@ -24,7 +24,7 @@
     unavailable: "Одна из дат недоступна: проверьте смены, отпуск и отгулы.", bad_date: "Проверьте выбранные даты.",
     stale_schedule: "График изменился. Загрузите его заново и создайте новое предложение.",
     draft_conflict: "В черновике уже изменены эти смены. Сначала согласуйте черновик с опубликованным графиком.",
-    bad_status: "По этой заявке уже принято решение. Список обновлён.", stale: "Смены или линии изменились. Нужно новое предложение.",
+    bad_status: "По этой заявке уже принято решение. Список обновлён.", stale: "Смены или роли изменились. Нужно новое предложение.",
   };
   const errText = (e) => errors[e] || "Не удалось выполнить действие. Проверьте соединение и актуальность графика.";
   Object.assign(errors, {
@@ -213,14 +213,15 @@
           own_lines: lines(me, ownDay), other_own_lines: lines(recipientOnOwn, ownDay),
           target_lines: gift ? [] : lines(person, targetDay), self_target_lines: gift ? [] : lines(selfOnTarget, targetDay) };
         const label = (sym, data, iso) => {
-          const special = iso.endsWith("-12-31") ? { I: "05:00–10:00", II: "08:00–13:00", III: "10:00–15:00" }[sym] : null;
+          const special = iso === "2027-01-07" ? { "1!": "05:00–11:00", "2!": "10:00–16:00" }[sym]
+            : iso.endsWith("-12-31") ? { I: "05:00–10:00", II: "08:00–13:00", III: "10:00–15:00" }[sym] : null;
           return sym ? sym + " · " + (special || data.legend?.[sym]?.time || data.legend?.[sym]?.title || "по графику") : "нет смены";
         };
         previewBox.textContent = (admin ? "Смена сотрудника " : "Ваша смена ") + dateText(date) + ": " + label(shift, own, date) + ". "
           + (person?.name || "Другой сотрудник") + " " + dateText(targetDate) + ": " + label(otherShift, other, targetDate) + ". "
-          + (previewSnapshot.own_lines.length ? "Ваши линии: " + previewSnapshot.own_lines.join(", ") + ". " : "")
-          + (!gift && previewSnapshot.target_lines.length ? "Линии второй смены: " + previewSnapshot.target_lines.join(", ") + ". " : "")
-          + (gift ? "Вы отдаёте смену без встречного обмена." : "Смены и назначенные на них линии будут переданы друг другу после согласования.");
+          + (previewSnapshot.own_lines.length ? "Ваши роли: " + previewSnapshot.own_lines.join(", ") + ". " : "")
+          + (!gift && previewSnapshot.target_lines.length ? "Роли второй смены: " + previewSnapshot.target_lines.join(", ") + ". " : "")
+          + (gift ? "Вы отдаёте смену без встречного обмена." : "Смены и назначенные на них роли будут переданы друг другу после согласования.");
         submit.disabled = admin || !shift || !person || (!gift && !otherShift);
       } catch (error) { if (current === revision) previewBox.textContent = errText(error.message); }
     }
@@ -238,7 +239,7 @@
         cache.clear();
         await preview();
         if (!previewSnapshot || JSON.stringify(previewSnapshot) !== displayed) {
-          message("Смены или линии обновились. Проверьте предложение и нажмите отправку ещё раз.", true);
+          message("Смены или роли обновились. Проверьте предложение и нажмите отправку ещё раз.", true);
           return;
         }
         const response = await A.shiftCreate(B.slug, { kind: field("kind").value, date: field("date").value,
