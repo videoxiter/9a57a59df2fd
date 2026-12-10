@@ -146,8 +146,9 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.deepEqual(Array.from(plan.__assignments["1"].RUK), ["profile-yakovlev"]);
   assert.deepEqual(Array.from(plan.__assignments["2"]["ЦО-С"]), ["profile-yuryev"]);
   assert.deepEqual(Array.from(plan.__assignments["1"]["КС"]), ["profile-pospelova"]);
-  assert.deepEqual(Array.from(plan.__assignments["1"].OLD), ["profile-eliseev"]);
-  assert.deepEqual(Array.from(plan.__assignments["31"].OLD), ["profile-another"]);
+  assert.equal(plan.__assignments["1"].OLD.length, 1);
+  assert.ok(!plan.__assignments["1"].OLD.includes("profile-eliseev"));
+  assert.deepEqual(Array.from(plan.__assignments["31"]["С10"]), ["profile-another"]);
   assert.ok(Object.entries(plan).filter(([id]) => !id.startsWith("__")).every(([, row]) => !Object.values(row).includes("Т")));
   assert.ok(Object.values(plan.__assignments["5"]).every((names) => names.length === 0));
   assert.match(select("#sch-line-summary").html, /Роли по рабочим неделям/);
@@ -370,7 +371,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(schTotals(["1!", "2!"]).weekend, 2);
   assert.equal(jan.__assignments[11]["С10"].length, 1);
   assert.equal(jan.__assignments[11].TN.length, 1);
-  assert.deepEqual(Array.from(jan.__assignments[7].OLD), ["profile-agarov"]);
+  assert.deepEqual(Array.from(jan.__assignments[7]["С10"]), ["profile-agarov"]);
   const replacements = await setup({ answers: [
     answer("yakovlev", { off_dates: [1] }), answer("pestovsky", { off_dates: [1] }),
     answer("pospelova", { off_dates: [1] }),

@@ -1763,7 +1763,7 @@
       return SCH_WORK_CODES.has(shift) && (!role.shift || role.shift === shift)
         && (!["SV", "UPR"].includes(role.line) || lead(employee))
         && (!roleCalendar.fixedRoleRosters[role.line] || roleCalendar.fixedRoleRank(employee || {}, role.line) >= 0)
-        && (role.line !== "OLD" || roleCalendar.startsAtTen(month, day, shift));
+        && (role.line !== "С10" || roleCalendar.startsAtTen(month, day, shift));
     };
 
     const setMsg = (t) => { const m = box.querySelector("#sch-msg"); if (m) m.textContent = t; };
@@ -2307,10 +2307,10 @@
           const need = schNeedFor(code, selected, day, 1);
           if (people.length < need) report.push(`${day}-е: ${code} — ${people.length} из ${need}`);
         }
-        for (const code of ["SV", "UPR", "С10", "ЦО-А", "ALL"]) {
+        for (const code of ["SV", "UPR", "OLD", "ЦО-А", "ALL"]) {
           const role = roles.find((item) => item.line === code);
           const eligible = emps.filter((e) => roleEligible(role, e.slug, day)
-            && (["SV", "UPR", "С10"].includes(code) || !used.has(e.slug)));
+            && (["SV", "UPR"].includes(code) || !used.has(e.slug)));
           eligible.sort((a, b) => (roleLoad.get(code + a.slug) || 0) - (roleLoad.get(code + b.slug) || 0)
             || byLoad(a, b));
           const need = schNeedFor(code, selected, day, role.need);
@@ -2373,7 +2373,7 @@
             const getShift = ({ slug }) => get(slug, day.d);
             const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day.d, getShift,
               (employee) => SCH_WORK_CODES.has(getShift(employee)), false);
-            if (fixed.OLD.length) {
+            if (fixed["С10"].length) {
               cell.__assignments ||= {};
               cell.__assignments[day.d] = fixed;
             }

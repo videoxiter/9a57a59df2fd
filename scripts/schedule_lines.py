@@ -6,8 +6,14 @@ from datetime import date
 LINE_NAMES = ("L0", "L1.1", "L1.2", "L2.2", "L2.1", "L2.3", "L2.4", "L3", "ночной", "L1.2 (3-я смена)")
 DEFAULT_NEEDS = dict(zip(LINE_NAMES, (1, 3, 0, 1, 2, 1, 1, 0, 1, 1)))
 ROLE_NEEDS = dict(zip(("SV", "OLD", "ALL", "ЦО-С", "ЦО-А", "С10", "КС", "UPR", "RUK", "TN"), (1,) * 10))
-ROLE_LIMITS = {**ROLE_NEEDS, "OLD": 9, "ALL": 9, "UPR": 3}
-ROLE_SHIFTS = {"С10": "3"}
+ROLE_LIMITS = {line: need for line, need in ROLE_NEEDS.items() if line != "С10"}
+ROLE_LIMITS.update(ALL=9, UPR=3)
+
+
+def starts_at_ten(month, day, shift):
+    return (shift in ("3", "3Р")
+            or (month == "2027-01" and day == 7 and shift == "2!")
+            or (month.endswith("-12") and day == 31 and shift == "III"))
 
 
 def assignment_codes(cell):
@@ -66,16 +72,19 @@ def line_coverage_issues(month, cell, employees):
                 name = employee.get("fullName") or employee.get("fio") or str(key)
                 row = cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
                 shift = row.get(str(day))
-                wrong_shift = (line in ROLE_SHIFTS and shift in WORKING and shift != ROLE_SHIFTS[line]) if roles else (
+                ten = roles and line == "С10" and starts_at_ten(month, day, shift)
+                wrong_shift = (line == "С10" and shift in WORKING and not ten) if roles else (
                     (line == "L1.2 (3-я смена)" and shift in WORKING and shift != "3")
                     or (line != "L1.2 (3-я смена)" and shift == "3"))
                 if wrong_shift:
                     mismatch.add(name)
-                elif shift in WORKING:
+                elif shift in WORKING or ten:
                     people[str(employee.get("id") or employee["slug"])] = name
                 else:
                     unavailable.add(name)
-            need = line_need(month, cell, day, line)
+            special = roles and ((month.endswith("-12") and day == 31)
+                                 or (month == "2027-01" and day == 7))
+            need = 0 if special and line != "С10" else line_need(month, cell, day, line)
             missing = set()
             if line == "L1.2 (3-я смена)":
                 for employee in employees:
@@ -83,7 +92,8 @@ def line_coverage_issues(month, cell, employees):
                     key = str(employee.get("id") or employee.get("slug"))
                     if row.get(str(day)) == "3" and key not in people:
                         missing.add(employee.get("fullName") or employee.get("fio") or key)
-            maximum = ROLE_LIMITS[line] if roles and len(people) > ROLE_LIMITS[line] else None
+            limit = ROLE_LIMITS.get(line) if roles else None
+            maximum = limit if limit is not None and len(people) > limit else None
             if len(people) < need or unknown or unavailable or mismatch or missing or maximum:
                 issues.append(dict(day=day, line=line, have=len(people), need=need,
                                    names=sorted(people.values()), unknown=sorted(unknown), unavailable=sorted(unavailable),
