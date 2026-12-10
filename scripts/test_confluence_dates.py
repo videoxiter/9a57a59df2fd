@@ -32,6 +32,7 @@ class ImportantDatesTest(unittest.TestCase):
                             {"name": "Второй Тест", "birthday": "01-24"}], html.escape)
         self.assertIn("01.01.2027</strong> — 🎉 Новый год", body)
         self.assertIn("07.01.2027</strong> — 🎉 Рождество Христово", body)
+        self.assertIn("14.01.2027</strong> — 🎉 Старый Новый год", body)
         self.assertIn("27.01.2027</strong> — 🎂 День рождения — Первый Тест (исполняется 27 лет)", body)
         self.assertIn("🎂 День рождения — Второй Тест</li>", body)
         self.assertNotIn("2000", body)
@@ -59,7 +60,7 @@ class ImportantDatesTest(unittest.TestCase):
     def test_new_year_holidays_and_transferred_rest_are_named(self):
         nonworking = {f"01-{day:02d}" for day in range(1, 10)}
         body = build_dates("2026-01", [], [], html.escape, nonworking)
-        self.assertEqual(body.count("<li>"), 9)
+        self.assertEqual(body.count("<li>"), 10)
         self.assertIn("Рождество Христово", body)
         self.assertIn("Перенесённый выходной", body)
 
