@@ -2965,6 +2965,12 @@ html[data-theme="light"] .sch-sym[data-sym="3"] { color: #c2410c; }
 .schedule-eve { margin-inline-start: .2em; }
 .sch-who.is-assigned { border-color: var(--accent, #22d3ee); }
 .sch-assignment-table td { padding: 0; vertical-align: top; }
+.sch-assignment-table .sch-hover-column, .sch-assignment-table .sch-hover-row > * {
+  background-image: linear-gradient(rgba(34,211,238,.13), rgba(34,211,238,.13));
+}
+.sch-assignment-table thead .sch-hover-column, .sch-assignment-table .sch-hover-row > th {
+  color: var(--accent, #22d3ee);
+}
 .sch-line-cell { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 55px; min-height: 34px;
   padding: 4px; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
 .sch-line-cell span { padding: 2px 3px; margin-bottom: 2px; background: rgba(34,211,238,.1); border-radius: 3px; white-space: nowrap; }

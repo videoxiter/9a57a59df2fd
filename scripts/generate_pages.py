@@ -131,7 +131,7 @@ __SECNAV__
   <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130&shifts=20261201"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-roles&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261203-answer&actions=20261207b&notices=20261207"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-fixed-roles&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261203-answer&actions=20261207b&notices=20261207"></script>
 </body>
 </html>
 """

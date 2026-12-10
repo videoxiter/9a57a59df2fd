@@ -27,7 +27,7 @@
   }
   const roles = [
     { line: "SV", need: 1, max: 1, title: "Супервайзинг. Ведущий или главный специалист либо AI" },
-    { line: "OLD", need: 1, max: 1, title: "Небольшие тикеты пользователей, начиная с самых старых. При отсутствии задач — ALL" },
+    { line: "OLD", need: 1, title: "Сотрудник со сменой с 10:00. Небольшие тикеты пользователей, начиная с самых старых. При отсутствии задач — ALL" },
     { line: "ALL", need: 1, max: 9, title: "Все задачи, начиная с наивысшего приоритета" },
     { line: "ЦО-С", need: 1, max: 1, title: "ЦО Северодвинска. При отсутствии задач — ALL" },
     { line: "ЦО-А", need: 1, max: 1, title: "ЦО Архангельска. При отсутствии задач — ALL" },
@@ -35,8 +35,36 @@
     { line: "КС", need: 1, max: 1, title: "Корпоративная связь, делопроизводство и взаимодействие с контрагентами" },
     { line: "UPR", need: 1, max: 3, title: "Оперативное управление ОТП и развитие. Главный и ведущие специалисты" },
     { line: "RUK", need: 1, max: 1, title: "Стратегическое управление, развитие и персонал. Руководитель ОТП" },
-    { line: "TN", need: 1, max: 1, shift: "Т", title: "Тикеты ООО МКК «Тания»" },
+    { line: "TN", need: 1, max: 1, title: "Тикеты ООО МКК «Тания»" },
   ];
+  const fixedRoleRosters = {
+    RUK: [["yakovlev", "яковлев", "cb3d9562760a"], ["frolov", "фролов"]],
+    "ЦО-С": [["pestovsky", "пестовский"], ["yuryev", "юрьев"]],
+    "КС": [["pospelova", "поспелова"], ["melnikov", "мельников"]],
+  };
+  function fixedRoleRank(person, code) {
+    const keys = [person.slug, person.alias, (person.fio || person.fullName || "").split(" ")[0]]
+      .map((key) => String(key || "").toLowerCase());
+    return (fixedRoleRosters[code] || []).findIndex((group) => group.some((key) => keys.includes(key)));
+  }
+  function startsAtTen(month, day, shift) {
+    return shift === "3" || shift === "3Р"
+      || (month === "2027-01" && day === 7 && shift === "2!")
+      || (month.endsWith("-12") && day === 31 && shift === "III");
+  }
+  function fixedRoleAssignments(people, month, day, shiftOf, available, regularDay, tania = []) {
+    const onDuty = people.filter((person) => available(person));
+    const result = {
+      OLD: onDuty.filter((person) => startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug),
+      TN: onDuty.filter(({ slug }) => tania.includes(slug)).map(({ slug }) => slug),
+    };
+    for (const [code, roster] of Object.entries(fixedRoleRosters)) {
+      const first = regularDay && roster
+        .map((_, rank) => onDuty.find((person) => fixedRoleRank(person, code) === rank)).find(Boolean);
+      result[code] = first ? [first.slug] : [];
+    }
+    return result;
+  }
   const roleCodes = new Set(roles.map((role) => role.line));
   const showAssignment = (month, code) => month < "2026-12" || roleCodes.has(code);
   const legendGroups = [
@@ -106,5 +134,5 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment };
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments };
 })();

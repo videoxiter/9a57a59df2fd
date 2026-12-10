@@ -155,6 +155,8 @@ def build_pages():
         # дашборд живёт в своём каталоге: до /assets — один уровень вверх, из подстраниц — два
         prefix = "../" if depth == 0 else "../../"
         page_head = head
+        if path == "schedule":
+            page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=20261210-fixed-roles", page_head)
         if path == "results":
             page_head = head.replace('</head>', f'<link rel="stylesheet" href="{prefix}assets/css/monthly-results.css?v={V}&monthly=2"></head>')
         body = [page_head, '<body class="otp-shell" data-page="%s">' % (path or "home"), '<div class="bg-stage"></div>', '<div class="bg-grid"></div>']
@@ -194,9 +196,9 @@ def build_pages():
             suffix = "&events=20261130&publication=1&monthly=1&shifts=20261201" if js == "auth.js" else ""
             body.append(f'  <script src="{prefix}assets/js/{js}?v={V}{suffix}"></script>')
         if path == "schedule":
-            body.append(f'  <script src="{prefix}assets/js/calendar.js?v=20261210-roles"></script>')
+            body.append(f'  <script src="{prefix}assets/js/calendar.js?v=20261210-fixed-roles"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v=20261210-lunch&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261203-answer"></script>')
+        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v=20261210-fixed-roles&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261203-answer"></script>')
         body.append("</body>\n</html>\n")
 
         out_dir = os.path.join(DASH, path) if path else DASH

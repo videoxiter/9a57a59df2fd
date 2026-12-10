@@ -1693,6 +1693,23 @@
     let cell = {};            // slug -> { day: symbol }
     let symbol = "2";
     let fillPeriod = "day";
+    let roleHover = null;
+    const roleGrid = box.querySelector("#sch-line-calendar");
+    const highlightRoleCell = (target) => {
+      roleGrid.querySelectorAll(".sch-hover-row, .sch-hover-column").forEach((cell) =>
+        cell.classList.remove("sch-hover-row", "sch-hover-column"));
+      if (!target) return;
+      const column = target.parentElement.cellIndex;
+      target.closest("tr").classList.add("sch-hover-row");
+      for (const row of target.closest("table").rows) row.cells[column]?.classList.add("sch-hover-column");
+    };
+    roleGrid.addEventListener("pointerover", (event) => {
+      const target = event.target.closest(".sch-line-cell");
+      if (!target) { roleHover = null; highlightRoleCell(null); return; }
+      roleHover = { slug: target.dataset.slug, day: target.dataset.day };
+      highlightRoleCell(target);
+    });
+    roleGrid.addEventListener("pointerleave", () => { roleHover = null; highlightRoleCell(null); });
     let selectedLine = null;
     const roleMode = () => month >= "2026-12";
     const lineCatalog = () => roleMode() ? window.OTP_CALENDAR.roles : SCH_LINES;
@@ -1734,14 +1751,15 @@
     const roleAi = "__role_ai";
     const fio = (slug) => slug === roleAi ? "AI" : (bySlug.get(slug) || {}).fio || slug;
     const lead = (e) => schInLine(["frolov", "bolgov", "фролов", "болгов"], e);
-    const manager = (e) => schInLine(["yakovlev", "яковлев", "cb3d9562760a"], e);
+    const roleCalendar = window.OTP_CALENDAR;
     const roleEligible = (role, slug, day) => {
       if (slug === roleAi) return role.line === "SV";
       const employee = bySlug.get(slug);
       const shift = get(slug, day);
       return SCH_WORK_CODES.has(shift) && (!role.shift || role.shift === shift)
         && (!["SV", "UPR"].includes(role.line) || lead(employee))
-        && (role.line !== "RUK" || manager(employee));
+        && (!roleCalendar.fixedRoleRosters[role.line] || roleCalendar.fixedRoleRank(employee || {}, role.line) >= 0)
+        && (role.line !== "OLD" || roleCalendar.startsAtTen(month, day, shift));
     };
 
     const setMsg = (t) => { const m = box.querySelector("#sch-msg"); if (m) m.textContent = t; };
@@ -1753,6 +1771,8 @@
     };
 
     const render = () => {
+      box.querySelectorAll('.sch-sym[data-sym="Т"]').forEach((button) => { button.hidden = roleMode(); });
+      if (roleMode() && symbol === "Т") symbol = "2";
       box.querySelector("#sch-wish-priority").value = cell.__wishPriority || "";
       const days = schMonthDays(month);
       const weeks = schWorkingWeeks(month);
@@ -1833,8 +1853,10 @@
             previous[thirdLine] = previous[thirdLine].filter((id) => id !== td.dataset.slug);
           }
           if (roleMode()) {
-            previous.TN = previous.TN.filter((id) => id !== td.dataset.slug);
-            if (symbol === "Т" && lineDay(day)) previous.TN.push(td.dataset.slug);
+            const getShift = (employee) => get(employee.slug, day);
+            const fixed = roleCalendar.fixedRoleAssignments(emps, month, day, getShift,
+              (employee) => SCH_WORK_CODES.has(getShift(employee)), lineDay(day), previous.TN);
+            Object.assign(previous, fixed);
           }
           cell.__assignments = cell.__assignments || {};
           cell.__assignments[day] = previous;
@@ -1938,7 +1960,10 @@
       const host = box.querySelector("#sch-line-calendar");
       host.innerHTML = `<table class="sch-table sch-assignment-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
         </tr></thead><tbody>${rows}</tbody></table>`;
-      host.querySelectorAll(".sch-line-cell").forEach((button) => button.addEventListener("click", () => {
+      const buttons = Array.from(host.querySelectorAll(".sch-line-cell"));
+      if (roleHover) highlightRoleCell(buttons.find((button) =>
+        button.dataset.slug === roleHover.slug && button.dataset.day === roleHover.day));
+      buttons.forEach((button) => button.addEventListener("click", () => {
         const week = schWorkingWeeks(month).find((w) => String(w.monday) === fillPeriod);
         editLine(button.dataset.slug, week ? week.days : [Number(button.dataset.day)], selectedLine);
       }));
@@ -2032,7 +2057,7 @@
         const on = ids.map((slug) => slug === roleAi ? { slug } : bySlug.get(slug)).filter(Boolean);
         const pool = roleMode() ? [
           ...emps.filter((e) => ids.includes(e.slug) || !["SV", "UPR", "RUK"].includes(line.line)
-            || (line.line === "RUK" ? manager(e) : lead(e))),
+            || (line.line === "RUK" ? roleCalendar.fixedRoleRank(e, "RUK") >= 0 : lead(e))),
           ...(line.line === "SV" ? [{ slug: roleAi }] : []),
         ] : line.manual ? emps : line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
         const need = allMode
@@ -2250,14 +2275,21 @@
       const hasRoom = (e) => (consec.get(e.slug) || 0) < 6;
       const l0Q = ["frolov", "bolgov"];
       const roleLoad = new Map();
-      const planRoles = (day) => {
+      const planRoles = (day, tania) => {
         const roles = lineCatalog();
-        const result = Object.fromEntries(roles.map(({ line }) => [line, []]));
-        const used = new Set();
-        for (const code of ["RUK", "TN", "SV", "UPR", "С10", "OLD", "ЦО-С", "ЦО-А", "КС", "ALL"]) {
+        const getShift = ({ slug }) => get(slug, day);
+        const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day, getShift,
+          (employee) => SCH_WORK_CODES.has(getShift(employee)), true, tania ? [tania.slug] : []);
+        const result = Object.assign(Object.fromEntries(roles.map(({ line }) => [line, []])), fixed);
+        const used = new Set(Object.values(fixed).flat());
+        for (const [code, people] of Object.entries(fixed)) {
+          const need = schNeedFor(code, selected, day, 1);
+          if (people.length < need) report.push(`${day}-е: ${code} — ${people.length} из ${need}`);
+        }
+        for (const code of ["SV", "UPR", "С10", "ЦО-А", "ALL"]) {
           const role = roles.find((item) => item.line === code);
           const eligible = emps.filter((e) => roleEligible(role, e.slug, day)
-            && (code === "UPR" || !used.has(e.slug)));
+            && (["SV", "UPR", "С10"].includes(code) || !used.has(e.slug)));
           eligible.sort((a, b) => (roleLoad.get(code + a.slug) || 0) - (roleLoad.get(code + b.slug) || 0)
             || byLoad(a, b));
           const need = schNeedFor(code, selected, day, role.need);
@@ -2316,6 +2348,15 @@
             }
           }
 
+          if (roleMode()) {
+            const getShift = ({ slug }) => get(slug, day.d);
+            const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day.d, getShift,
+              (employee) => SCH_WORK_CODES.has(getShift(employee)), false);
+            if (fixed.OLD.length) {
+              cell.__assignments ||= {};
+              cell.__assignments[day.d] = fixed;
+            }
+          }
           if (!dec31 && !(selected === "2027-01" && day.d <= 10) && day.wd === 0) {
             const queue = l0Q;
             const index = queue.findIndex((slug) => emps.some((e) => schInLine([slug], e) && available(e)
@@ -2393,8 +2434,7 @@
             const tania = ["bolgov", "melnikov", "eliseev"]
               .map((key) => emps.find((e) => schInLine([key], e) && get(e.slug, day.d) === "2" && answer(e).tania !== false))
               .filter(Boolean);
-            if (tania.length) put(tania[(day.d - 1) % tania.length].slug, day.d, "Т");
-            planRoles(day.d);
+            planRoles(day.d, tania[(day.d - 1) % tania.length]);
           } else {
             const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor, eligibleDay,
               (e) => assign(e, day, "2"), byLoad);
@@ -2456,6 +2496,7 @@
       const button = event.target.closest(".sch-line-tool");
       if (!button) return;
       selectedLine = button.dataset.line;
+      roleHover = null;
       render();
     });
     let savedSnapshot = snap();

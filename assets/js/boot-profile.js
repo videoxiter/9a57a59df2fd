@@ -60,7 +60,7 @@
 
   function loadProfileWithReminders() {
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/calendar.js?v=20261210-roles";
+    s.src = PREFIX + "assets/js/calendar.js?v=20261210-fixed-roles";
     s.onload = function () {
       var profile = document.createElement("script");
       profile.src = PREFIX + "assets/js/profile.js?v=20261210-roles";

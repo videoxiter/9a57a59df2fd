@@ -196,6 +196,26 @@ async function run(width) {
   await poll.getByText("Сохранено. Можно поправить до срока.").waitFor();
   assert.deepEqual(januaryPollAnswer.weekend_dates, [7]);
   assert.deepEqual(januaryPollAnswer.weekend_times, {7: "10:00"});
+  const schedule = await pageFor("admin", "1bceb335668c/schedule/index.html", width);
+  const grid = schedule.page.locator("#sch-line-calendar");
+  const target = grid.locator("tbody tr").nth(1).locator("button").nth(2);
+  await target.hover();
+  const cross = await target.evaluate((button) => {
+    const table = button.closest("table");
+    const col = button.parentElement.cellIndex;
+    return {
+      row: button.closest("tr").classList.contains("sch-hover-row"),
+      heading: table.rows[0].cells[col].classList.contains("sch-hover-column"),
+      column: table.querySelectorAll(".sch-hover-column").length === table.rows.length,
+      styled: getComputedStyle(table.rows[0].cells[col]).backgroundImage.includes("gradient"),
+    };
+  });
+  assert.deepEqual(cross, { row: true, heading: true, column: true, styled: true });
+  await schedule.page.locator("#sch-line-tools").scrollIntoViewIfNeeded();
+  await schedule.page.locator("#sch-line-tools button").first().hover();
+  assert.equal(await grid.locator(".sch-hover-column, .sch-hover-row").count(), 0);
+  assert.deepEqual(schedule.errors, []);
+  await schedule.context.close();
   for (const result of [author, recipient, manager, managerView, duties, january]) {
     assert.deepEqual(result.errors, []);
     assert.ok(await result.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2), `Переполнение: ${width}`);

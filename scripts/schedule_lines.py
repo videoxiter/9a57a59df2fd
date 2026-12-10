@@ -6,8 +6,8 @@ from datetime import date
 LINE_NAMES = ("L0", "L1.1", "L1.2", "L2.2", "L2.1", "L2.3", "L2.4", "L3", "ночной", "L1.2 (3-я смена)")
 DEFAULT_NEEDS = dict(zip(LINE_NAMES, (1, 3, 0, 1, 2, 1, 1, 0, 1, 1)))
 ROLE_NEEDS = dict(zip(("SV", "OLD", "ALL", "ЦО-С", "ЦО-А", "С10", "КС", "UPR", "RUK", "TN"), (1,) * 10))
-ROLE_LIMITS = {**ROLE_NEEDS, "ALL": 9, "UPR": 3}
-ROLE_SHIFTS = {"С10": "3", "TN": "Т"}
+ROLE_LIMITS = {**ROLE_NEEDS, "OLD": 9, "ALL": 9, "UPR": 3}
+ROLE_SHIFTS = {"С10": "3"}
 
 
 def assignment_codes(cell):
