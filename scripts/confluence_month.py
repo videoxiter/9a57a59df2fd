@@ -140,8 +140,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     if '__assignments' in cell:
         issues = line_coverage_issues(month, cell, employees)
         if issues:
-            title = "Замечания по ролям" if cell.get("__role_version") == 1 else "Замечания по линиям"
-            body += f'<h3>{title}</h3><ul>' + ''.join(
+            review_title = "Замечания по ролям" if cell.get("__role_version") == 1 else "Замечания по линиям"
+            body += f'<h3>{review_title}</h3><ul>' + ''.join(
                 '<li>' + html.escape(coverage_message(month, issue)) + '</li>' for issue in issues) + '</ul>'
         labels, lines = weekly_lines(month,cell,employees)
         line_header = '<tr><th></th>' + ''.join('<th class="highlight-red" data-highlight-colour="red" style="text-align: center;">' + html.escape(label) + '</th>' for label in labels) + '</tr>'
