@@ -7,6 +7,23 @@ const source = fs.readFileSync("assets/js/main.js", "utf8");
 const calendarContext = { window: {} };
 vm.runInNewContext(fs.readFileSync("assets/js/calendar.js", "utf8"), calendarContext);
 const calendar = calendarContext.window.OTP_CALENDAR;
+const officeTeam = ["Пестовский", "Юрьев", "Агарков", "Вторыгин", "Другой"]
+  .map((name, id) => ({ id, name }));
+const officeDays = Array.from({ length: 6 }, (_, index) => ({ day: index + 11, office: index < 5 }));
+const officePlan = calendar.planWorkplaces(officeTeam, officeDays,
+  (id, day) => !(id === 2 && day === 15), () => [4],
+  (id, day) => (day === 11 && [0, 3].includes(id)) || (day === 15 && id === 1), 3);
+assert.equal(officePlan.places[11].north.length, 3);
+assert.equal(calendar.workplaceOf(officePlan.places, 11, 3), "remote");
+assert.equal(calendar.workplaceOf(officePlan.places, 11, 4), "arkhangelsk");
+assert.equal(officePlan.places[15].north.includes(2), false);
+assert.equal(officePlan.places[16], undefined);
+for (const day of [11, 12, 13, 14]) assert.equal(officePlan.places[day].north.length, 3);
+assert.equal(new Set([11, 12, 13, 14].flatMap((day) => officeTeam.slice(0, 4)
+  .filter(({ id }) => calendar.workplaceOf(officePlan.places, day, id) === "remote").map(({ id }) => id))).size, 4);
+assert.ok(officePlan.issues.some((issue) => issue.includes("11-е: Пестовский")));
+assert.ok(officePlan.issues.some((issue) => issue.includes("15-е: Юрьев")));
+assert.equal(calendar.hasWorkplace("О"), false);
 const occasions = [{ name: "Тест <script>", birthday: "12-02", started: "2025-12-02" }];
 assert.equal(calendar.events(new Date(2026, 11, 2), occasions).length, 2);
 assert.ok(calendar.html(new Date(2026, 11, 2), occasions).includes("&lt;script&gt;"));
@@ -54,7 +71,7 @@ function element() {
   };
 }
 
-async function setup({ answers = [], previous = null, currentCell = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [], confirm = () => true } = {}) {
+async function setup({ answers = [], previous = null, currentCell = null, previousMonth = "2026-11", targetMonth = "", imported = {}, vacations = [], flags = [], occasions = {}, missing = [], displayNames = {}, confirm = () => true } = {}) {
   const ids = new Map();
   const testCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
   const testLineCell = Object.assign(element(), { dataset: { slug: "profile-agarov", day: "8" } });
@@ -74,7 +91,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
   const data = {
     employees: ["frolov", "bolgov", "zavyalov", "yakovlev", "melnikov", "pestovsky", "yuryev",
       "eliseev", "agarov", "vtorygin", "khasanov", "pospelova", "another"].map((id) => ({
-      id: "profile-" + id, slug: id, fullName: "Сотрудник " + id,
+      id: "profile-" + id, slug: id, fullName: displayNames[id] || "Сотрудник " + id,
     })),
     schedule: { months: imported },
   };
@@ -354,11 +371,19 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
   assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
   const january = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
-    answers: [answer("agarov", {weekend_dates: [7], weekend_times: {7: "10:00"}})],
+    answers: [answer("agarov", {weekend_dates: [7], weekend_times: {7: "10:00"}, remote_dates: [11]})],
+    displayNames: { agarov: "Агарков", pestovsky: "Пестовский", yuryev: "Юрьев", vtorygin: "Вторыгин" },
+    vacations: [{emp_slug: "profile-vtorygin", from_day: 12, to_day: 12}],
   });
   await january.click("sch-load");
   january.select("#sch-wish-priority").listeners.change({ target: { value: "profile-agarov" } });
   const jan = await january.auto();
+  assert.equal(jan.__workplaces[7], undefined);
+  assert.equal(jan.__workplaces[11].north.length, 3);
+  assert.ok(!jan.__workplaces[11].north.includes("profile-agarov"));
+  assert.deepEqual(Array.from(jan.__workplaces[11].arkhangelsk), Array.from(jan.__assignments[11]["ЦО-А"]));
+  assert.equal(at(jan, "vtorygin", 12), "О");
+  assert.ok(!jan.__workplaces[12].north.includes("profile-vtorygin"));
   for (const day of [1, 2]) assert.ok(Object.entries(jan).filter(([id]) => !id.startsWith("__")).every(([, row]) => row[day] === "В"));
   for (const day of [3, 4, 5, 6, 8, 9, 10, 16, 17]) {
     assert.equal(shiftsOn(jan, day, "I"), 1);

@@ -1034,6 +1034,7 @@ function robotMenuHtml() {
   function dayCard(dt, fio, opts = {}) {
     const sh = shiftOn(fio, dt);
     const ln = lineOn(fio, dt);
+    const workplace = workplaceOn(fio, dt, sh);
     const kind = sh ? sh.kind : "none";
     return `<div class="gd-card k-${kind}${opts.mine ? " mine" : ""}">
       <div class="gd-head"><span class="gd-wd">${WD_SHORT[dt.getDay()]}</span><span class="gd-date">${dt.getDate()} ${MON_GEN[dt.getMonth()].slice(0, 3)}</span>${opts.mine ? '<span class="gd-me">моя смена</span>' : ""}</div>
@@ -1041,11 +1042,18 @@ function robotMenuHtml() {
       ${sh ? `<div class="gd-body">
           <div class="gd-shift"><span class="gs-sym k-${sh.kind}">${sh.sym}</span><span class="gd-shift-t">${sh.title}</span></div>
           ${sh.time ? `<div class="gd-time"><i class="ph ph-clock"></i> ${sh.time}</div>` : ""}
+          ${workplace ? `<div class="gd-line"><i class="ph ph-map-pin"></i> ${workplace}</div>` : ""}
           ${(sh.breaks || []).length ? `<div class="gd-breaks"><span class="gd-bl"><i class="ph-bold ph-coffee"></i> Перерывы</span>${sh.breaks.map((b) => `<span class="gd-bv">${b}</span>`).join("")}</div>` : ""}
           ${sh.lunch ? `<div class="gd-breaks"><span class="gd-bl"><i class="ph-bold ph-fork-knife"></i> Обед</span><span class="gd-bv lunch">${sh.lunch}</span></div>` : ""}
           ${ln ? `<div class="gd-line"><i class="ph ph-git-branch"></i> ${ln.id} · ${ln.title}</div>` : ""}
         </div>` : `<div class="gd-body"><div class="gs-none">смена не найдена</div></div>`}
     </div>`;
+  }
+
+  function workplaceOn(fio, dt, shift) {
+    const places = SCHED?.months?.[isoOf(dt)]?.workplaces;
+    if (!places || !calendar.hasWorkplace(shift?.sym)) return "";
+    return calendar.workplaceTitles[calendar.workplaceOf(places, dt.getDate(), fio)];
   }
 
   function sectionGraph() {
@@ -1078,6 +1086,10 @@ function robotMenuHtml() {
       </div>
 
       <div class="gs-panel" id="gs-panel"></div>
+      <details class="gs-hist" id="gs-workplaces" hidden>
+        <summary><i class="ph-bold ph-map-pin"></i> Место работы отдела <span class="muted" id="gs-workplaces-month"></span></summary>
+        <div id="gs-workplaces-table"></div>
+      </details>
       ${calendar.scheduleLegend()}
     </section>
 
@@ -1134,6 +1146,19 @@ function robotMenuHtml() {
 
     function renderPanel() {
       const iso = isoMonthOf(GS.period);
+      const locationMonth = GS.period === "tomorrow" ? isoOf(addDays(today, 1)) : iso;
+      const locationSchedule = SCHED.months[locationMonth];
+      const workplacePanel = document.getElementById("gs-workplaces");
+      workplacePanel.hidden = !locationSchedule?.workplaces;
+      if (!workplacePanel.hidden) {
+        const [year, month] = locationMonth.split("-").map(Number);
+        const people = Object.keys(locationSchedule.shifts || {}).sort((a, b) => a.localeCompare(b, "ru"))
+          .map((name) => ({ id: name, name }));
+        const days = Array.from({ length: new Date(year, month, 0).getDate() }, (_, index) => index + 1);
+        document.getElementById("gs-workplaces-month").textContent = `${MON_GEN[month - 1]} ${year}`;
+        document.getElementById("gs-workplaces-table").innerHTML = calendar.workplaceTable(people, days, locationSchedule.workplaces,
+          (fio, day) => calendar.hasWorkplace(locationSchedule.shifts[fio]?.[day]?.sym));
+      }
       if (GS.period === "today" || GS.period === "tomorrow") {
         const dt = GS.period === "tomorrow" ? addDays(today, 1) : today;
         const head = `<div class="gs-day-head"><b>${WD[dt.getDay()]}, ${dt.getDate()} ${MON_GEN[dt.getMonth()]}</b>
@@ -1154,7 +1179,7 @@ function robotMenuHtml() {
               <span class="gs-sym k-${sh.kind}">${sh.sym}</span>
               <span class="gs-fio">${fio}</span>
               <span class="gs-time">${sh.time || ""}</span>
-              <span class="gs-ln">${lineOf_(fio)}</span></div>`).join("") || '<p class="muted">Никто не работает</p>'}</div>
+              <span class="gs-ln">${[lineOf_(fio), workplaceOn(fio, dt, sh)].filter(Boolean).join(" · ")}</span></div>`).join("") || '<p class="muted">Никто не работает</p>'}</div>
           <div class="gs-team-col"><div class="gs-team-h"><i class="ph-bold ph-moon"></i> Отдыхают — ${offs.length}</div>
             ${offs.map(([fio, sh]) => `<div class="gs-row${samePerson(fio, ME_FIO) ? " mine" : ""}">
               <span class="gs-sym k-${sh.kind}">${sh.sym}</span><span class="gs-fio">${fio}</span>
@@ -1186,11 +1211,13 @@ function robotMenuHtml() {
           const dt = new Date(y, m - 1, d);
           const sh = shiftOn(ME_FIO, dt);
           const ln = lineOn(ME_FIO, dt);
+          const workplace = workplaceOn(ME_FIO, dt, sh);
           const cur = d === GS.day ? " cur" : "";
           cells += `<div class="gs-cell${cur}${sh ? " k-" + sh.kind : ""}" data-day="${d}" title="${sh ? sh.title + (sh.time ? " · " + sh.time : "") : ""}">
             <span class="gs-d">${d}</span>
             ${sh ? `<span class="gs-sym k-${sh.kind}">${sh.sym}</span><span class="gs-t">${(sh.time || "").slice(0, 5)}</span>` : ""}
             ${ln ? `<span class="gs-l">${ln.id}</span>` : ""}
+            ${workplace ? `<span class="gs-l">${workplace}</span>` : ""}
             ${calendarHtml(dt)}
           </div>`;
         }
@@ -3070,6 +3097,8 @@ function robotMenuHtml() {
 
       const freeDays = [];
       for (let d = 1; d <= lastDay; d++) if (isFree(d)) freeDays.push(d);
+      const northPoll = poll.month >= "2027-01" && calendar.northRank(ME_FIO) >= 0;
+      const officeDays = Array.from({ length: lastDay }, (_, index) => index + 1).filter((d) => !isFree(d));
 
       const weeks = [];
       for (let d = 1; d <= lastDay; d++) {
@@ -3192,8 +3221,16 @@ function robotMenuHtml() {
           </div>
         </section>
 
+        ${northPoll ? `<section class="poll-sec">
+          <header class="poll-sec-head"><b>5. Пожелания по дистанционной работе</b>
+            <span>Выберите будние даты, когда предпочитаете работать дистанционно. При составлении графика учитывается присутствие трёх сотрудников в ЦО Северодвинск.</span></header>
+          <div class="poll-chips">${officeDays.map((d) => `<label class="poll-chip">
+            <input type="checkbox" data-pd="remote" value="${d}" ${chk(saved.remote_dates, d)}>
+            <span>${d}.${mm}</span></label>`).join("")}</div>
+        </section>` : ""}
+
         <section class="poll-sec">
-          <header class="poll-sec-head"><b>5. Дополнительно</b>
+          <header class="poll-sec-head"><b>${northPoll ? "6" : "5"}. Дополнительно</b>
             <span>Пожелания, ограничения, пояснения.</span></header>
           <textarea id="poll-comment" rows="3" placeholder="Например: 12–14 декабря не могу — семейные дела">${escHtml(saved.comment || "")}</textarea>
         </section>
@@ -3266,6 +3303,7 @@ function robotMenuHtml() {
           })(),
           weekend_none: !!(box.querySelector("#poll-none") || {}).checked,
           off_dates: pick("off"),
+          ...(northPoll ? { remote_dates: pick("remote") } : {}),
           third_weeks: pick("third"),
           third_none: !!(box.querySelector("#poll-third-none") || {}).checked,
           tania: tania ? tania.value === "1" : null,

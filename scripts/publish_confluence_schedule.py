@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Выгрузка графика месяца в Confluence новой страницей (по образцу существующих).
 
-Источник — опубликованный месяц из базы (RPC otp_schedule_public).
+Источник — опубликованный месяц из базы (RPC otp_schedule_for_agent).
 Страница создаётся дочерней к «Графики рабочего времени» (57901080).
 Если страница с таким названием уже есть — обновляется её содержимое.
 
@@ -74,7 +74,9 @@ def main():
     args = ap.parse_args()
 
     report("load", 10, "Чтение опубликованного графика из базы")
-    res = rpc("otp_schedule_public", {"p_month": args.month})
+    res = rpc("otp_schedule_for_agent", {"p_month": args.month, "p_secret": cloud().get("agentSecret")})
+    if not (res or {}).get("ok"):
+        raise RuntimeError("Агенту не удалось прочитать опубликованный график")
     sch = (res or {}).get("schedule")
     if not sch:
         raise RuntimeError("Месяц не опубликован в базе. Сначала нажмите «Опубликовать».")
@@ -90,10 +92,10 @@ def main():
     if args.month.endswith("-01"):
         years.add(int(args.month[:4]) - 1)
     if client:
-        for source in schedule.get("vacationYears", []):
-            year = int(source["year"])
-            if year in years:
-                schedule["vacations"][str(year)] = fc.parse_vacations(client, client.body(source["pageId"]), year)
+        sources = {int(source["year"]): source for source in schedule.get("vacationYears", [])}
+        sources.update(fc.vacation_pages(client))
+        for year in years & sources.keys():
+            schedule["vacations"][str(year)] = fc.parse_vacations(client, client.body(sources[year]["pageId"]), year)
     page = None
     existing = client.children(fc.SHIFTS_ROOT) if client else {}
     normalized = lambda value: "".join(value.casefold().split())

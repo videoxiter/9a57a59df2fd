@@ -46,10 +46,20 @@ class AbsencesTest(unittest.TestCase):
     def test_vacation_parser_keeps_confirmed_replacement(self):
         client = type("Client", (), {"user": lambda self, key: {"one": "Первый Тест", "two": "Второй Тест"}[key]})()
         body = ('<table><tr><th>ФИО</th><th>Период</th><th>Дней</th><th>ВрИО</th></tr>'
-                '<tr><td><ri:user ri:userkey="one" /></td><td>30 ноября - 06 декабря</td>'
+                '<tr><td><ri:user ri:userkey="one" /></td><td>30 ноября — 06 декабря</td>'
                 '<td>7</td><td><ri:user ri:userkey="two" /></td></tr></table>')
         period = parse_vacations(client, body, 2026)["Первый Тест"][0]
         self.assertEqual(period["replacement"], "Второй Тест")
+
+    def test_workplace_table_uses_the_archangelsk_role_and_skips_vacations(self):
+        body = self.build({
+            "one": {"1": "О", "2": "2", "3": "2"}, "two": {"1": "2", "2": "2", "3": "В"},
+            "__workplaces": {"1": {"north": ["one"]}, "2": {"north": ["one", "two"]}},
+            "__assignments": {"2": {"ЦО-А": ["two"]}},
+        }, month="2027-01")
+        places = body.split("<h3>Место работы</h3>", 1)[1]
+        self.assertIn("<th>Первый Тест</th><td>—</td><td>ЦО-С</td><td>Дист.</td>", places)
+        self.assertIn("<th>Второй Тест</th><td>Дист.</td><td>ЦО-А</td><td>—</td>", places)
 
     def test_adjacent_official_periods_keep_their_own_replacements(self):
         vacations = {"2026": {"Первый Тест": [

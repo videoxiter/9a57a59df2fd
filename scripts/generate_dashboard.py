@@ -196,9 +196,9 @@ def build_pages():
             suffix = "&events=20261130&publication=1&monthly=1&shifts=20261201" if js == "auth.js" else ""
             body.append(f'  <script src="{prefix}assets/js/{js}?v={V}{suffix}"></script>')
         if path == "schedule":
-            body.append(f'  <script src="{prefix}assets/js/calendar.js?v=20261210-c10"></script>')
+            body.append(f'  <script src="{prefix}assets/js/calendar.js?v=20261210-workplaces"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v=20261210-c10&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261203-answer"></script>')
+        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v=20261210-workplaces&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261203-answer"></script>')
         body.append("</body>\n</html>\n")
 
         out_dir = os.path.join(DASH, path) if path else DASH

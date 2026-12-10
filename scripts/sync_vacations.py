@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Отпуска на месяц: читает страницы «График отпусков» Confluence и пишет в базу.
 
-Источник — дочерние страницы «График отпусков на <год>г.» под 430081574.
+Источник — годовые страницы «График отпусков», зарегистрированные в fetch_confluence.py.
 Периоды вида «12 января - 16 января» (возможны «продлевается до …»).
 Для месяца собираются только пересечения с ним; сотрудник сопоставляется по ФИО.
 
@@ -17,6 +17,7 @@ import urllib.request
 from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INPUT_ROOT = os.environ.get("OTP_INPUT_ROOT", ROOT)
 VAC_ROOT = 430081574
 MONTHS_RU = {
     "январ": 1, "феврал": 2, "март": 3, "апрел": 4, "ма": 5, "июн": 6,
@@ -32,7 +33,7 @@ spec.loader.exec_module(fc)
 
 
 def cloud():
-    return json.load(open(os.path.join(ROOT, "scripts", "cloud.json"), encoding="utf-8"))
+    return json.load(open(os.path.join(INPUT_ROOT, "scripts", "cloud.json"), encoding="utf-8"))
 
 
 def rpc(name, body):
@@ -81,8 +82,7 @@ def main():
     title = str(page.get("title") or "")
     html_body = page["body"]["storage"]["value"]
     if str(year) not in title:
-        kids = client.children(VAC_ROOT)
-        pid = next((v for t, v in kids.items() if str(year) in str(t)), None)
+        pid = (fc.vacation_pages(client).get(year) or {}).get("pageId")
         if not pid:
             print("страница отпусков за", year, "не найдена; в корне:", title)
             return 1
@@ -97,12 +97,12 @@ def main():
             if len(r) < 2:
                 continue
             keys = [k for c in r for k in (c.get("keys") or [])]
-            fio = client.user(keys[0]) if keys else (r[0]["t"] or "").strip()
+            fio = fc.canonical_vacation_name(client.user(keys[0]) if keys else (r[0]["t"] or ""))
             period = (r[1]["t"] or "").strip()
             vrio = ""
             if len(r) > 3:
                 if r[3].get("keys"):
-                    vrio = client.user(r[3]["keys"][0]) or ""
+                    vrio = fc.canonical_vacation_name(client.user(r[3]["keys"][0]))
                 else:
                     vrio = r[3].get("t") or ""
             if not fio or not period or "ФИО" in fio.upper():
@@ -127,7 +127,7 @@ def main():
     print("периодов в месяце", args.month, ":", len(out), [f"{x['fio']} {x['from_day']}-{x['to_day']}" for x in out])
 
     # сопоставляем ФИО с сотрудниками сайта и пишем в базу
-    raw = open(os.path.join(ROOT, "assets", "js", "data.js"), encoding="utf-8").read()
+    raw = open(os.path.join(INPUT_ROOT, "assets", "js", "data.js"), encoding="utf-8").read()
     mark = "window.OTP_DATA = "
     payload = json.loads(raw[raw.index(mark) + len(mark):].strip().rstrip(";"))
     by_fio = {str(e.get("fullName") or "").strip(): str(e.get("id")) for e in payload.get("employees", [])}
@@ -141,6 +141,8 @@ def main():
     if args.push:
         secret = (cloud() or {}).get("agentSecret") or ""
         res = rpc("otp_vacations_set", {"p_secret": secret, "p_month": args.month, "p_rows": rows})
+        if not (res or {}).get("ok") or res.get("count") != len(rows):
+            raise RuntimeError("База не подтвердила запись всех периодов отпуска")
         print("записано в базу:", (res or {}).get("count"))
     print(json.dumps(rows, ensure_ascii=False))
     return 0

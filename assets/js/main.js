@@ -1689,6 +1689,10 @@
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
       <div class="sch-lines" id="sch-lines"></div>
+      <details class="sch-report" id="sch-workplace" hidden>
+        <summary>Место работы</summary>
+        <div id="sch-workplace-table" class="sch-wrap"></div>
+      </details>
       <div class="sch-vac" id="sch-vac"></div>
       ${window.OTP_CALENDAR.scheduleLegend()}`;
     app.appendChild(box);
@@ -1769,6 +1773,20 @@
     const setMsg = (t) => { const m = box.querySelector("#sch-msg"); if (m) m.textContent = t; };
 
     const get = (slug, d) => (cell[slug] || {})[String(d)] || "";
+    let remoteAnswers = new Map();
+    const workplacePeople = emps.map((e) => ({ id: e.slug, name: e.fio || e.fullName || e.slug }));
+    const isWorkplaceShift = (slug, day) => roleCalendar.hasWorkplace(get(slug, day));
+    const workplaces = () => {
+      if (month < "2027-01") return null;
+      const days = schMonthDays(month).map(({ d }) => ({ day: d, office: lineDay(d) }));
+      if (!days.some(({ day }) => workplacePeople.some(({ id }) => isWorkplaceShift(id, day)))) return null;
+      return roleCalendar.planWorkplaces(workplacePeople, days, isWorkplaceShift,
+        (day) => assignments(day)["ЦО-А"] || [],
+        (slug, day) => (remoteAnswers.get(slug) || remoteAnswers.get(bySlug.get(slug)?.alias) || new Set()).has(day),
+        cell.__wishPriority);
+    };
+    const pollRemoteAnswers = (rows) => new Map((rows || []).map(({ emp_slug, answers }) =>
+      [emp_slug, new Set(Array.isArray(answers?.remote_dates) ? answers.remote_dates.map(Number) : [])]));
     const put = (slug, d, v) => {
       cell[slug] = cell[slug] || {};
       if (v) cell[slug][String(d)] = v; else delete cell[slug][String(d)];
@@ -1877,6 +1895,10 @@
       renderLines();
       renderLineCalendar(head);
       renderVacs();
+      const workplace = workplaces();
+      box.querySelector("#sch-workplace").hidden = !workplace;
+      box.querySelector("#sch-workplace-table").innerHTML = workplace
+        ? roleCalendar.workplaceTable(workplacePeople, days.map(({ d }) => d), workplace.places, isWorkplaceShift) : "";
       const review = lineReview();
       const warning = box.querySelector("#sch-line-review");
       warning.hidden = !review.length;
@@ -2221,6 +2243,7 @@
       }
 
       const byAnswer = new Map((poll.list || []).map((r) => [r.emp_slug, r.answers || {}]));
+      remoteAnswers = pollRemoteAnswers(poll.list);
       const putAuto = (slug, day, value) => {
         if (!lineDay(day) && (value === "X" || (!schCanWeekend(bySlug.get(slug)) && SCH_WORK_CODES.has(value)))) value = "В";
         put(slug, day, value);
@@ -2311,7 +2334,9 @@
           const role = roles.find((item) => item.line === code);
           const eligible = emps.filter((e) => roleEligible(role, e.slug, day)
             && (["SV", "UPR"].includes(code) || !used.has(e.slug)));
-          eligible.sort((a, b) => (roleLoad.get(code + a.slug) || 0) - (roleLoad.get(code + b.slug) || 0)
+          const northMember = (employee) => roleCalendar.northRank(fio(employee.slug)) >= 0;
+          eligible.sort((a, b) => (code === "ЦО-А" && selected >= "2027-01" ? Number(northMember(a)) - Number(northMember(b)) : 0)
+            || (roleLoad.get(code + a.slug) || 0) - (roleLoad.get(code + b.slug) || 0)
             || byLoad(a, b));
           const need = schNeedFor(code, selected, day, role.need);
           const target = code === "ALL" ? role.max : need;
@@ -2504,6 +2529,8 @@
         }
       }
       materializeAssignments();
+      const workplace = workplaces();
+      if (workplace) report.push(...workplace.issues);
       render();
       setMsg("График собран. Чтобы сохранить результат, нажмите «Сохранить черновик».");
     };
@@ -2560,8 +2587,9 @@
       setLoading(true);
       box.querySelector("#sch-draft-status").textContent = `Загружаю график за ${selected}…`;
       try {
-        const [res, nextVacations, nextFlags] = await Promise.all([
+        const [res, nextVacations, nextFlags, poll] = await Promise.all([
           A.scheduleGet(selected), vacationsFor(selected), flagsFor(selected),
+          selected >= "2027-01" ? Promise.resolve(A.pollSummary?.("p-" + selected)).catch(() => null) : null,
         ]);
         if (request !== loadRequest || selected !== (monthInput.value || nextMonth)) return false;
         if (!res?.ok) throw new Error("schedule_load_failed");
@@ -2569,6 +2597,17 @@
           ? `${res.schedule.status === "published" ? "Опубликованный график" : "Черновик"} за ${selected} загружен.${res.schedule.version ? ` Версия ${res.schedule.version}.` : ""}`
           : `Сохранённого черновика за ${selected} пока нет. Соберите график и нажмите «Сохранить черновик».`;
         if (!res.schedule && month === selected) {
+          const clean = snap() === savedSnapshot;
+          vacations = nextVacations;
+          flags = nextFlags;
+          remoteAnswers = pollRemoteAnswers(poll?.list);
+          for (const employee of emps) {
+            for (const { d } of schMonthDays(month)) {
+              if (!get(employee.slug, d) && onVacation(employee, d)) put(employee.slug, d, "О");
+            }
+          }
+          render();
+          if (clean) savedSnapshot = snap();
           syncMonth();
           box.querySelector("#sch-draft-status").textContent = message;
           setMsg(message);
@@ -2580,6 +2619,12 @@
         vacations = nextVacations;
         flags = nextFlags;
         cell = res.schedule?.cell || {};
+        remoteAnswers = pollRemoteAnswers(poll?.list);
+        if (!res.schedule) {
+          for (const employee of emps) {
+            for (const { d } of schMonthDays(month)) if (onVacation(employee, d)) put(employee.slug, d, "О");
+          }
+        }
         SCH_LINE_NEED = (cell && cell.__lines) ? cell.__lines : {};
         /* совместимость: раньше ключи были «all» и «2» — приводим к «week:2» */
         Object.keys(SCH_LINE_NEED).forEach((k) => {
@@ -2676,7 +2721,11 @@
     });
     const packLines = (payload) => {
       materializeAssignments();
-      return Object.assign({}, payload, { __lines: SCH_LINE_NEED });
+      const packed = Object.assign({}, payload, { __lines: SCH_LINE_NEED });
+      const workplace = workplaces();
+      if (workplace) packed.__workplaces = workplace.places;
+      else delete packed.__workplaces;
+      return packed;
     };
     const publication = window.OTP_PUBLICATION?.mount(box.querySelector("#sch-publication"), A, () => month);
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
@@ -2839,14 +2888,16 @@
         ["3-я смена", (a) => a.third_none ? "Без 3-й смены" : days(a.third_weeks).map((d) =>
           `${date(d)}–${date(Math.min(Number(d) + 4, lastDay))}`).join(", ")],
         ["Готовность дежурить по «Тании»", (a) => a.tania === true ? "Да" : a.tania === false ? "Нет" : ""],
+        ...(m >= "2027-01" ? [["Дистанционная работа · ЦО Северодвинск", (a) => days(a.remote_dates).map(date).join(", "),
+          (r) => window.OTP_CALENDAR.northRank(r.fio) >= 0]] : []),
         ["Комментарии", (a) => a.comment || ""],
       ];
       answersPanel.innerHTML = `<p class="staff-hint">Ответили: <b>${list.length}</b> · не ответили: <b>${missing.length}</b>
         ${missing.length ? " — " + missing.map(escNow).join(", ") : ""}</p>
-        ${list.length ? questions.map(([question, format]) => `<table class="poll-question">
+        ${list.length ? questions.map(([question, format, includes]) => `<table class="poll-question">
           <caption>${question}</caption>
           <thead><tr><th scope="col">ФИО</th><th scope="col">Ответ</th></tr></thead>
-          <tbody>${list.map((r) => `<tr><th scope="row">${escNow(r.fio)}</th>
+          <tbody>${(includes ? list.filter(includes) : list).map((r) => `<tr><th scope="row">${escNow(r.fio)}</th>
             <td>${escNow(format(r.answers || {}) || "Без ответа")}</td></tr>`).join("")}</tbody>
         </table>`).join("") : '<p class="staff-hint">Пока никто не ответил.</p>'}`;
     };

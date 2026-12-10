@@ -67,6 +67,53 @@
     return result;
   }
   const roleCodes = new Set(roles.map((role) => role.line));
+  const northRoster = ["пестовский", "юрьев", "агарков", "вторыгин"];
+  const workplaceTitles = { north: "ЦО Северодвинск", arkhangelsk: "ЦО Архангельск", remote: "Дистанционно" };
+  const workplaceShifts = new Set(["1", "2", "3", "I", "II", "III", "1!", "2!", "2Р", "3Р", "Д", "Ср", "Т", "Я"]);
+  const hasWorkplace = (shift) => workplaceShifts.has(shift);
+  const northRank = (name) => northRoster.indexOf(String(name || "").trim().split(/\s+/)[0].toLowerCase());
+  function planWorkplaces(people, days, isWorking, arkhangelskOn, wantsRemote, priority) {
+    const roster = people.filter(({ name }) => northRank(name) >= 0);
+    const remoteCount = new Map();
+    const places = {}, issues = [];
+    for (const { day, office } of days) {
+      if (!office) continue;
+      const arkhangelsk = arkhangelskOn(day).filter((id) => isWorking(id, day)).slice(0, 1);
+      const available = roster.filter(({ id }) => isWorking(id, day) && !arkhangelsk.includes(id));
+      available.sort((a, b) => Number(wantsRemote(b.id, day)) - Number(wantsRemote(a.id, day))
+        || Number(b.id === priority && wantsRemote(b.id, day)) - Number(a.id === priority && wantsRemote(a.id, day))
+        || (remoteCount.get(a.id) || 0) - (remoteCount.get(b.id) || 0)
+        || northRank(a.name) - northRank(b.name));
+      const remote = available.slice(0, Math.max(0, available.length - 3));
+      const north = available.slice(remote.length);
+      for (const { id } of remote) remoteCount.set(id, (remoteCount.get(id) || 0) + 1);
+      if (north.length < 3) issues.push(`${day}-е: ЦО Северодвинск — ${north.length} из 3, остальные сотрудники состава недоступны.`);
+      for (const { id, name } of roster) {
+        if (wantsRemote(id, day) && (north.some((employee) => employee.id === id) || arkhangelsk.includes(id))) {
+          issues.push(`${day}-е: ${name} — пожелание работать дистанционно не выполнено, требуется выход в ЦО.`);
+        }
+      }
+      places[day] = { north: north.map(({ id }) => id), arkhangelsk };
+    }
+    return { places, issues };
+  }
+  function workplaceOf(places, day, id) {
+    const row = places[day];
+    if (row?.arkhangelsk?.includes(id)) return "arkhangelsk";
+    if (row?.north?.includes(id)) return "north";
+    return "remote";
+  }
+  function workplaceTable(people, days, places, isWorking) {
+    const marks = { north: "ЦО-С", arkhangelsk: "ЦО-А", remote: "Дист." };
+    return `<div class="gs-scroll"><table class="gs-table gs-month">
+      <thead><tr><th scope="col">Сотрудник</th>${days.map((day) => `<th scope="col">${day}</th>`).join("")}</tr></thead>
+      <tbody>${people.map(({ id, name }) => `<tr><th scope="row">${escape(name)}</th>${days.map((day) => {
+        if (!isWorking(id, day)) return "<td>—</td>";
+        const code = workplaceOf(places, day, id);
+        return `<td><abbr title="${workplaceTitles[code]}">${marks[code]}</abbr></td>`;
+      }).join("")}</tr>`).join("")}</tbody></table></div>
+      <p class="muted">ЦО-С — ЦО Северодвинск · ЦО-А — ЦО Архангельск · Дист. — дистанционно · — нет смены</p>`;
+  }
   const showAssignment = (month, code) => month < "2026-12" || roleCodes.has(code);
   const legendGroups = [
     ["Будничные смены и дежурства", [
@@ -135,5 +182,6 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments };
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments,
+    northRank, planWorkplaces, workplaceOf, workplaceTable, workplaceTitles, hasWorkplace };
 })();

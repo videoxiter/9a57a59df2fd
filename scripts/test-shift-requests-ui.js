@@ -13,13 +13,17 @@ const [a, b] = people;
 data.schedule.months["2098-12"] = { shifts: { [a.fullName]: { 1: { sym: "2", kind: "shift" }, 2: { sym: "2", kind: "shift" } } },
   lines: { OLD: { title: "Проверка точного дня", labels: ["02.12 - 02.12"], weeks: [[a.fullName]] } } };
 const profiles = Object.fromEntries(people.map((e) => [e.slug, JSON.parse(fs.readFileSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"), "utf8"))]));
+profiles[a.slug].schedule.months["2027-01"] = {
+  shifts: { [a.fullName]: { 11: { sym: "2", kind: "shift" } }, [b.fullName]: { 11: { sym: "О", kind: "vac" } } },
+  workplaces: { 11: { north: [a.fullName], arkhangelsk: [] } },
+};
 let rows = [];
 let createBody = null;
 let decision = null;
 let failDecision = false;
 let browser;
 let januaryPollAnswer;
-async function pageFor(role, url, width) {
+async function pageFor(role, url, width, fixedTime) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "Europe/Moscow", reducedMotion: "reduce" });
   const account = role === "author" ? a : b;
   const tokenSlug = role === "admin" ? "admin" : account.slug;
@@ -85,15 +89,20 @@ async function pageFor(role, url, width) {
     return route.fulfill({ contentType: type, body: fs.readFileSync(target) });
   });
   const page = await context.newPage();
+  if (fixedTime) await page.clock.setFixedTime(new Date(fixedTime));
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("https://otp.test/" + url);
   return { page, context, errors };
 }
 async function run(width) {
   rows = [];
-  const author = await pageFor("author", `team/${a.slug}/graph/index.html`, width);
+  const author = await pageFor("author", `team/${a.slug}/graph/index.html`, width, "2026-12-10T12:00:00+03:00");
   await author.page.locator('.sr-entry a[href="#shift-requests"]').waitFor();
   assert.equal(await author.page.locator('.sr-entry a').textContent(), "Обменять смену");
+  await author.page.locator('#gs-period [data-period="next"]').click();
+  await author.page.locator("#gs-workplaces summary").click();
+  assert.equal(await author.page.locator('#gs-workplaces-table abbr[title="ЦО Северодвинск"]').count(), 1);
+  assert.match(await author.page.locator("#gs-workplaces-table").textContent(), /Дистанционно/i);
   const form = author.page.locator(".sr-form");
   await form.waitFor();
   await form.locator('[name="date"]').fill("2098-12-06");
@@ -195,10 +204,13 @@ async function run(width) {
   assert.match(await poll.textContent(), /11:30–11:45 и 13:30–13:45/);
   await dayButtons(7).last().click();
   assert.equal(await dayButtons(7).last().evaluate((el) => el.classList.contains("is-sel")), true);
+  assert.equal(await poll.locator('input[data-pd="remote"][value="7"]').count(), 0);
+  await poll.getByText("11.01", { exact: true }).click();
   await poll.locator("#poll-save").click();
   await poll.getByText("Сохранено. Можно поправить до срока.").waitFor();
   assert.deepEqual(januaryPollAnswer.weekend_dates, [7]);
   assert.deepEqual(januaryPollAnswer.weekend_times, {7: "10:00"});
+  assert.deepEqual(januaryPollAnswer.remote_dates, [11]);
   const schedule = await pageFor("admin", "1bceb335668c/schedule/index.html", width);
   const grid = schedule.page.locator("#sch-line-calendar");
   const roleCell = (day) => grid.locator(`[data-slug="${a.id}"][data-day="${day}"]`);

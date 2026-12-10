@@ -257,6 +257,20 @@ def parse_month(client: Client, html: str, iso: str):
     return {"month": iso, "days": {k: v for k, v in []}, "shifts": shifts, "lines": lines, "facts": facts}
 
 
+def vacation_pages(client: Client):
+    pages = {int(match[1]): {"title": title, "pageId": pid}
+             for title, pid in client.children(VAC_ROOT).items()
+             if (match := re.search(r"(\d{4})", title))}
+    pages.setdefault(2026, {"title": "График отпусков на 2026г.", "pageId": str(VAC_ROOT)})
+    pages[2027] = {"title": "График отпусков на 2027г.", "pageId": "454859019"}
+    return pages
+
+
+def canonical_vacation_name(name):
+    cleaned = " ".join(name.split())
+    return {"Хасанов Радион Равильевич": "Хасанов Родион Равильевич"}.get(cleaned, cleaned)
+
+
 def parse_vacations(client: Client, html: str, year: int):
     """Периоды отпусков: сотрудник → список {from, to, days}."""
     p = Tables()
@@ -269,10 +283,12 @@ def parse_vacations(client: Client, html: str, year: int):
             keys = [k for c in row for k in c["keys"]]
             if not keys:
                 continue
-            who = client.user(keys[0])
+            who = canonical_vacation_name(client.user(keys[0]))
+            if not who:
+                continue
             period = row[1]["t"] if len(row) > 1 else ""
             days = row[2]["t"] if len(row) > 2 else ""
-            m = re.match(r"(\d{1,2})\s+([а-яё]+)\s*[–-]\s*(\d{1,2})\s+([а-яё]+)", period.lower())
+            m = re.match(r"(\d{1,2})\s+([а-яё]+)\s*[—–-]\s*(\d{1,2})\s+([а-яё]+)", period.lower())
             if not m:
                 continue
             d1, mo1, d2, mo2 = int(m.group(1)), MONTHS_RU.get(m.group(2)), int(m.group(3)), MONTHS_RU.get(m.group(4))
@@ -284,7 +300,7 @@ def parse_vacations(client: Client, html: str, year: int):
             period_info = {"from": mk(d1, mo1), "to": mk(d2, mo2),
                            "days": int(days) if days.isdigit() else None}
             if len(row) > 3:
-                replacements = [client.user(k) for k in row[3]["keys"]]
+                replacements = [canonical_vacation_name(client.user(k)) for k in row[3]["keys"]]
                 replacement = ", ".join(n for n in replacements if n) or row[3]["t"].strip()
                 if replacement and replacement != "—":
                     period_info["replacement"] = replacement
@@ -299,7 +315,7 @@ def main():
     only = args or None
     client = Client()
     month_pages = client.children(SHIFTS_ROOT)
-    vac_pages = client.children(VAC_ROOT)
+    vac_pages = vacation_pages(client)
 
     if only:
         want = only
@@ -326,13 +342,9 @@ def main():
         data["months"][iso] = parse_month(client, html, iso)
         print(f"{iso}: {title} (pageId {page}) — сотрудников {len(data['months'][iso]['shifts'])}, линий {len(data['months'][iso]['lines'])}")
 
-    for t_, pid in vac_pages.items():
-        mm = re.search(r"(\d{4})", t_)
-        if not mm:
-            continue
-        year = int(mm.group(1))
-        data["vacationYears"].append({"year": year, "title": t_, "pageId": pid})
-        data["vacations"][str(year)] = parse_vacations(client, client.body(pid), year)
+    for year, source in vac_pages.items():
+        data["vacationYears"].append({"year": year, **source})
+        data["vacations"][str(year)] = parse_vacations(client, client.body(source["pageId"]), year)
         print(f"отпуска {year}: {len(data['vacations'][str(year)])} сотрудников")
     data["vacationYears"].sort(key=lambda x: x["year"])
 

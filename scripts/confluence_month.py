@@ -12,6 +12,7 @@ from confluence_elapsed import highlight_elapsed_days
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
 OFF = {"О", "В", "Б", "X", "Х", "НВ", ""}
 WEEKEND = {"I", "II", "III", "1!", "2!", "2Р", "3Р"}
+WORKPLACE_SHIFTS = WEEKEND | {"1", "2", "3", "Д", "Ср", "Т", "Я"}
 COLORS = {"1": "#0000ff", "3": "#ff6600", "Т": "#808000", "Ср": "#333333"}
 
 ROLE_DESCRIPTIONS = {
@@ -184,6 +185,30 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
             line_rows.append('<tr>' + label + ''.join(rendered) + '</tr>')
         heading = "РАСПРЕДЕЛЕНИЕ ПО РОЛЯМ" if roles_mode else "РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ"
         body += f'<p><br /></p><h2>{heading}</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
+    if "__workplaces" in cell:
+        places = cell["__workplaces"]
+        shifts = cell.get("__assignments") or {}
+        work_rows = []
+        for employee in ordered:
+            ids = {str(employee.get("id")), str(employee.get("slug"))}
+            values = []
+            for day in range(1, total_days + 1):
+                key = str(day)
+                site = places.get(key, {})
+                if row_for(employee).get(key) not in WORKPLACE_SHIFTS:
+                    value = "—"
+                elif key in places and ids.intersection(shifts.get(key, {}).get("ЦО-А", ())):
+                    value = "ЦО-А"
+                elif ids.intersection(site.get("north", ())):
+                    value = "ЦО-С"
+                else:
+                    value = "Дист."
+                values.append("<td>" + value + "</td>")
+            name = employee.get("fullName") or employee.get("fio") or str(employee.get("id"))
+            work_rows.append("<tr><th>" + person(name) + "</th>" + "".join(values) + "</tr>")
+        work_header = "<tr><th>Сотрудник</th>" + "".join(f"<th>{day}</th>" for day in range(1, total_days + 1)) + "</tr>"
+        body += "<h3>Место работы</h3>" + table_open(1, 85.2632) + "<tbody>" + work_header + "".join(work_rows) + "</tbody></table>"
+        body += "<p>ЦО-С — ЦО Северодвинск · ЦО-А — ЦО Архангельск · Дист. — дистанционно · — нет смены</p>"
     body += '<h3>Условные обозначения</h3>'
     for symbol, info in (legend or {}).items():
         if roles_mode and symbol == "Т":
