@@ -2639,7 +2639,7 @@
       <h4><i class="ph-bold ph-calendar-check"></i> Опрос по графику</h4>
       <div class="staff-add-grid">
         <label>Месяц опроса и графика<input id="sp-month" type="month" value="${nextMonth}"></label>
-        <label>Сдать до<input id="sp-due" type="datetime-local"></label>
+        <label>Сдать до (МСК)<input id="sp-due" type="datetime-local"></label>
       </div>
       <div class="staff-add-foot">
         <button class="btn btn-primary" id="sp-create" type="button">Открыть опрос</button>
@@ -2723,7 +2723,7 @@
       }
       const acked = res.acked || [];
       const missing = res.missing || [];
-      const fmt = (iso) => iso ? new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+      const fmt = (iso) => iso ? new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
       hostK.innerHTML = `<div class="staff-devices">
         <h4><i class="ph-bold ph-check-circle"></i> Ознакомление с графиком на ${m}</h4>
         <p class="staff-hint">Ознакомились: <b>${acked.length}</b> · не ознакомились: <b>${missing.length}</b></p>
@@ -2756,7 +2756,7 @@
           ? (t.ok ? "выполнено" : "ошибка")
           : "в работе";
         const cls = t.done_at ? (t.ok ? "sch-ok" : "sch-bad") : "";
-        const when = new Date(t.requested_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+        const when = new Date(t.requested_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
         return `<div class="staff-dev-row">
           <b>${escNow(kindName[t.kind] || t.kind)}</b>
           <span class="${cls}">${st}</span>
@@ -2774,7 +2774,7 @@
     const createBtn = $("#sp-create");
     if (createBtn) createBtn.addEventListener("click", async () => {
       const due = ($("#sp-due") || {}).value;
-      const res = await A.pollCreate(month(), due ? new Date(due).toISOString() : null, {});
+      const res = await A.pollCreate(month(), due ? new Date(due + "+03:00").toISOString() : null, {});
       if (msg) msg.textContent = res && res.ok ? "Опрос открыт: " + month() : "Не удалось открыть опрос";
       renderAnswers();
       renderAcks();
@@ -2906,7 +2906,7 @@
           <div class="staff-dev-list">${list.map((d) => `<div class="staff-dev-row">
             <b>${escNow(d.fio || d.slug)}</b>
             <span>${escNow(d.label || "устройство")}</span>
-            <span class="staff-hint">${d.last_seen ? "был онлайн " + new Date(d.last_seen).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "не выходил на связь"}</span>
+            <span class="staff-hint">${d.last_seen ? "был онлайн " + new Date(d.last_seen).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "не выходил на связь"}</span>
             <button class="btn btn-ghost" type="button" data-revoke="${escNow(d.slug)}|${escNow(d.device || "")}">Отвязать</button>
           </div>`).join("")}</div>${bulk}`;
       }

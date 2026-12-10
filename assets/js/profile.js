@@ -1889,7 +1889,7 @@ function robotMenuHtml() {
       box.innerHTML = hist.length
         ? `<div class="inc-hist-h">Мои расчёты</div>` + hist.map((h) => {
             const d = new Date(h.ts);
-            return `<div class="inc-hist-row"><span>${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}</span><b>${rub(h.total)}</b></div>`;
+            return `<div class="inc-hist-row"><span>${d.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(", ", " ")}</span><b>${rub(h.total)}</b></div>`;
           }).join("")
         : "";
     };
@@ -2036,7 +2036,7 @@ function robotMenuHtml() {
       const pend = stLocal().length;
       if (!pend) { el.hidden = true; return; }
       const err = stLastErr();
-      const when = err && err.at ? new Date(err.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "";
+      const when = err && err.at ? new Date(err.at).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" }) : "";
       el.hidden = false;
       el.innerHTML = `<i class="ph-bold ph-cloud-arrow-up"></i>
         <span>не отправлено: ${pend}${err ? ` · <b>${escHtml(stErrText(err))}</b>${when ? ` (${when})` : ""}` : ""}</span>
@@ -2573,7 +2573,7 @@ function robotMenuHtml() {
       const ln = lines.map((l) => `${l.id}${l.title ? " · " + l.title : ""}`).join(", ");
       shiftEl.innerHTML = `
         <div class="st-sh">
-          <span class="st-sh-day">${new Date().toLocaleDateString("ru-RU", { weekday: "long", day: "numeric", month: "long" })}</span>
+          <span class="st-sh-day">${new Date().toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow", weekday: "long", day: "numeric", month: "long" })}</span>
           <b class="st-sh-title">${escHtml(dayKind.title)}${sh && sh.time ? ` · ${escHtml(sh.time)}` : ""}</b>
           ${ln ? `<span class="st-sh-line"><i class="ph-bold ph-git-branch"></i> ${escHtml(ln)}</span>` : ""}
         </div>
@@ -3057,7 +3057,7 @@ function robotMenuHtml() {
       const [y, m] = String(poll.month).split("-").map(Number);
       const monthName = new Date(y, m - 1, 1).toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
       const due = poll.due_at
-        ? new Date(poll.due_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+        ? new Date(poll.due_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
         : "без срока";
       const FIXED = ["01-01", "01-02", "01-07", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04", "12-31"];
       const lastDay = new Date(y, m, 0).getDate();
@@ -3288,7 +3288,7 @@ function robotMenuHtml() {
       const [y, m] = String(res.month).split("-").map(Number);
       const monthName = new Date(y, m - 1, 1).toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
       const when = res.acked_at
-        ? new Date(res.acked_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+        ? new Date(res.acked_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
         : "";
       const box = document.createElement("div");
       box.className = "now-block ack-card";
@@ -3310,7 +3310,7 @@ function robotMenuHtml() {
         btn.disabled = false;
         const msg = box.querySelector("#ack-msg");
         if (r && r.ok) {
-          box.querySelector(".now-sum").textContent = "вы ознакомлены " + new Date().toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+          box.querySelector(".now-sum").textContent = "вы ознакомлены " + new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
           btn.remove();
         } else if (msg) {
           msg.textContent = "Не удалось сохранить отметку — попробуйте позже.";

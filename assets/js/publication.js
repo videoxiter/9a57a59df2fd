@@ -37,7 +37,7 @@
       <progress max="100" value="${percent}" aria-label="${escape(names[task.kind] || task.kind)}: ${state}"></progress>
       <p>${failed ? "Проблема на этапе «" + escape(stageName) + "». " : complete ? "" : escape(stageName) + ". "}${escape(task.message || "")}</p>
       ${stale ? `<p class="sch-job-warning">${task.started_at ? "Давно нет обновлений от агента. Проверьте его соединение; результат ещё не подтверждён." : "Агент пока не принял задачу. Проверьте, что компьютер с агентом включён и задание синхронизации запускается."}</p>` : ""}
-      <small>${escape(task.month || "")}${task.version ? ` · версия ${escape(task.version)}` : ""} · ${escape(new Date(task.requested_at).toLocaleString("ru-RU"))}</small>
+      <small>${escape(task.month || "")}${task.version ? ` · версия ${escape(task.version)}` : ""} · ${escape(new Date(task.requested_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }))}</small>
       ${links ? `<div class="sch-job-links">${links}</div>` : ""}</article>`;
   }
   function mount(host, api, getMonth) {
