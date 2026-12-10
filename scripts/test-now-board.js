@@ -94,14 +94,29 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
   const element = () => ({ dataset: {}, innerHTML: "", querySelector: () => null, querySelectorAll: () => [] });
   const chiefEvent = { empSlug: chief.slug, empName: chief.fullName, type: "shift_start", at: "2026-12-01T06:00:00Z" };
   const bossEvent = (type) => ({ empSlug: boss.slug, empName: boss.fullName, type, at: "2026-12-01T07:00:00Z", slot: "absence" });
-  for (const types of [[], ["shift_start"], ["shift_start", "break_start"], ["shift_start", "absence_start"], ["shift_start", "shift_stop"]]) {
+  const scenarios = [
+    ...[[], ["shift_start"], ["shift_start", "break_start"], ["shift_start", "absence_start"], ["shift_start", "shift_stop"]]
+      .map((types) => ({ types })),
+    { slot: "lunch", duration: 16 * 60 },
+    { slot: "lunch", duration: 60 * 60 },
+    { slot: "lunch", duration: 60 * 60 + 1, warning: "Обед дольше 60 минут" },
+    { slot: "tech1", duration: 15 * 60 },
+    { slot: "tech1", duration: 15 * 60 + 1, warning: "Пауза больше 15 минут" },
+    { slot: "tech2", duration: 15 * 60 + 1, warning: "Пауза больше 15 минут" },
+  ];
+  for (const { types = [], slot, duration, warning } of scenarios) {
+    const workerEvents = slot ? [
+      { ...chiefEvent, empSlug: worker.slug, empName: worker.fullName },
+      { empSlug: worker.slug, empName: worker.fullName, type: "break_start", slot,
+        at: new Date(now - duration * 1000).toISOString() },
+    ] : [];
     const box = element(), side = element(), status = element();
     const context = {
       D: { employees: [boss, chief, worker], hrRules: { cloud: { url: "https://example.invalid" } },
         schedule: { months: { "2026-12": { shifts: Object.fromEntries([boss, chief, worker].map((e) => [e.fullName,
           { "1": { kind: "shift", time: "09:00–18:00" } }])) } } } },
       window: { OTP_AUTH: { token: () => "test", staffList: async () => [],
-        api: async (_role, path) => path.startsWith("otp_time_events") ? [chiefEvent, ...types.map(bossEvent)] : [] } },
+        api: async (_role, path) => path.startsWith("otp_time_events") ? [chiefEvent, ...types.map(bossEvent), ...workerEvents] : [] } },
       $: (selector) => ({ "#now-board": box, "#home-side": side, "#op-board-status": status }[selector]),
       document: { hidden: false, querySelectorAll: () => [] },
       mskClock: () => new Clock(now + 3 * 3600000), nowSync: () => "", nowSyncSet: () => {},
@@ -118,8 +133,15 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
     assert.doesNotMatch(box.innerHTML, /Яковлев/);
     assert.doesNotMatch(side.innerHTML, /Яковлев/);
     assert.match(box.innerHTML, /Все <b>2<\/b>/);
-    assert.match(box.innerHTML, /Не начали <b>1<\/b>/);
-    assert.match(side.innerHTML, /Не вышли к смене: Сотрудник Т\./);
+    if (slot) {
+      assert.equal(context.window.__nowList.find((row) => row.emp.id === worker.id).st.kind, "pause");
+      const alerts = Array.from(side.innerHTML.matchAll(/(?:Пауза больше 15 минут|Обед дольше 60 минут): Сотрудник Т\./g),
+        ([text]) => text);
+      assert.deepEqual(alerts, warning ? [warning + ": Сотрудник Т."] : [], `${slot}, ${duration} с`);
+    } else {
+      assert.match(box.innerHTML, /Не начали <b>1<\/b>/);
+      assert.match(side.innerHTML, /Не вышли к смене: Сотрудник Т\./);
+    }
   }
 
   /* Личная доска: проверяем все три источника списка сотрудников. */
