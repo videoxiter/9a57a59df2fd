@@ -2974,6 +2974,10 @@ html[data-theme="light"] .sch-sym[data-sym="3"] { color: #c2410c; }
 .sch-line-cell { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 55px; min-height: 34px;
   padding: 4px; border: 0; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
 .sch-line-cell span { padding: 2px 3px; margin-bottom: 2px; background: rgba(34,211,238,.1); border-radius: 3px; white-space: nowrap; }
+.sch-line-cell .sch-role-absence-mark { background: transparent; white-space: normal; font-size: .73rem; }
+.sch-line-cell.sch-role-day-off { color: var(--muted, #a5b4c6); }
+.sch-line-cell.sch-role-absence { background-color: rgba(251, 146, 60, .12); }
+.sch-line-cell.sch-role-absence .sch-role-absence-mark { color: var(--text); font-weight: 600; }
 .sch-line-cell:hover, .sch-line-cell:focus-visible { background: rgba(34,211,238,.18); outline: 2px solid var(--accent, #22d3ee); outline-offset: -2px; }
 .sch-line-summary { min-width: 750px; width: 100%; }
 .sch-line-summary caption { text-align: left; font-size: 1rem; font-weight: 700; padding: 16px 0 8px; }

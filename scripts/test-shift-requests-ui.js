@@ -34,6 +34,9 @@ async function pageFor(role, url, width) {
       const body = request.postDataJSON() || {};
       let response = { ok: true, list: [] };
       if (rpc === "otp_profile_get") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
+      if (rpc === "otp_schedule_get") response = { ok: true, schedule: { status: "draft", version: 18, cell: {
+        [a.id]: { 1: "О", 2: "Б", 3: "В", 4: "2" }, __assignments: { 1: { SV: [a.id] } },
+      } } };
       if (rpc === "otp_poll_my") response = { ok: true, answers: {}, poll: { id: "p-2027-01", month: "2027-01", status: "open" } };
       if (rpc === "otp_poll_save") { januaryPollAnswer = body.p_answers; response = { ok: true }; }
       if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
@@ -198,7 +201,14 @@ async function run(width) {
   assert.deepEqual(januaryPollAnswer.weekend_times, {7: "10:00"});
   const schedule = await pageFor("admin", "1bceb335668c/schedule/index.html", width);
   const grid = schedule.page.locator("#sch-line-calendar");
-  const target = grid.locator("tbody tr").nth(1).locator("button").nth(2);
+  const roleCell = (day) => grid.locator(`[data-slug="${a.id}"][data-day="${day}"]`);
+  await roleCell(1).waitFor();
+  assert.equal(await roleCell(1).locator(".sch-role-absence-mark").textContent(), "О · Отпуск");
+  assert.match(await roleCell(1).textContent(), /SV/);
+  assert.equal(await roleCell(2).locator(".sch-role-absence-mark").textContent(), "Б · Больничный");
+  assert.equal(await roleCell(3).locator(".sch-role-absence-mark").textContent(), "В · Выходной");
+  assert.equal(await roleCell(4).locator(".sch-role-absence-mark").count(), 0);
+  const target = roleCell(1);
   await target.hover();
   const cross = await target.evaluate((button) => {
     const table = button.closest("table");

@@ -1454,6 +1454,10 @@
      (раньше helper был только внутри initStaffPage — раздел падал с ошибкой) */
   const escNow = (s) => String(s == null ? "" : s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
   const SCH_SYMBOLS = ["2", "1", "3", "В", "I", "II", "III", "1!", "2!", "Ср", "Т", "О", "Б", "X", "НВ", "Д", "У", "К"];
+  const SCH_DAY_OFF = new Map([
+    ["В", "Выходной"], ["О", "Отпуск"], ["Б", "Больничный"], ["У", "Учебный отпуск"],
+    ["X", "Отгул за свой счёт"], ["Х", "Отгул за свой счёт"], ["НВ", "Отгул с отработкой"],
+  ]);
   const SCH_KIND = {
     "1": "shift", "2": "shift", "3": "shift", "I": "week", "II": "week", "III": "week", "1!": "week", "2!": "week",
     "В": "off", "О": "vac", "Б": "sick", "У": "study", "X": "dayoff",
@@ -1949,14 +1953,31 @@
       });
       const daily = new Map(days.map((day) => [day.d, assignments(day.d)]));
       const review = lineReview();
-      const rows = emps.map((e) => `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${days.map((day) => {
-        const names = catalog.filter((line) => daily.get(day.d)[line.line].includes(e.slug)).map((line) => line.line);
-        const warnings = review.filter((issue) => issue.day === day.d && issue.slugs.includes(e.slug));
-        return `<td><button type="button" class="sch-line-cell${warnings.length ? " sch-line-review" : ""}"
-          title="${escNow(warnings.map((issue) => issue.text).join("; "))}" data-slug="${escNow(e.slug)}" data-day="${day.d}"
-          aria-label="${escNow(fio(e.slug))}, ${day.d}: ${escNow(names.join(", ") || "роли не назначены")}${warnings.length ? "; требуется пересмотр ролей" : ""}">${names.map((name) =>
-            `<span>${escNow(name)}</span>`).join("") || "—"}</button></td>`;
-      }).join("")}</tr>`).join("");
+      const publishedShifts = D.schedule?.months?.[month]?.shifts || {};
+      const rows = emps.map((e) => {
+        const published = publishedShifts[e.fullName] || publishedShifts[fio(e.slug)] || {};
+        return `<tr><th scope="row" class="sch-name">${escNow(fio(e.slug))}</th>${days.map((day) => {
+          const names = catalog.filter((line) => daily.get(day.d)[line.line].includes(e.slug)).map((line) => line.line);
+          const warnings = review.filter((issue) => issue.day === day.d && issue.slugs.includes(e.slug));
+          const shift = get(e.slug, day.d);
+          const approvedDayoff = published[day.d]?.approvedDayoff;
+          const absenceCode = approvedDayoff ? "В" : SCH_DAY_OFF.has(shift) ? shift
+            : !shift && onVacation(e, day.d) ? "О" : "";
+          const absence = approvedDayoff ? "Подтверждённый отгул" : SCH_DAY_OFF.get(absenceCode);
+          const ordinaryDayOff = absenceCode === "В" && !approvedDayoff;
+          const shortAbsence = approvedDayoff || ["X", "Х", "НВ"].includes(absenceCode) ? "Отгул" : absence;
+          const info = [absence, ...warnings.map((issue) => issue.text)].filter(Boolean);
+          const label = [absence, names.join(", ") || "роли не назначены"].filter(Boolean).join("; ");
+          const roleLabels = names.map((name) => `<span>${escNow(name)}</span>`).join("");
+          const absenceLabel = absence
+            ? `<span class="sch-role-absence-mark" aria-hidden="true">${escNow(absenceCode)} · ${escNow(shortAbsence)}</span>` : "";
+          return `<td><button type="button" class="sch-line-cell${warnings.length ? " sch-line-review" : ""}${absence
+              ? ordinaryDayOff ? " sch-role-day-off" : " sch-role-absence" : ""}"
+            title="${escNow(info.join("; "))}" data-slug="${escNow(e.slug)}" data-day="${day.d}"
+            aria-label="${escNow(fio(e.slug))}, ${day.d}: ${escNow(label)}${warnings.length ? "; требуется пересмотр ролей" : ""}">
+            ${absenceLabel}${roleLabels || (absence ? "" : "—")}</button></td>`;
+        }).join("")}</tr>`;
+      }).join("");
       const host = box.querySelector("#sch-line-calendar");
       host.innerHTML = `<table class="sch-table sch-assignment-table"><thead><tr><th scope="col" class="sch-name">ФИО</th>${head}
         </tr></thead><tbody>${rows}</tbody></table>`;

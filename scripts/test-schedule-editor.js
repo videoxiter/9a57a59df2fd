@@ -271,6 +271,24 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await december.click("sch-save");
   assert.equal(at(december.saved(), "agarov", 8), "2");
   assert.ok(!december.saved().__assignments[8]["С10"].includes("profile-agarov"));
+  const absences = await setup({ currentCell: {
+    "profile-agarov": { 1: "О", 2: "Б", 3: "X", 4: "НВ", 5: "В", 7: "У", 8: "2", 9: "2" },
+    __role_version: 1, __assignments: { 1: { SV: ["profile-agarov"] } },
+  }, imported: { "2026-12": { shifts: { "Сотрудник agarov": { 9: { approvedDayoff: true } } } } },
+  vacations: [{ emp_slug: "profile-agarov", from_day: 10, to_day: 10 }], });
+  const cells = () => absences.select("#sch-line-calendar").html;
+  for (const [day, label] of [[1, "Отпуск"], [2, "Больничный"], [3, "Отгул за свой счёт"],
+    [4, "Отгул с отработкой"], [5, "Выходной"], [7, "Учебный отпуск"], [9, "Подтверждённый отгул"], [10, "Отпуск"]]) {
+    assert.match(cells(), new RegExp(String.raw`data-slug="profile-agarov" data-day="${day}"\s+aria-label="[^"]*${label}`));
+  }
+  assert.match(cells(), /О · Отпуск<\/span><span>SV<\/span>/);
+  assert.match(cells(), /data-slug="profile-agarov" data-day="8"\s+aria-label="[^"]*роли не назначены/);
+  absences.chooseSymbol("В");
+  absences.testCell.listeners.click();
+  assert.match(cells(), /data-slug="profile-agarov" data-day="8"\s+aria-label="[^"]*Выходной/);
+  await absences.click("sch-undo");
+  assert.match(cells(), /data-slug="profile-agarov" data-day="8"\s+aria-label="[^"]*роли не назначены/);
+
   const forced = await setup({
     imported: { "2026-11": { shifts: { "Сотрудник frolov": { 30: { sym: "3" } } } } },
     answers: [answer("zavyalov", { off_dates: [28] })],
