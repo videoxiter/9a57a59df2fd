@@ -1,4 +1,6 @@
 otp-pages:
+  tags:
+    - docker
   image: node:22-bookworm
   script:
     - mkdir -p public
