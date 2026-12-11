@@ -12,7 +12,7 @@
 //   3. для активного перерыва/обеда дольше 15/60 минут — «затянулся»;
 //   4. пишет отправленные факты в otp_time_notices, чтобы не дублировать.
 
-import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+import { claimDiscoEvent, discoTicketText, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
 
 const SB = Deno.env.get("SUPABASE_URL") || "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -237,7 +237,9 @@ Deno.serve(async (req?: Request) => {
       }
       if (!claim) continue;
 
-      const res: any = await send(text, undefined, undefined, isStart ? undefined : threads.get(fio));
+      const threadId = isStart ? undefined : threads.get(fio);
+      const message = await discoTicketText(e, text, threadId);
+      const res: any = await send(message, undefined, undefined, threadId);
       if (res?.ok !== true) {
         if (res?.rejected) await releaseDiscoEvent(sb, claim).catch(() => {});
         errors.push(`${e.type}: ${fio}: ${JSON.stringify(res).slice(0, 160)}`);

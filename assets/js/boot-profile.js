@@ -53,14 +53,14 @@
   function loadProfileJs() {
     if (document.body.dataset.section === "start") {
       var delegate = document.createElement("script");
-      delegate.src = PREFIX + "assets/js/status-delegate.js?v=20261211-delegate";
+      delegate.src = PREFIX + "assets/js/status-delegate.js?v=20261211-poll-ticket";
       delegate.onload = delegate.onerror = loadShiftReminders;
       document.body.appendChild(delegate);
     } else loadShiftReminders();
   }
   function loadShiftReminders() {
     var reminders = document.createElement("script");
-    reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261207-notices";
+    reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261211-poll-ticket";
     reminders.onload = loadProfileWithReminders;
     reminders.onerror = function () { fail("Не удалось загрузить напоминания.", true); };
     document.body.appendChild(reminders);
@@ -71,7 +71,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261210-january-closure";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261211-outbox";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261211-poll-ticket";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261210-roles";

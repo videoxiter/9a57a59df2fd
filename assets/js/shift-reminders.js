@@ -13,10 +13,11 @@
   }).format(new Date(now));
 
   function candidates(data, now = Date.now()) {
-    if (!data.ready || data.day !== moscowDay(now)) return [];
-    const state = data.state;
-    if (state.stopped) return [];
     const list = [];
+    if (data.pollNotice) list.push(data.pollNotice);
+    if (!data.ready || data.day !== moscowDay(now)) return list;
+    const state = data.state;
+    if (state.stopped) return list;
     if (data.work && !state.started) list.push({ key: `${data.day}:start`,
       title: "Начать смену", body: "Отметьте начало смены в приложении или на стартовой странице." });
     const active = state.active;
@@ -44,7 +45,7 @@
     return list;
   }
 
-  function mount({ host, slug, read }) {
+  function mount({ host, slug, read, getPoll, pollUrl }) {
     if (!host) return;
     const supported = "Notification" in root && root.isSecureContext;
     const nav = root.navigator;
@@ -69,7 +70,7 @@
       ${browserSettings}</p>
       <p><b>2.</b> ${systemSettings}</p>
       <p><b>3.</b> Нажмите «Проверить уведомление» и убедитесь, что появился баннер уведомления.</p>
-      <p>Напоминания: начать смену, завершить перерыв на лимите и выйти на перерыв по графику.
+      <p>Уведомления: открытие опроса по графику, начало смены и напоминания о перерывах.
       <b>Оставляйте стартовую страницу открытой.</b> Сон ПК и приостановка вкладки могут задержать уведомление.
       При закрытом браузере используйте запущенное приложение ОТП.</p>`;
     const status = host.querySelector("[data-notice-status]");
@@ -79,6 +80,27 @@
     const memory = new Map();
     const activeNotes = new Map();
     let running = false;
+    let pollNotice = null;
+    let checkingPoll = false;
+    const readState = () => ({ ...read(), pollNotice });
+    const checkPoll = async () => {
+      if (!getPoll || checkingPoll) return;
+      checkingPoll = true;
+      try {
+        const res = await getPoll();
+        if (!res?.ok) return;
+        const poll = res.poll;
+        const answered = Object.keys(res.answers || {}).length > 0;
+        const [year, month] = (poll?.month || "").split("-").map(Number);
+        if (!poll || answered || !year || !month || (poll.due_at && Date.parse(poll.due_at) <= Date.now())) {
+          pollNotice = null;
+          return;
+        }
+        const label = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" }).format(new Date(year, month - 1));
+        pollNotice = { key: `poll:${poll.id}:${poll.params?.notice_revision || "open"}`,
+          title: "ОТП: открыт опрос по графику", body: `Заполните пожелания на ${label}.`, url: pollUrl };
+      } finally { checkingPoll = false; }
+    };
     const permission = () => supported ? root.Notification.permission : "unsupported";
     const renderPermission = () => {
       const value = permission();
@@ -101,14 +123,19 @@
       if (item.key) {
         activeNotes.set(item.key, note);
       }
-      note.onclick = () => { root.focus(); host.scrollIntoView({ block: "center" }); note.close(); };
+      note.onclick = () => {
+        root.focus();
+        if (item.url) root.location.assign(item.url);
+        else host.scrollIntoView({ block: "center" });
+        note.close();
+      };
       note.onerror = () => { status.textContent = "Браузер не смог показать уведомление. Проверьте настройки системы по шагу 2."; };
       return note;
     };
     const tick = async () => {
       renderPermission();
-      const current = read();
-      if (current.ready) {
+      const current = readState();
+      if (current.ready || pollNotice) {
         const valid = new Set(candidates(current).map((item) => item.key));
         for (const [key, note] of activeNotes) {
           if (!valid.has(key)) { note.close(); activeNotes.delete(key); }
@@ -117,12 +144,12 @@
       if (permission() !== "granted" || running) return;
       running = true;
       try {
-        for (const item of candidates(read())) {
+        for (const item of candidates(readState())) {
           const key = "otp-notice:" + slug + ":" + item.key;
           const stamp = String(item.repeat ?? "once");
           const deliver = () => {
             // Перечитать состояние после ожидания блокировки другой вкладки.
-            if (!candidates(read()).some((current) => current.key === item.key && current.repeat === item.repeat)) return;
+            if (!candidates(readState()).some((current) => current.key === item.key && current.repeat === item.repeat)) return;
             let saved = memory.get(key);
             try { saved = root.localStorage.getItem(key) ?? saved; } catch (_) { /* закрыто политикой браузера */ }
             if (saved === stamp) return;
@@ -153,7 +180,12 @@
     const timer = root.setInterval(tick, 1000);
     root.addEventListener("focus", tick);
     root.document.addEventListener("visibilitychange", tick);
-    root.addEventListener("beforeunload", () => root.clearInterval(timer), { once: true });
+    const pollTimer = getPoll ? root.setInterval(() => { checkPoll().catch(() => {}); }, 60000) : null;
+    root.addEventListener("beforeunload", () => {
+      root.clearInterval(timer);
+      if (pollTimer !== null) root.clearInterval(pollTimer);
+    }, { once: true });
+    checkPoll().catch(() => {});
     tick();
   }
   // Старый загрузчик использует прежнее имя проверки доступности действий.

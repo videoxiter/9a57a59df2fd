@@ -25,6 +25,7 @@ def build(reason, minutes_absent=60):
 def main():
     a = t.compute_state(build("Без заявки"))
     b = t.compute_state(build("Покурить"))
+    ticket = t.compute_state(build("По заявке — HELP-123456"))
     print("«Без заявки» →", a["sec"], "с | статус:", a["label"])
     print("«Покурить»  →", b["sec"], "с | статус:", b["label"])
     bad = 0
@@ -37,9 +38,12 @@ def main():
     if a["label"] != "Временное отсутствие":
         print("ОШИБКА: статус не отображается")
         bad += 1
+    if ticket["sec"] < 7000 or ticket["label"] != "Временное отсутствие":
+        print("ОШИБКА: работа по заявке должна учитывать время")
+        bad += 1
     if bad:
         return 1
-    print("ok: «Без заявки» — время идёт, с причиной — пауза")
+    print("ok: «Без заявки» и «По заявке» — время идёт; личная пауза останавливает время")
     return 0
 
 

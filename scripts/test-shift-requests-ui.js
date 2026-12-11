@@ -31,6 +31,14 @@ async function pageFor(role, url, width, fixedTime) {
   const account = operators[role] || (role === "author" ? a : b);
   const tokenSlug = role === "admin" ? "admin" : account.slug;
   await context.addInitScript((slug) => localStorage.setItem("otp_sess_" + slug, "qa-local"), tokenSlug);
+  await context.addInitScript(() => {
+    window.qaNotifications = [];
+    window.Notification = class {
+      static permission = "granted";
+      constructor(title, options) { window.qaNotifications.push({ title, body: options.body }); }
+      close() {}
+    };
+  });
   const errors = [];
   await context.route("**/*", async (route) => {
     const request = route.request();
@@ -57,7 +65,7 @@ async function pageFor(role, url, width, fixedTime) {
       if (rpc === "otp_schedule_get") response = { ok: true, schedule: { status: "draft", version: 18, cell: {
         [a.id]: { 1: "О", 2: "Б", 3: "В", 4: "2" }, __assignments: { 1: { SV: [a.id] } },
       } } };
-      if (rpc === "otp_poll_my") response = { ok: true, answers: {}, poll: { id: "p-2027-01", month: "2027-01", status: "open" } };
+      if (rpc === "otp_poll_my") response = { ok: true, answers: {}, poll: { id: "p-2027-01", month: "2027-01", status: "open", params: { notice_revision: "qa-open" } } };
       if (rpc === "otp_poll_save") { januaryPollAnswer = body.p_answers; response = { ok: true }; }
       if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
       if (rpc === "otp_shift_options") response = { ok: true, actor: account.id, admin: false, employees: [
@@ -118,6 +126,7 @@ async function runDelegation() {
     try {
       if (role === "author") {
         await page.locator("#st-actions [data-act=start]").waitFor();
+        await page.waitForFunction(() => window.qaNotifications.some((n) => n.title === "ОТП: открыт опрос по графику"));
         assert.equal(await page.locator("[data-status-for]").count(), 0);
         continue;
       }
@@ -136,8 +145,11 @@ async function runDelegation() {
       }
       if (role === "bolgov") {
         await dialog.getByLabel("Действие").selectOption("absence_start");
-        await dialog.getByLabel("Причина").selectOption("Собрание/созвон");
-        await dialog.getByLabel("Пояснение").fill("Планёрка");
+        await dialog.getByLabel("Причина").selectOption("По заявке");
+        const ticket = dialog.getByLabel("Номер заявки");
+        assert.equal(await ticket.evaluate((field) => field.checkValidity()), false);
+        await ticket.fill("HELP-123456");
+        assert.equal(await ticket.evaluate((field) => field.checkValidity()), true);
       }
       const bounds = await dialog.boundingBox();
       const viewport = page.viewportSize();
@@ -151,7 +163,7 @@ async function runDelegation() {
       assert.equal(delegated.target, a.id);
       assert.equal(delegated.revision, "qa-rev");
       assert.equal(delegated.action, role === "bolgov" ? "absence_start" : "shift_start");
-      if (role === "bolgov") assert.equal(delegated.reason, "Собрание/созвон — Планёрка");
+      if (role === "bolgov") assert.equal(delegated.reason, "По заявке — HELP-123456");
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   }

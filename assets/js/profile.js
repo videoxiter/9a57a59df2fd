@@ -2017,10 +2017,17 @@ function robotMenuHtml() {
     { slot: "lunch", label: "Обед", short: "Обед", icon: "ph-fork-knife", min: 60, kind: "lunch", over: "lunch_over" },
     { slot: "tech2", label: "Технологический перерыв №2", short: "Тех.перерыв 2", icon: "ph-coffee", min: 15, kind: "break2", over: "break_over" },
   ];
+  const ST_TICKET = "По заявке";
+  const ST_TICKET_NUMBER = /^(?:[A-Za-z][A-Za-z0-9_]*-)?[0-9]+$/;
+  const stReasonLabel = (reason) => reason === ST_TICKET ? "Номер заявки" :
+    reason === ST_MEETING ? ST_MEETING_DETAILS : "Опиши причину (необязательно)";
+  const stReasonHint = (reason) => reason === ST_TICKET ? "Например, HELP-123456" :
+    reason === ST_MEETING ? "Например, планёрка отдела" : "Короткое пояснение";
   const ST_MEETING = "Собрание/созвон";
   const ST_MEETING_DETAILS = "Название собрания или с кем";
   const ST_ABSENCE = [
     "Без заявки",
+    ST_TICKET,
     ST_MEETING,
     "Передохнуть на пару минут",
     "Зарядка для глаз",
@@ -2243,7 +2250,7 @@ function robotMenuHtml() {
       return null;
     });
   }
-  const stWorkingAbsence = (reason) => ["Без заявки", ST_MEETING].some((kind) => String(reason || "").trim().startsWith(kind));
+  const stWorkingAbsence = (reason) => ["Без заявки", "По заявке — ", ST_MEETING].some((kind) => String(reason || "").trim().startsWith(kind));
   function stCalc(events, nowMs, windows) {
     const wins = windows || [];
     const overlap = (a, b) => wins.reduce((s, w) => s + Math.max(0, Math.min(b, w.to) - Math.max(a, w.from)), 0);
@@ -2774,8 +2781,8 @@ function robotMenuHtml() {
         buttons.push(`<div class="st-absence">
           <label><span>Причина отсутствия</span>
             <select id="st-reason">${ST_ABSENCE.map((r) => `<option${r === absenceReason ? " selected" : ""}>${escHtml(r)}</option>`).join("")}</select></label>
-          <label class="st-custom" id="st-custom-wrap"><span>${absenceReason === ST_MEETING ? ST_MEETING_DETAILS : "Опиши причину (необязательно)"}</span>
-            <input id="st-custom" type="text" maxlength="120" placeholder="${absenceReason === ST_MEETING ? "Например, планёрка отдела" : "Короткое пояснение"}" value="${escHtml(customReason)}"></label>
+          <label class="st-custom" id="st-custom-wrap"><span>${stReasonLabel(absenceReason)}</span>
+            <input id="st-custom" type="text" maxlength="120" placeholder="${stReasonHint(absenceReason)}" value="${escHtml(customReason)}"></label>
           <div class="st-absence-a">
             <button class="btn btn-primary" data-act="absence-ok"><i class="ph-bold ph-check"></i> Отметить</button>
             <button class="btn btn-ghost" data-act="absence-cancel">Отмена</button>
@@ -2930,6 +2937,11 @@ function robotMenuHtml() {
         const custom = document.getElementById("st-custom");
         const baseReason = sel ? sel.value : "Без заявки";
         const note = custom ? custom.value.trim() : "";
+        if (baseReason === ST_TICKET && !ST_TICKET_NUMBER.test(note)) {
+          custom.setCustomValidity("Введите номер заявки, например HELP-123456.");
+          custom.reportValidity();
+          return;
+        }
         extra = { reason: baseReason === "Иное" && note ? note : (note ? `${baseReason} — ${note}` : baseReason) };
         absenceOpen = false;
       }
@@ -2944,20 +2956,26 @@ function robotMenuHtml() {
     box.addEventListener("change", (e) => {
       if (e.target.id === "st-reason") {
         absenceReason = e.target.value;
-        const meeting = absenceReason === ST_MEETING;
-        box.querySelector("#st-custom-wrap span").textContent = meeting ? ST_MEETING_DETAILS : "Опиши причину (необязательно)";
-        box.querySelector("#st-custom").placeholder = meeting ? "Например, планёрка отдела" : "Короткое пояснение";
+        box.querySelector("#st-custom-wrap span").textContent = stReasonLabel(absenceReason);
+        const field = box.querySelector("#st-custom");
+        field.placeholder = stReasonHint(absenceReason);
+        field.setCustomValidity("");
       }
       if (e.target.id === "st-custom") customReason = e.target.value;
     });
-    box.addEventListener("input", (e) => { if (e.target.id === "st-custom") customReason = e.target.value; });
+    box.addEventListener("input", (e) => {
+      if (e.target.id !== "st-custom") return;
+      customReason = e.target.value;
+      e.target.setCustomValidity("");
+    });
 
     render();
     events = events || [];
     renderStOutbox();
     if (emp.canManage) initStartSync();   // главный специалист: синхронизация графика
     loadLeaveWins().then((w) => { leaveWins = w; render(); }).catch(() => {});
-    window.OTP_SHIFT_REMINDERS?.mount({ host: document.getElementById("st-notifications"), slug: ME_SLUG,
+    window.OTP_SHIFT_REMINDERS?.mount({ host: document.getElementById("st-notifications"), slug: ME_SLUG, pollUrl: "../poll/",
+      getPoll: () => window.OTP_AUTH.pollMy(String(emp.id)),
       read: () => ({ day: today, work: isWorkDay, shift: shiftInfo && shiftInfo.sh,
         ready: remindersReady, state: stCalc(events, Date.now(), winsNow()),
         onLeave: winsNow().some((w) => Date.now() >= w.from && Date.now() < w.to) }) });

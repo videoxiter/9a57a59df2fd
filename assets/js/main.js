@@ -820,7 +820,7 @@
           /* «Временное отсутствие: Без заявки…» — статус фиксируем, но рабочее
              время НЕ останавливаем. Сравнение по началу строки: после «Без заявки»
              часто идёт пояснение («— работа по ЦО»), строгое равенство не срабатывало. */
-          const noStop = e.type === "absence_start" && ["Без заявки", "Собрание/созвон"].some((kind) => String(e.reason || "").trim().startsWith(kind));
+          const noStop = e.type === "absence_start" && ["Без заявки", "По заявке — ", "Собрание/созвон"].some((kind) => String(e.reason || "").trim().startsWith(kind));
           if (running) acc += t - last;
           if (noStop) { running = true; last = t; active = null; note = e.reason || ""; }
           else { running = false; active = e; note = ""; }

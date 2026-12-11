@@ -251,7 +251,7 @@ def main():
                     .replace("__CALENDAR_V__", "20261130-legend" if key in ("start", "graph") else "20261130")
                     .replace("__STATUS_QUERY__", "&status=20261211" if key == "start" else "")
                     .replace("__DELEGATE_QUERY__", "&delegate=20261211-center" if key == "start" else "")
-                    .replace("__OUTBOX_QUERY__", "&outbox=20261211" if key == "start" else "")
+                    .replace("__OUTBOX_QUERY__", "&outbox=20261211&poll=20261211" if key == "start" else "")
                     .replace("__ID__", e["id"])
                     .replace("__SECTION__", key)
                     .replace("__SECNAV__", secnav_html(rel, key, secs))

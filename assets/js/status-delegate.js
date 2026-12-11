@@ -7,7 +7,7 @@
     "break_start:tech2": "Начать техперерыв №2", absence_start: "Отметить временное отсутствие",
     absence_end: "Завершить временное отсутствие", leave_end: "Завершить увольнительную",
   };
-  const reasonOptions = ["Без заявки", "Собрание/созвон", "Передохнуть на пару минут", "Зарядка для глаз",
+  const reasonOptions = ["Без заявки", "По заявке", "Собрание/созвон", "Передохнуть на пару минут", "Зарядка для глаз",
     "Покурить", "Физ. потребность (туалет, попить, принять лекарство)", "Иное"];
   const esc = (value) => String(value).replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -30,7 +30,7 @@
         <label data-action-wrap hidden>Действие <select name="action"></select></label>
         <div data-reason hidden>
           <label>Причина <select name="reason">${reasonOptions.map((item) => `<option>${esc(item)}</option>`).join("")}</select></label>
-          <label>Пояснение <input name="note" maxlength="120"></label>
+          <label><span data-note-label>Пояснение</span> <input name="note" maxlength="120"></label>
         </div>
         <p role="status" data-feedback>Загружаю текущий статус…</p>
         <div class="otp-status-actions">
@@ -46,7 +46,16 @@
       const feedback = form.querySelector("[data-feedback]");
       const reason = form.querySelector("[data-reason]");
       let revision = "";
-      const syncReason = () => { reason.hidden = picker.value !== "absence_start"; };
+      const syncReason = () => {
+        reason.hidden = picker.value !== "absence_start";
+        const ticket = !reason.hidden && form.elements.reason.value === "По заявке";
+        reason.querySelector("[data-note-label]").textContent = ticket ? "Номер заявки" : "Пояснение";
+        const note = form.elements.note;
+        note.required = ticket;
+        note.pattern = ticket ? "(?:[A-Za-z][A-Za-z0-9_]*-)?[0-9]+" : ".*";
+        note.placeholder = ticket ? "Например, HELP-123456" : "";
+      };
+      form.elements.reason.addEventListener("change", syncReason);
       picker.addEventListener("change", syncReason);
       close.addEventListener("click", () => dialog.close());
       dialog.addEventListener("cancel", (e) => { if (close.disabled) e.preventDefault(); });

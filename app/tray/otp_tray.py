@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.1.2"
+VERSION = "3.2.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -99,9 +99,11 @@ def tray_icon_class(on_double_click=None):
 
 
 # причины временного отсутствия — те же, что на сайте
+ABSENCE_TICKET = "По заявке"
 ABSENCE_MEETING = "Собрание/созвон"
 ABSENCE_REASONS = [
     "Без заявки",
+    ABSENCE_TICKET,
     ABSENCE_MEETING,
     "Передохнуть на пару минут",
     "Зарядка для глаз",
@@ -663,7 +665,7 @@ def parse_at(s: str) -> float:
 
 def is_no_stop_absence(reason) -> bool:
     """Статус отмечаем, а созвон и отсутствие без заявки входят в рабочее время."""
-    return str(reason or "").strip().lower().startswith(("без заявки", ABSENCE_MEETING.lower()))
+    return str(reason or "").strip().lower().startswith(("без заявки", "по заявке — ", ABSENCE_MEETING.lower()))
 
 
 def compute_state(events: list) -> dict:
@@ -1487,6 +1489,7 @@ class App:
     def absence_dialog(self):
         """Спрашивает причину временного отсутствия (как на сайте)."""
         import tkinter as tk
+        from tkinter import messagebox
         res = {"value": None}
         root = tk.Tk()
         root.title("ОТП — временное отсутствие")
@@ -1510,7 +1513,9 @@ class App:
         meeting_details.pack(fill="x", padx=18)
 
         def update_meeting_field(*_):
-            meeting_details.configure(state="normal" if var.get() == ABSENCE_MEETING else "disabled")
+            value = var.get()
+            meeting_label.configure(text="Номер заявки" if value == ABSENCE_TICKET else "Название собрания или с кем")
+            meeting_details.configure(state="normal" if value in (ABSENCE_MEETING, ABSENCE_TICKET) else "disabled")
 
         var.trace_add("write", update_meeting_field)
         update_meeting_field()
@@ -1519,7 +1524,11 @@ class App:
             value = var.get()
             if value == "__other__":
                 value = other.get().strip() or "Иное"
-            note = meeting_details.get().strip()[:120] if value == ABSENCE_MEETING else ""
+            note = meeting_details.get().strip()[:120] if value in (ABSENCE_MEETING, ABSENCE_TICKET) else ""
+            if value == ABSENCE_TICKET and not re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9_]*-)?[0-9]+", note):
+                messagebox.showwarning("ОТП", "Введите номер заявки, например HELP-123456.", parent=root)
+                meeting_details.focus_set()
+                return
             res["value"] = f"{value} — {note}" if note else value
             try:
                 self.cfg["absenceReason"] = value
@@ -2577,7 +2586,6 @@ class App:
         while self._alive:
             try:
                 self.check_content(silent=first)
-                self.check_poll()
                 first = False
             except Exception as e:
                 log("новые данные: ошибка %r" % (e,))
@@ -2593,7 +2601,7 @@ class App:
                 self.check_poll()
             except Exception as e:
                 log("опрос: ошибка %r" % (e,))
-            for _ in range(10 * 60):
+            for _ in range(60):
                 if not self._alive:
                     return
                 time.sleep(1)
@@ -2651,57 +2659,43 @@ class App:
                 pass
         return changed
 
-    def check_poll(self, silent=False):
-        """Опрос по графику: сообщаем, что он открыт и что ответа ещё нет."""
+    def check_poll(self):
+        """Объявляем каждое открытие опроса и повторяем показ при сбое трея."""
+        if self.is_manager() or not self.api.token:
+            return None
         try:
             res = self.api.poll_my()
-        except Exception as e:
-            log("опрос: проверить не удалось %r" % (e,))
+        except Exception as error:
+            log("опрос: проверить не удалось %r" % (error,))
             return None
-        if not (res and res.get("ok") and res.get("poll")):
+        if not (res and res.get("ok")):
+            return None
+        poll = res.get("poll")
+        due = (poll or {}).get("due_at")
+        expired = due and datetime.fromisoformat(due) <= datetime.now(TZ)
+        if not poll or res.get("answers") or expired:
             if self.cfg.get("pollOpen"):
                 self.cfg["pollOpen"] = None
-                try:
-                    save_config(self.cfg)
-                except Exception:
-                    pass
+                save_config(self.cfg)
             return None
-        poll = res["poll"]
-        ans = res.get("answers")
-        answered = bool(ans and isinstance(ans, dict) and ans)
-        published = str(self.api.slug) + "|" + str(poll.get("month")) in (self.cfg.get("published_notified") or [])
-        if answered or poll.get("status", "open") != "open" or published:
-            if self.cfg.get("pollOpen"):
-                self.cfg["pollOpen"] = None
-                try:
-                    save_config(self.cfg)
-                except Exception:
-                    pass
+
+        month = str(poll.get("month") or "")
+        revision = (poll.get("params") or {}).get("notice_revision") or "open"
+        key = f"{self.api.slug}|{poll['id']}|{revision}|{datetime.now(TZ).date().isoformat()}"
+        self.cfg["pollOpen"] = {"month": month, "due": due or ""}
+        text = f"Открыт опрос по графику на {month}. Заполните пожелания в разделе «Опрос»."
+        if self.cfg.get("poll_feed_key") != key:
+            self.cfg["poll_feed_key"] = key
+            self.push_feed(text)
+        if self.cfg.get("poll_notified") == key or not self.icon or not self.icon.visible:
             return None
-        key = "%s|%s" % (poll.get("id"), datetime.now(TZ).date().isoformat())
-        if self.cfg.get("poll_notified") == key:
+        try:
+            self.icon.notify(text, "ОТП: пожелания по графику")
+        except Exception as error:
+            log("опрос: уведомление отложено %r" % (error,))
             return None
         self.cfg["poll_notified"] = key
-        self.cfg["pollOpen"] = {"month": str(poll.get("month") or ""),
-                                "due": poll.get("due_at") or ""}
-        try:
-            save_config(self.cfg)
-        except Exception:
-            pass
-        month = str(poll.get("month") or "")
-        try:
-            name = datetime.strptime(month + "-01", "%Y-%m-%d").strftime("%m.%Y")
-        except Exception:
-            name = month
-        text = ("Открыт опрос по графику на %s — пожелания ещё не отправлены. "
-                "Заполните на «Стартовой» в разделе графика." % name)
-        log("опрос: " + text)
-        self.push_feed("Опрос по графику на " + name + " — пожелания ещё не отправлены")
-        try:
-            if self.icon:
-                self.icon.notify(text, "ОТП: пожелания по графику")
-        except Exception:
-            pass
+        save_config(self.cfg)
         return poll
 
     def check_content_manual(self):

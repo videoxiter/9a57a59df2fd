@@ -6,7 +6,7 @@
 // Вызов: POST /functions/v1/notify  {"event": {"id","type","slot","reason","empName","empSlug","day","at"}}
 // Совместимость: {"kind":"shift_start","fio":"Иванов Иван"} — тоже работает.
 
-import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+import { claimDiscoEvent, discoTicketText, forwardStatus, jiraTicketKey, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
 
 const SB = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -92,20 +92,21 @@ Deno.serve(async (req: Request) => {
 
   // Старые отметки учитываются для событий, отправленных до выпуска.
   const evId = ev && ev.id ? String(ev.id) : "";
-  if (statusWebhookEnabled && evId) {
-    // Используем только событие, записанное в базе.
-    const saved = await sb(`otp_time_events?select=id,day,at,type,slot,reason,empName,empSlug&id=eq.${encodeURIComponent(evId)}&limit=1`)
-      .then(rows => Array.isArray(rows) ? rows[0] : null).catch(() => null);
-    if (saved?.id === evId) {
-      let savedFio = String(saved.empName || "").trim();
-      if ((!savedFio || savedFio === saved.empSlug) && saved.empSlug) {
-        const enc = encodeURIComponent(saved.empSlug);
-        const staff = await sb(`otp_staff?select=fio&or=(slug.eq.${enc},page_hash.eq.${enc})`).catch(() => []);
-        savedFio = String(staff?.[0]?.fio || "").trim();
-      }
-      if (await forwardStatus(sb, saved, statusText(saved, savedFio || "Сотрудник")) === "failed") {
-        console.warn("n8n: отправку статуса повторит cron");
-      }
+  const ticket = jiraTicketKey({ type, reason });
+  const saved = evId && (statusWebhookEnabled || ticket)
+    ? await sb(`otp_time_events?select=id,day,at,type,slot,reason,empName,empSlug&id=eq.${encodeURIComponent(evId)}&limit=1`)
+      .then(rows => Array.isArray(rows) ? rows[0] : null).catch(() => null)
+    : null;
+  let savedFio = "";
+  if (saved?.id === evId) {
+    savedFio = String(saved.empName || "").trim();
+    if ((!savedFio || savedFio === saved.empSlug) && saved.empSlug) {
+      const enc = encodeURIComponent(saved.empSlug);
+      const staff = await sb(`otp_staff?select=fio&or=(slug.eq.${enc},page_hash.eq.${enc})`).catch(() => []);
+      savedFio = String(staff?.[0]?.fio || "").trim();
+    }
+    if (statusWebhookEnabled && await forwardStatus(sb, saved, statusText(saved, savedFio || "Сотрудник")) === "failed") {
+      console.warn("n8n: отправку статуса повторит cron");
     }
   }
   const key = evId ? `${day}:ev:${evId}:${type}:${fio}` : `${day}:${type}:${fio}:${Date.now()}`;
@@ -161,7 +162,11 @@ Deno.serve(async (req: Request) => {
 
   let res: any;
   try {
-    res = await send(text, type === "shift_start" ? undefined : threadId || undefined);
+    const message = saved?.id === evId && saved.day === day && saved.empSlug === empSlug
+      && savedFio === fio && ticket && ticket === jiraTicketKey(saved)
+      ? await discoTicketText(saved, text, threadId)
+      : text;
+    res = await send(message, type === "shift_start" ? undefined : threadId || undefined);
   } catch {
     return json({ ok: false, error: "delivery uncertain" }, 502);
   }
