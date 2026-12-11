@@ -207,7 +207,7 @@ class ShiftRequestNoticesTest(unittest.TestCase):
         sleep.assert_called_once_with(20)
         app.refresh.assert_called_once()
 
-    def test_schedule_poll_waits_ten_minutes_between_checks(self):
+    def test_schedule_poll_waits_one_minute_between_checks(self):
         app = self.app()
         app._alive = True
         app.check_poll = Mock()
@@ -215,13 +215,13 @@ class ShiftRequestNoticesTest(unittest.TestCase):
 
         def wait(seconds):
             sleeps.append(seconds)
-            if len(sleeps) == 600:
+            if len(sleeps) == 60:
                 app._alive = False
 
         with patch.object(otp_tray.time, "sleep", side_effect=wait):
             app.poll_loop()
         app.check_poll.assert_called_once()
-        self.assertEqual(sleeps, [1] * 600)
+        self.assertEqual(sleeps, [1] * 60)
 
 
 if __name__ == "__main__":
