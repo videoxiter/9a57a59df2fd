@@ -45,7 +45,7 @@ export async function discoTicketText(event: StatusEvent, text: string, threadId
       return text;
     }
     const issue = await response.json();
-    if (issue.key !== key || issue.fields?.security !== null || typeof issue.fields?.summary !== "string") return text;
+    if (issue.key !== key || issue.fields?.security != null || typeof issue.fields?.summary !== "string") return text;
     const summary = issue.fields.summary.replace(/[\s\u0000-\u001f]+/g, " ").trim();
     return summary ? `${text} · ${summary.length > 140 ? summary.slice(0, 139) + "…" : summary}` : text;
   } catch {

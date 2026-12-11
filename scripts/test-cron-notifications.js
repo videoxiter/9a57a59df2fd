@@ -100,7 +100,7 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
 }
 (async () => {
   for (const functionName of ["notify", "cron"]) {
-    for (const [security, initialThreads, enriched] of [[null, undefined, true], [{ id: "restricted" }, undefined, false], [null, [], false]]) {
+    for (const [security, initialThreads, enriched] of [[null, undefined, true], [undefined, undefined, true], [{ id: "restricted" }, undefined, false], [null, [], false]]) {
       const fx = fixture({ functionName, delivered: false, initialThreads,
         ticketReason: "По заявке — 123456", jiraIssue: { key: "HELP-123456", fields: { summary: "Настроить печать", security } } });
       if (functionName === "notify") await fx.notify(fx.events[0]);
