@@ -898,13 +898,10 @@
       })
       .sort((a, b) => order[a.st.kind] - order[b.st.kind] || String(a.emp.fullName).localeCompare(String(b.emp.fullName), "ru"));
     // кто сейчас отсутствует (последнее событие — начало отсутствия)
-    const absNow = [];
-    const monitoredKeys = new Set(list.flatMap(({ emp }) => [emp.id, emp.slug, emp.fullName].filter(Boolean)));
-    for (const [emp, evs] of byEmp.entries()) {
-      if (!monitoredKeys.has(emp)) continue;
-      const last = evs[evs.length - 1];
-      if (last && last.type === "absence_start") absNow.push({ emp, slug: last.empSlug, reason: last.reason || "", at: last.at });
-    }
+    const absNow = list.filter(({ emp }) => {
+      const keys = [emp.id, emp.slug, emp.fullName].filter(Boolean);
+      return rows.findLast((event) => keys.includes(event.empSlug || event.empName))?.type === "absence_start";
+    }).map(({ emp }) => emp.fullName);
     // действующие увольнительные (approved leave, внутри интервала)
     let leaveNow = [];
     try {
@@ -1089,7 +1086,7 @@
       || '<p class="muted op-empty">Пока нет.</p>';
     const attn = [];
     if (att && att.late && att.late.length) attn.push({ icon: "ph-alarm", cls: "late", text: `Не вышли к смене: ${att.late.map((l) => short(l.emp.fullName)).join(", ")}` });
-    if (att && att.absNow && att.absNow.length) attn.push({ icon: "ph-walking", cls: "abs", text: `Отсутствуют: ${att.absNow.map((a) => short(a.emp)).join(", ")}` });
+    if (att && att.absNow && att.absNow.length) attn.push({ icon: "ph-walking", cls: "abs", text: `Отсутствуют: ${att.absNow.map(short).join(", ")}` });
     const longPause = ((att && att.list) || []).filter((x) => x.st.kind === "pause" && x.st.slot !== "lunch" && x.st.pauseSec > 15 * 60);
     if (longPause.length) attn.push({ icon: "ph-pause", cls: "pause", text: `Пауза больше 15 минут: ${longPause.map((x) => short(x.emp.fullName)).join(", ")}` });
     const longLunch = ((att && att.list) || []).filter((x) => x.st.kind === "pause" && x.st.slot === "lunch" && x.st.pauseSec > 60 * 60);

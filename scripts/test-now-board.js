@@ -101,6 +101,8 @@ vm.runInContext(extract("  const stSessionSlug =", "  const renderStOutbox =")
   const scenarios = [
     ...[[], ["shift_start"], ["shift_start", "break_start"], ["shift_start", "absence_start"], ["shift_start", "shift_stop"]]
       .map((types) => ({ types })),
+    { absence: "active" },
+    { absence: "returned" },
     { slot: "lunch", duration: 16 * 60 },
     { slot: "lunch", duration: 60 * 60 },
     { slot: "lunch", duration: 60 * 60 + 1, warning: "Обед дольше 60 минут" },
@@ -108,11 +110,14 @@ vm.runInContext(extract("  const stSessionSlug =", "  const renderStOutbox =")
     { slot: "tech1", duration: 15 * 60 + 1, warning: "Пауза больше 15 минут" },
     { slot: "tech2", duration: 15 * 60 + 1, warning: "Пауза больше 15 минут" },
   ];
-  for (const { types = [], slot, duration, warning } of scenarios) {
+  for (const { types = [], slot, duration, warning, absence } of scenarios) {
     const workerEvents = slot ? [
       { ...chiefEvent, empSlug: worker.slug, empName: worker.fullName },
       { empSlug: worker.slug, empName: worker.fullName, type: "break_start", slot,
         at: new Date(now - duration * 1000).toISOString() },
+    ] : absence ? [
+      { empSlug: worker.slug, type: "absence_start", slot: "absence", at: "2026-12-01T08:00:00Z" },
+      ...(absence === "returned" ? [{ empSlug: worker.id, type: "absence_end", slot: "absence", at: "2026-12-01T09:00:00Z" }] : []),
     ] : [];
     const box = element(), side = element(), status = element();
     const context = {
@@ -141,7 +146,12 @@ vm.runInContext(extract("  const stSessionSlug =", "  const renderStOutbox =")
     assert.match(box.innerHTML, /op-shift-start[^>]*>08:58\s+<small>План 09:00<\/small>/);
     assert.match(box.innerHTML, /op-since">10:20<\/span>/);
     assert.match(box.innerHTML, /ПК приложения сегодня: QA-PC/);
-    if (slot) {
+    if (absence === "active") {
+      assert.match(side.innerHTML, /Отсутствуют: Сотрудник Т\./);
+      assert.doesNotMatch(side.innerHTML, /Отсутствуют: worker-page/);
+    } else if (absence === "returned") {
+      assert.doesNotMatch(side.innerHTML, /Отсутствуют:/);
+    } else if (slot) {
       assert.equal(context.window.__nowList.find((row) => row.emp.id === worker.id).st.kind, "pause");
       const alerts = Array.from(side.innerHTML.matchAll(/(?:Пауза больше 15 минут|Обед дольше 60 минут): Сотрудник Т\./g),
         ([text]) => text);
