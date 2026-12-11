@@ -1,0 +1,12 @@
+otp-pages:
+  image: node:22-bookworm
+  script:
+    - mkdir -p public
+    - git archive --format=tar --output=otp-pages.tar HEAD index.html 404.html 1bceb335668c team status assets downloads
+    - tar -xf otp-pages.tar -C public
+    - test -s public/index.html
+    - test -s public/assets/js/cloud-config.js
+  pages:
+    publish: public
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
