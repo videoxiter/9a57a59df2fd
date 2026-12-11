@@ -11,4 +11,30 @@ otp-pages:
   pages:
     publish: public
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"'
+
+otp-jira-topic:
+  tags:
+    - docker
+  image: python:3.13-slim-bookworm
+  environment:
+    name: otp-jira-runtime
+    action: access
+  resource_group: otp-jira-topic
+  timeout: 3 minutes
+  script:
+    - python scripts/publish_jira_topics.py
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $OTP_JIRA_SCHEDULE == "1"'
+
+otp-jira-check:
+  tags:
+    - docker
+  image: python:3.13-slim-bookworm
+  environment:
+    name: otp-jira-runtime
+    action: access
+  script:
+    - python scripts/publish_jira_topics.py --check-connections HELP-394909
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $OTP_JIRA_PROBE == "1"'

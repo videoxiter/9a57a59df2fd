@@ -13,7 +13,7 @@ from sync_schedule import cloud, sb
 
 JIRA = "https://jira.centrofinans.ru"
 DISCO = "https://botapi.messenger.yandex.net/bot/v1/messages/sendText/"
-ENV_NAMES = {"JIRA_LOGIN", "JIRA_PASSWORD", "YANDEX_BOT_TOKEN_DISCO", "DISCO_CHAT_ID"}
+ENV_NAMES = {"JIRA_LOGIN", "JIRA_PASSWORD", "OTP_JIRA_BASIC", "YANDEX_BOT_TOKEN_DISCO", "DISCO_CHAT_ID"}
 TICKET = re.compile(r"(?:[A-Z][A-Z0-9_]*-)?[0-9]+", re.IGNORECASE | re.ASCII)
 
 
@@ -26,6 +26,8 @@ OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def local_settings():
+    if os.environ.get("OTP_JIRA_AGENT_KEY"):
+        return {key: os.environ.get(key) for key in ENV_NAMES}
     home = os.environ.get("HERMES_HOME")
     path = Path(home) / ".env" if home else Path(__file__).resolve().parents[4] / "Hermes" / "data" / ".env"
     settings = {}
@@ -59,7 +61,9 @@ def ticket_key(reason):
 
 
 def jira_summary(key, settings):
-    basic = base64.b64encode(f"{settings['JIRA_LOGIN']}:{settings['JIRA_PASSWORD']}".encode()).decode("ascii")
+    basic = settings.get("OTP_JIRA_BASIC")
+    if not basic:
+        basic = base64.b64encode(f"{settings['JIRA_LOGIN']}:{settings['JIRA_PASSWORD']}".encode()).decode("ascii")
     url = f"{JIRA}/rest/api/2/issue/{urllib.parse.quote(key, safe='')}?fields=summary,security"
     issue = request_json(url, "Basic " + basic)
     fields = issue.get("fields") or {}
@@ -81,7 +85,13 @@ def send_topic(key, summary, settings, thread_id):
 
 
 def rpc(action, event=None):
-    cfg = cloud()
+    agent_key = os.environ.get("OTP_JIRA_AGENT_KEY")
+    if agent_key:
+        path = Path(__file__).resolve().parents[1] / "assets" / "js" / "cloud-config.js"
+        cfg = json.loads(path.read_text(encoding="utf-8").split("window.OTP_CLOUD_CFG = ", 1)[1].strip().rstrip(";"))
+        cfg["agentSecret"] = agent_key
+    else:
+        cfg = cloud()
     if not cfg or not cfg.get("agentSecret"):
         raise RuntimeError("У локального агента нет доступа к очереди")
     return sb("POST", "rpc/otp_jira_topic_for_agent",
@@ -134,12 +144,26 @@ def deliver(settings):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--diagnostic-thread", metavar="HELP-123", help="отправить один явно подписанный диагностический тред")
+    parser.add_argument("--check-connections", metavar="HELP-123", help="проверить Jira и Supabase без сообщения")
     args = parser.parse_args()
     settings = local_settings()
-    if not all(settings.values()):
+    jira_access = settings["OTP_JIRA_BASIC"] or (settings["JIRA_LOGIN"] and settings["JIRA_PASSWORD"])
+    if not (jira_access and settings["YANDEX_BOT_TOKEN_DISCO"] and settings["DISCO_CHAT_ID"]):
         print("Jira → ДисКо: настройки локального агента отсутствуют")
         return 2
     try:
+        if args.check_connections:
+            queue = rpc("list")
+            if not (queue and queue.get("ok")):
+                print("Supabase: очередь недоступна")
+                return 8
+            if not jira_summary(ticket_key(args.check_connections), settings):
+                print("Jira: тема контрольной заявки недоступна")
+                return 9
+            request_json("https://botapi.messenger.yandex.net/bot/v1/self/get/",
+                         "OAuth " + settings["YANDEX_BOT_TOKEN_DISCO"])
+            print("GitLab: Jira ответила, очередь Supabase доступна, бот ДисКо ответил")
+            return 0
         if not args.diagnostic_thread:
             deliver(settings)
             return 0
