@@ -323,11 +323,6 @@ def main():
         log("Итоги месяца: публикация не выполнена:", safe_error(error))
 
     if args.if_requested:
-        if not args.no_push:
-            try:
-                run("publish_jira_topics.py")
-            except Exception:
-                log("Jira → ДисКо: проверку повторит следующий запуск агента.")
         flag = read_flag()
         if not flag:
             return 0
