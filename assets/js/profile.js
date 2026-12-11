@@ -2050,15 +2050,27 @@ function robotMenuHtml() {
      чтобы не гадать «почему не уходит в ДисКо». */
   const ST_ERR_KEY = "otp_last_err";
   const stLastErr = () => { try { return JSON.parse(localStorage.getItem(ST_ERR_KEY) || "null"); } catch (e) { return null; } };
+  const stErrStatus = (err) => Number(/(?:^|\bHTTP\s+)(\d{3})\b/i.exec(String(err?.status || ""))?.[1] || 0);
   const stErrText = (err) => {
-    const s = String((err && err.status) || "");
-    if (/401/.test(s)) return "сессия истекла — нажмите «Войти заново»";
-    if (/403/.test(s)) return "нет доступа к записи (профиль не совпадает)";
-    if (/409/.test(s)) return "событие уже записано (дубль) — повторите";
-    if (/5\d\d/.test(s)) return "сервис временно недоступен";
-    if (/HTTP|offline/i.test(s)) return "нет связи с сервером";
-    return s || "неизвестная ошибка";
+    const status = stErrStatus(err);
+    if (status === 401) return "Нужно подтвердить вход. Нажмите «Войти заново» и войдите в ту же учётную запись.";
+    if (err?.code === "start_only_from_app") return "Для этой учётной записи начало смены доступно в приложении ОТП. Откройте приложение и начните смену там.";
+    if (err?.code === "not your event") return "Отметка относится к другому сотруднику. Войдите в нужную учётную запись и нажмите «Повторить».";
+    if (err?.code === "action_unavailable" || err?.code === "linux_action_unavailable") {
+      return "Действие недоступно на этом устройстве. Откройте учёт смены на рабочем компьютере.";
+    }
+    if (status === 403) return "Сервер отклонил отметку из-за ограничений доступа. Проверьте учётную запись. Если вход выполнен верно, сообщите руководителю.";
+    if (status === 409) return "Часть отметок могла уже сохраниться. Нажмите «Повторить»: сайт сверит очередь с сервером.";
+    if (status === 429) return "Сервис получил слишком много запросов. Подождите немного и нажмите «Повторить».";
+    if (status >= 500) return "Сервис учёта временно недоступен. Подождите немного и нажмите «Повторить».";
+    if (/failed to fetch|network(?:error| request failed)|load failed|\boffline\b|err_(?:network|connection|internet)/i.test(String(err?.status || ""))) {
+      return "Не удалось связаться с сервером учёта. Проверьте интернет и нажмите «Повторить» в этом браузере.";
+    }
+    return "Не удалось отправить отметки. Нажмите «Повторить». Если сообщение появится снова, сообщите руководителю.";
   };
+  const stSessionSlug = (auth) => auth.token(String(emp.id)) ? String(emp.id)
+    : (emp.slug && auth.token(String(emp.slug)) ? String(emp.slug)
+      : (auth.token("admin") ? "admin" : String(emp.id)));
   const renderStOutbox = () => {
     const el = document.getElementById("st-outbox");
     if (!el) return;
@@ -2069,14 +2081,16 @@ function robotMenuHtml() {
       const when = err && err.at ? new Date(err.at).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" }) : "";
       el.hidden = false;
       el.innerHTML = `<i class="ph-bold ph-cloud-arrow-up"></i>
-        <span>не отправлено: ${pend}${err ? ` · <b>${escHtml(stErrText(err))}</b>${when ? ` (${when})` : ""}` : ""}</span>
+        <span><b>Не отправлено: ${pend}</b>. Отметки сохранены в этом браузере с исходным временем.
+          ${err ? ` ${escHtml(stErrText(err))}${when ? ` Последняя попытка в ${when} МСК.` : ""}`
+            : " Если отправка задерживается, нажмите «Повторить»."}</span>
         <button class="st-out-btn" type="button" data-out-retry>Повторить</button>
-        ${err && /40[13]/.test(String(err.status || "")) ? '<button class="st-out-btn" type="button" data-out-login>Войти заново</button>' : ""}`;
+        ${stErrStatus(err) === 401 || err?.code === "not your event" ? '<button class="st-out-btn" type="button" data-out-login>Войти заново</button>' : ""}`;
       const retry = el.querySelector("[data-out-retry]");
       if (retry) retry.addEventListener("click", () => { retry.disabled = true; stFlush(); setTimeout(() => { retry.disabled = false; }, 1500); });
       const login = el.querySelector("[data-out-login]");
       if (login) login.addEventListener("click", () => {
-        try { window.OTP_AUTH && window.OTP_AUTH.logout(ME_SLUG); } catch (e) {}
+        try { if (window.OTP_AUTH) window.OTP_AUTH.logout(stSessionSlug(window.OTP_AUTH)); } catch (e) {}
         location.reload();
       });
     } catch (e) { el.hidden = true; }
@@ -2089,10 +2103,10 @@ function robotMenuHtml() {
     let body = opts && opts.body;
     if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { body = []; } }
     /* какую сессию использовать: свой id, код страницы (hash) или админ */
-    const slug = A.token(String(emp.id)) ? String(emp.id)
-      : (emp.slug && A.token(String(emp.slug)) ? String(emp.slug)
-        : (A.token("admin") ? "admin" : String(emp.id)));
+    const slug = stSessionSlug(A);
     const n = method === "POST" ? (Array.isArray(body) ? body.length : 1) : 0;
+    const queueRequest = path === "otp_time_events" && method === "POST"
+      || path.startsWith("otp_time_events?select=id&id=in.(");
     if (n) stPendingInc();
     return A.api(slug, path, method, body)
       .then((r) => {
@@ -2106,11 +2120,13 @@ function robotMenuHtml() {
       })
       .catch((e) => {
         // запоминаем последнюю ошибку — её показывает строка очереди на «Стартовой»
-        try {
-          localStorage.setItem(ST_ERR_KEY, JSON.stringify({
-            status: String((e && e.message) || e), at: Date.now(), path: String(path).split("?")[0],
-          }));
-        } catch (x) {}
+        if (queueRequest) {
+          try {
+            localStorage.setItem(ST_ERR_KEY, JSON.stringify({
+              status: String((e && e.message) || e), code: e?.code, at: Date.now(),
+            }));
+          } catch (x) {}
+        }
         if (n) stPendingDec(n);
         renderStOutbox();
         throw e;
@@ -2217,8 +2233,7 @@ function robotMenuHtml() {
       }
       /* v17: если у сотрудника включено «старт только из приложения», сервер
          отклонит shift_start из браузера. Объясняем это словами, а не молчим. */
-      const msg = String((e && e.message) || "");
-      if (/403/.test(msg) && ev.type === "shift_start") {
+      if (e?.code === "start_only_from_app" && ev.type === "shift_start") {
         const box = document.getElementById("st-msg") || document.getElementById("st-outbox");
         if (box) {
           box.hidden = false;

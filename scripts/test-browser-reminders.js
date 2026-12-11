@@ -42,6 +42,7 @@ async function main() {
     for (const [scenario, phone, options] of cases) {
       const context = await browser.newContext(options);
       let events = [];
+      let queueFailure = "";
       const written = [];
       await context.addInitScript(({ slug }) => {
         localStorage.setItem("otp_sess_" + slug, "synthetic-test-session");
@@ -63,6 +64,10 @@ async function main() {
         else if (req.url().includes("otp_check_session")) response = { ok: true, admin: false };
         else if (req.url().includes("/functions/v1/api")) {
           if (String(body.path).startsWith("otp_time_events")) {
+            if (String(body.path).includes("select=id&id=in.")) {
+              if (queueFailure === "network") return route.abort("failed");
+              if (queueFailure === "auth") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
+            }
             if (body.method === "POST") {
               response = Array.isArray(body.body) ? body.body : [body.body];
               events.push(...response);
@@ -140,6 +145,29 @@ async function main() {
         await page.locator("[data-act=slot-lunch]").click();
         await page.waitForFunction(() => !document.querySelector("[data-act=slot-lunch]")?.classList.contains("is-run"));
         assert.ok(written.some(row => row.type === "break_end" && row.slot === "lunch"), "macOS: возврат отправлен");
+      }
+      if (scenario === "windows") {
+        const queued = { id: "qa-outbox", empSlug: slug, day, type: "absence_end",
+          slot: "absence", at: new Date().toISOString() };
+        queueFailure = "network";
+        await page.evaluate((event) => {
+          localStorage.setItem("otp_time_events_v1", JSON.stringify([event]));
+          window.dispatchEvent(new Event("focus"));
+        }, queued);
+        const outbox = page.locator("#st-outbox");
+        await outbox.getByText(/Не удалось связаться с сервером учёта/).waitFor();
+        assert.match(await outbox.textContent(), /с исходным временем[\s\S]*Проверьте интернет/);
+        assert.doesNotMatch(await outbox.textContent(), /Failed to fetch/);
+        queueFailure = "auth";
+        await outbox.getByRole("button", { name: "Повторить" }).click();
+        await outbox.getByRole("button", { name: "Войти заново" }).waitFor();
+        assert.match(await outbox.textContent(), /Нужно подтвердить вход/);
+        queueFailure = "";
+        await outbox.getByRole("button", { name: "Повторить" }).click();
+        await outbox.waitFor({ state: "hidden" });
+        const saved = written.filter((row) => row.id === queued.id);
+        assert.equal(saved.length, 1);
+        assert.equal(saved[0].at, queued.at);
       }
       await page.evaluate(() => document.documentElement.dataset.theme = "light");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

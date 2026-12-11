@@ -33,7 +33,8 @@ const apiContext = {
   localStorage: { setItem: () => {} },
 };
 vm.createContext(apiContext);
-vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
+vm.runInContext(extract("  const stSessionSlug =", "  const renderStOutbox =")
+  + extract("  function stApi(", "  const stLocal ="), apiContext);
 
 (async () => {
   assert.equal(await apiContext.stApi("otp_time_events"), "admin", "без своей сессии сотрудник идёт как admin");
