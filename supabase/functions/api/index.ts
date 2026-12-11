@@ -28,6 +28,13 @@ function browserRequest(req: Request) {
   return !smartphoneRequest(req) && /Mozilla\/|Windows NT|Macintosh|Mac OS|X11|Linux|iPad|Android/i.test(req.headers.get("user-agent") || "");
 }
 
+function linuxRequest(req: Request) {
+  const ua = req.headers.get("user-agent") || "";
+  const platform = (req.headers.get("sec-ch-ua-platform") || "").replaceAll('"', "").trim();
+  return !/Android|CrOS/i.test(ua) && !/^(?:Android|Chrome OS)$/i.test(platform)
+    && (/^Linux$/i.test(platform) || /\bLinux\b/i.test(ua));
+}
+
 function eventSource(client: any, device: string, userAgent: string) {
   const clean = (value: unknown) => String(value || "").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 160);
   if (client?.kind === "app" || device) {
@@ -127,6 +134,10 @@ Deno.serve(async (req: Request) => {
     const phone = smartphoneRequest(req);
     const appDevice = p.device && p.client?.kind !== "web"
       && !/Android|iOS|iPhone|iPad|iPod|Windows Phone/i.test(String(p.client?.os || ""));
+    if ((linuxRequest(req) || (!browser && /^Linux\b/i.test(String(p.client?.os || ""))))
+        && rows.some((r) => r.type === "shift_start" || r.type === "break_end")) {
+      return json({ ok: false, error: "linux_action_unavailable" }, 403);
+    }
     if (guarded && (phone || (!browser && !appDevice))) {
       return json({ ok: false, error: "action_unavailable" }, 403);
     }

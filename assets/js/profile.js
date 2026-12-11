@@ -2165,14 +2165,14 @@ function robotMenuHtml() {
              записались. Пробуем по одному и убираем из очереди те, что сервер
              уже знает (409), — иначе очередь висела бы вечно. */
           for (const ev of left) {
-            let ok = false, dup = false;
+            let done = false;
             try {
               await stApi("otp_time_events", { method: "POST", body: JSON.stringify([ev]) });
-              ok = true;
+              done = true;
             } catch (e) {
-              dup = /409/.test(String((e && e.message) || ""));
+              done = /409/.test(String((e && e.message) || "")) || e?.code === "linux_action_unavailable";
             }
-            if (ok || dup) stLocalSave(stLocal().filter((x) => x.id !== ev.id));
+            if (done) stLocalSave(stLocal().filter((x) => x.id !== ev.id));
           }
           renderStOutbox();
         });
@@ -2210,6 +2210,11 @@ function robotMenuHtml() {
       stNotifyEvent(ev);            // и сразу отправляем уведомление в канал
       return r;
     }).catch((e) => {
+      if (e?.code === "linux_action_unavailable") {
+        stLocalSave(stLocal().filter((x) => x.id !== ev.id));
+        renderStOutbox();
+        return { rejected: true };
+      }
       /* v17: если у сотрудника включено «старт только из приложения», сервер
          отклонит shift_start из браузера. Объясняем это словами, а не молчим. */
       const msg = String((e && e.message) || "");
@@ -2545,9 +2550,16 @@ function robotMenuHtml() {
     let events = [];
     let remindersReady = false;
     const statusActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.isSmartphone(navigator) === false;
-    const actionAllowed = (act, st) => statusActionsAllowed() || !(act === "start" || act === "stop" || act === "leave-end"
-      || (act === "absence" && st.active?.type === "absence_start")
-      || String(act).startsWith("slot-"));
+    const actionAllowed = (act, st) => {
+      const ua = String(navigator.userAgent || "");
+      const platform = String(navigator.userAgentData?.platform || "");
+      const linux = !/Android|CrOS/i.test(ua) && !/^(?:Android|Chrome OS)$/i.test(platform)
+        && (/^Linux$/i.test(platform) || /\bLinux\b/i.test(ua));
+      const slot = String(act).startsWith("slot-");
+      if (linux && (act === "start" || (slot && st.active?.type === "break_start" && act === "slot-" + st.active.slot))) return false;
+      return statusActionsAllowed() || !(act === "start" || act === "stop" || act === "leave-end"
+        || (act === "absence" && st.active?.type === "absence_start") || slot);
+    };
     let timer = null;
     const barEl = document.getElementById("st-bar");
     let absenceOpen = false;
@@ -2773,7 +2785,14 @@ function robotMenuHtml() {
       const st = stCalc(events, Date.now(), winsNow());
       const at = new Date().toISOString();
       const base = { id: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), empSlug: ME_SLUG, empName: emp.fullName, day: today };
-      const push = (ev) => { events = events.concat([ev]); stAdd(ev); render(); };
+      const push = (ev) => {
+        events = events.concat([ev]);
+        const sending = stAdd(ev);
+        render();
+        sending.then((result) => {
+          if (result?.rejected) { events = events.filter((item) => item.id !== ev.id); render(); }
+        });
+      };
 
       if (act === "start") {
         if (st.started) return;

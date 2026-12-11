@@ -128,10 +128,10 @@ __SECNAV__
   <script src="__PREFIX__assets/vendor/chart.umd.min.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/cloud-config.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/common.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130&shifts=20261201"></script>
+  <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130&shifts=20261201__STATUS_QUERY__"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-c10&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261203-answer&actions=20261207b&notices=20261207"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-c10&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261203-answer&actions=20261207b&notices=20261207__STATUS_QUERY__"></script>
 </body>
 </html>
 """
@@ -249,6 +249,7 @@ def main():
                     .replace("__PREFIX__", prefix)
                     .replace("__V__", V)
                     .replace("__CALENDAR_V__", "20261130-legend" if key in ("start", "graph") else "20261130")
+                    .replace("__STATUS_QUERY__", "&status=20261211" if key == "start" else "")
                     .replace("__ID__", e["id"])
                     .replace("__SECTION__", key)
                     .replace("__SECNAV__", secnav_html(rel, key, secs))

@@ -92,7 +92,10 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
     static now() { return now; }
   }
   const element = () => ({ dataset: {}, innerHTML: "", querySelector: () => null, querySelectorAll: () => [] });
-  const chiefEvent = { empSlug: chief.slug, empName: chief.fullName, type: "shift_start", at: "2026-12-01T06:00:00Z" };
+  const chiefEvent = { empSlug: chief.slug, empName: chief.fullName, type: "shift_start", at: "2026-12-01T05:58:00Z",
+    source: { kind: "app", host: "QA-PC" } };
+  const chiefBreak = { ...chiefEvent, type: "break_start", slot: "tech1", at: "2026-12-01T07:05:00Z" };
+  const chiefReturn = { ...chiefEvent, type: "break_end", at: "2026-12-01T07:20:00Z", source: { kind: "web", browser: "Safari" } };
   const bossEvent = (type) => ({ empSlug: boss.slug, empName: boss.fullName, type, at: "2026-12-01T07:00:00Z", slot: "absence" });
   const scenarios = [
     ...[[], ["shift_start"], ["shift_start", "break_start"], ["shift_start", "absence_start"], ["shift_start", "shift_stop"]]
@@ -116,7 +119,7 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
         schedule: { months: { "2026-12": { shifts: Object.fromEntries([boss, chief, worker].map((e) => [e.fullName,
           { "1": { kind: "shift", time: "09:00–18:00" } }])) } } } },
       window: { OTP_AUTH: { token: () => "test", staffList: async () => [],
-        api: async (_role, path) => path.startsWith("otp_time_events") ? [chiefEvent, ...types.map(bossEvent), ...workerEvents] : [] } },
+        api: async (_role, path) => path.startsWith("otp_time_events") ? [chiefEvent, chiefBreak, chiefReturn, ...types.map(bossEvent), ...workerEvents] : [] } },
       $: (selector) => ({ "#now-board": box, "#home-side": side, "#op-board-status": status }[selector]),
       document: { hidden: false, querySelectorAll: () => [] },
       mskClock: () => new Clock(now + 3 * 3600000), nowSync: () => "", nowSyncSet: () => {},
@@ -133,6 +136,10 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
     assert.doesNotMatch(box.innerHTML, /Яковлев/);
     assert.doesNotMatch(side.innerHTML, /Яковлев/);
     assert.match(box.innerHTML, /Все <b>2<\/b>/);
+    assert.match(box.innerHTML, /Начало смены/);
+    assert.match(box.innerHTML, /op-shift-start[^>]*>08:58\s+<small>План 09:00<\/small>/);
+    assert.match(box.innerHTML, /op-since">10:20<\/span>/);
+    assert.match(box.innerHTML, /ПК приложения сегодня: QA-PC/);
     if (slot) {
       assert.equal(context.window.__nowList.find((row) => row.emp.id === worker.id).st.kind, "pause");
       const alerts = Array.from(side.innerHTML.matchAll(/(?:Пауза больше 15 минут|Обед дольше 60 минут): Сотрудник Т\./g),

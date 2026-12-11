@@ -97,7 +97,7 @@ async function api(payload, agent = browserAgent, headers = {}) {
   }
   const computers = [browserAgent, "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) Version/18.0 Safari/605.1.15",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) Chrome/131.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", "Mozilla/5.0 (iPad) Mobile Safari/605.1",
+    "Mozilla/5.0 (iPad) Mobile Safari/605.1",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X) Mobile/15E148 Safari/604.1", "Mozilla/5.0 (Linux; Android 15; Tablet) Safari/537.36"];
   for (const agent of computers) {
     for (const type of ["shift_start", "shift_stop", "break_start", "break_end", "absence_start", "absence_end"]) {
@@ -107,6 +107,25 @@ async function api(payload, agent = browserAgent, headers = {}) {
     result = await api({ path: "otp_requests?empSlug=eq.example&id=eq.test", method: "PATCH", body: { to: "12:00" } }, agent);
     assert.equal(result.status, 200, "Возврат из увольнительной: " + agent);
   }
+  const linux = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+  for (const type of ["shift_start", "break_end", "break_start", "shift_stop", "absence_end"]) {
+    result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, linux);
+    const blocked = type === "shift_start" || type === "break_end";
+    assert.equal(result.status, blocked ? 403 : 200, "Linux: " + type);
+    if (blocked) {
+      assert.equal((await result.json()).error, "linux_action_unavailable");
+      assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_events_insert_with_sources")));
+    }
+  }
+  result = await api({ path: "otp_time_events", method: "POST", body: [
+    { ...event, type: "absence_start" }, { ...event, id: "linux-queued", type: "break_end", slot: "lunch" },
+  ], device: "test-device", client: { kind: "app", os: "Windows" },
+  event_sources: { "linux-queued": { userAgent: browserAgent } } }, linux);
+  assert.equal((await result.json()).error, "linux_action_unavailable");
+  assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_events_insert_with_sources")));
+  result = await api({ path: "otp_time_events", method: "POST", body: [event] },
+    "Mozilla/5.0 Chrome/131.0", { "sec-ch-ua-platform": '"Linux"' });
+  assert.equal((await result.json()).error, "linux_action_unavailable");
   for (const type of ["absence_start"]) {
     result = await api({ path: "otp_time_events", method: "POST", body: [{ ...event, type }] }, phone);
     assert.equal(result.status, 200, "Начало паузы доступно: " + type);

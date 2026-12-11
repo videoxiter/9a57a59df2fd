@@ -827,14 +827,14 @@
       }
       if (running) acc += Date.now() - last;
       const sec = Math.max(0, Math.round(acc / 1000));
-      if (stopped) return { kind: "done", label: "смена завершена", icon: "ph-check-circle", since: stopped, sec };
+      if (stopped) return { kind: "done", label: "смена завершена", icon: "ph-check-circle", since: stopped, started, sec };
       if (active) {
         const nm = SLOT[active.slot] || ["пауза", "ph-pause"];
         const since = Date.parse(active.at);
         const pauseSec = Math.max(0, (Date.now() - since) / 1000);
-        return { kind: "pause", slot: active.slot, label: nm[0] + (active.reason ? ": " + active.reason : ""), icon: nm[1], since, sec, pauseSec };
+        return { kind: "pause", slot: active.slot, label: nm[0] + (active.reason ? ": " + active.reason : ""), icon: nm[1], since, started, sec, pauseSec };
       }
-      if (started) return { kind: "work", label: "работает" + (note ? " · " + note : ""), icon: "ph-briefcase", since: last, sec };
+      if (started) return { kind: "work", label: "работает" + (note ? " · " + note : ""), icon: "ph-briefcase", since: last, started, sec };
       return { kind: "idle", label: "не начинал", icon: "ph-moon", since: null, sec };
     };
     let avatarBy = new Map();
@@ -891,7 +891,8 @@
         const statusEvent = events.findLast((event) => st.kind === "done" ? event.type === "shift_stop"
           : st.kind === "pause" ? ["break_start", "absence_start"].includes(event.type)
             : ["shift_start", "break_end", "absence_start", "absence_end"].includes(event.type));
-        return { emp: e, st, source: statusEvent?.source };
+        const lastAppHost = events.findLast(({ source }) => source?.kind === "app" && source.host)?.source.host;
+        return { emp: e, st, source: statusEvent?.source, lastAppHost };
       })
       .sort((a, b) => order[a.st.kind] - order[b.st.kind] || String(a.emp.fullName).localeCompare(String(b.emp.fullName), "ru"));
     // кто сейчас отсутствует (последнее событие — начало отсутствия)
@@ -927,7 +928,7 @@
       if (!s || !WORK_KINDS.has(String(s.kind))) return null;
       const m = /^(\d{1,2}):(\d{2})/.exec(String(s.time || ""));
       if (!m) return null;
-      return { start: +m[1] * 60 + +m[2], time: String(s.time).trim() };
+      return { start: +m[1] * 60 + +m[2], startsAt: m[1].padStart(2, "0") + ":" + m[2], time: String(s.time).trim() };
     };
     const late = list
       .filter((x) => x.st.kind === "idle" && (() => { const s = shiftOf(x.emp); return !!s && nowMin > s.start + 5; })())
@@ -951,17 +952,24 @@
       if (source.kind === "app") return ["Приложение", source.host, source.os].filter(Boolean).join(" · ");
       return ["Сайт", source.browser, source.os, source.device].filter(Boolean).join(" · ");
     };
+    const shiftStartHtml = ({ emp, st }) => {
+      const planned = shiftOf(emp)?.startsAt;
+      return `<span class="op-shift-start" title="Фактическое начало смены и время по графику">${st.started ? hm(st.started) : "—"}
+        ${planned ? `<small>План ${escNow(planned)}</small>` : ""}</span>`;
+    };
     const rowsHtml = (l) => filterList(l).map((x) => `<div class="op-tr k-${x.st.kind}" data-ns="${escNow(x.emp.id)}" role="row">
       <a class="op-name" href="${opLink(x)}" title="Открыть профиль">${escNow(x.emp.fullName)} <i class="ph-bold ph-arrow-up-right" aria-hidden="true"></i></a>
       ${homeStatus ? `<span class="op-line">${escNow(linesByEmployee.get(x.emp.id) || "—")}</span>` : ""}
       <span class="op-st"><span><i class="ph-bold ${x.st.icon}" aria-hidden="true"></i> ${escNow(x.st.label)}</span>
-        ${homeStatus && ["work", "pause", "done"].includes(x.st.kind) ? `<small class="op-source">${escNow(sourceLabel(x.source))}</small>` : ""}</span>
+        ${homeStatus && ["work", "pause", "done"].includes(x.st.kind) ? `<small class="op-source">${escNow(sourceLabel(x.source))}</small>` : ""}
+        ${homeStatus && x.source?.kind === "web" && x.lastAppHost ? `<small class="op-source">ПК приложения сегодня: ${escNow(x.lastAppHost)}</small>` : ""}</span>
+      ${homeStatus ? shiftStartHtml(x) : ""}
       <span class="op-since">${x.st.since ? hm(x.st.since) : "—"}</span>
       <span class="op-time${x.st.kind === "idle" ? " is-idle" : ""}">${x.st.kind === "idle" ? "—" : hms(x.st.sec)}</span>
       <a class="op-go" href="${opLink(x, "start/")}" title="«Стартовая»: смена, перерывы, отсутствие">Стартовая</a>
     </div>`).join("") || '<p class="muted op-empty">Никого не найдено — измени фильтр или поиск.</p>';
     const tableHtml = (l) => `<div class="op-table" role="table" aria-label="Сотрудники">
-      <div class="op-tr op-th" role="row"><span>ФИО</span>${homeStatus ? '<span class="op-line">Линия</span>' : ""}<span class="op-th-state">Статус</span><span class="op-th-since">С</span><span>Таймер</span><span>Учёт</span></div>
+      <div class="op-tr op-th" role="row"><span>ФИО</span>${homeStatus ? '<span class="op-line">Линия</span>' : ""}<span class="op-th-state">Статус</span>${homeStatus ? '<span>Начало смены</span>' : ""}<span class="op-th-since">${homeStatus ? "Статус с" : "С"}</span><span>Таймер</span><span class="op-th-go">Учёт</span></div>
       ${rowsHtml(l)}
     </div>`;
     const repaintTable = () => {

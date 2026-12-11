@@ -77,7 +77,7 @@ async function main() {
       page.on("pageerror", error => errors.push(error.message));
       await page.goto(`http://127.0.0.1:${server.address().port}/team/${slug}/start/`);
       await page.locator("#st-actions [data-act=start]").waitFor();
-      assert.equal(await page.locator("[data-act=start]").isDisabled(), phone);
+      assert.equal(await page.locator("[data-act=start]").isDisabled(), phone || scenario === "linux");
       assert.equal(await page.locator("#st-notifications strong").isVisible(), true);
       const above = await page.locator("#st-actions").boundingBox();
       const below = await page.locator("#st-notifications").boundingBox();
@@ -105,7 +105,7 @@ async function main() {
       ];
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.waitForFunction(() => document.querySelector("[data-act=slot-tech1]")?.classList.contains("is-run"));
-      assert.equal(await page.locator("[data-act=slot-tech1]").isDisabled(), phone);
+      assert.equal(await page.locator("[data-act=slot-tech1]").isDisabled(), phone || scenario === "linux");
       await page.waitForFunction(() => window.__notices.some(note => note.title === "Время перерыва закончилось"));
       events.push({ id: "qa-return", empSlug: slug, day, type: "break_end", slot: "tech1", at: new Date().toISOString() });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -135,14 +135,21 @@ async function main() {
         await page.locator("[data-act=slot-lunch]").click();
         await page.waitForFunction(() => document.querySelector("[data-act=slot-lunch]")?.classList.contains("is-run"));
         assert.ok(written.some(row => row.type === "break_start" && row.slot === "lunch"), "macOS: обед отправлен");
+        await page.waitForFunction(() => Date.now() - window.__stLastAct?.at >= 3000);
+        await page.locator("[data-act=slot-lunch]").click();
+        await page.locator("[data-act=slot-lunch]").click();
+        await page.waitForFunction(() => !document.querySelector("[data-act=slot-lunch]")?.classList.contains("is-run"));
+        assert.ok(written.some(row => row.type === "break_end" && row.slot === "lunch"), "macOS: возврат отправлен");
       }
       await page.evaluate(() => document.documentElement.dataset.theme = "light");
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.deepEqual(errors, []);
-      fs.mkdirSync(path.join(root, ".verify"), { recursive: true });
-      await page.screenshot({ path: path.join(root, ".verify", "reminders-" + scenario + ".png"), fullPage: true });
+      if (process.env.OTP_QA_SCREENSHOTS) {
+        fs.mkdirSync(path.join(root, ".verify"), { recursive: true });
+        await page.screenshot({ path: path.join(root, ".verify", "reminders-" + scenario + ".png"), fullPage: true });
+      }
       await context.close();
-      console.log(phone ? scenario + ": доступно только начало временного отсутствия; возврат и остальные статусы закрыты." : scenario + ": смена, перерывы и возврат доступны.");
+      console.log(scenario + ": проверены кнопки статусов и уведомления.");
     }
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }

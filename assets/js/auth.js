@@ -101,7 +101,12 @@
           Authorization: "Bearer " + c.key,
         },
         body: JSON.stringify({ token: tok(slug), path: path, method: method || "GET", body: body, event_sources: eventSources }),
-      }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); });
+      }).then(async function (r) {
+        if (r.ok) return r.json();
+        var error = new Error("HTTP " + r.status);
+        if (r.status === 403) error.code = (await r.json().catch(function () { return null; }))?.error;
+        throw error;
+      });
     },
     selfUpdate: function (slug, pass, avatar) {
       return rpc("otp_self_update", { p_token: tok(slug), p_pass: pass || null, p_avatar: avatar || null });
