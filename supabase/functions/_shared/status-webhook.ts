@@ -21,39 +21,6 @@ export function statusText(event: StatusEvent, fio: string) {
   }
 }
 
-const jiraToken = Deno.env.get("OTP_JIRA_READ_TOKEN") || "";
-
-export function jiraTicketKey(event: StatusEvent) {
-  if (event.type !== "absence_start") return null;
-  const match = /^По заявке — ([A-Z][A-Z0-9_]*-[0-9]+|[0-9]+)$/i.exec(event.reason?.trim() || "");
-  if (!match) return null;
-  const number = match[1].toUpperCase();
-  return /^\d+$/.test(number) ? `HELP-${number}` : number;
-}
-
-export async function discoTicketText(event: StatusEvent, text: string, threadId?: number) {
-  const key = threadId && jiraToken ? jiraTicketKey(event) : null;
-  if (!key) return text;
-  try {
-    const response = await fetch(`https://jira.centrofinans.ru/rest/api/2/issue/${encodeURIComponent(key)}?fields=summary,security`, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${jiraToken}` },
-      redirect: "error", signal: AbortSignal.timeout(2500),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      console.warn("Jira: тема заявки недоступна, HTTP", response.status);
-      return text;
-    }
-    const issue = await response.json();
-    if (issue.key !== key || issue.fields?.security != null || typeof issue.fields?.summary !== "string") return text;
-    const summary = issue.fields.summary.replace(/[\s\u0000-\u001f]+/g, " ").trim();
-    return summary ? `${text} · ${summary.length > 140 ? summary.slice(0, 139) + "…" : summary}` : text;
-  } catch {
-    console.warn("Jira: не удалось получить тему заявки");
-    return text;
-  }
-}
-
 type Database = (path: string, init?: RequestInit) => Promise<any>;
 
 export async function claimDiscoEvent(sb: Database, day: string, eventId: string, type: string, fio: string) {

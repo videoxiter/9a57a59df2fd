@@ -14,30 +14,24 @@ class Clock extends Date {
 function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogin = null, reply, fail, blankName = false, finished = false, owner = false,
   webhook = "", webhookFrom = "2026-12-02T00:00:00Z", webhookReply, functionName = "cron", start = false, delivered = true, state = {},
   noticeReadFail = false, claimFail = false, deliveryMarkFail = false, initialThreads,
-  threadWriteFail = false, beforeThreadWrite, beforeNoticeRead, ticketReason, jiraIssue } = {}) {
+  threadWriteFail = false, beforeThreadWrite, beforeNoticeRead } = {}) {
   let handler;
   const name = owner ? "Яковлев Евгений Евгеньевич" : fio;
   const events = [{ id: "break-a", empSlug: "page-test", empName: blankName ? "" : name, day: "2026-12-02",
     type: start ? "shift_start" : "break_start", slot: start ? null : slot, at: new Date(now - minutes * 60000).toISOString() }];
-  if (ticketReason) Object.assign(events[0], { type: "absence_start", slot: "absence", reason: ticketReason });
   if (finished) events.push({ ...events[0], id: "end", type: "break_end", at: new Date(now - 1000).toISOString() });
   const notices = state.notices ??= new Map(delivered ? events.map(e => [`2026-12-02:ev:${e.id}:${e.type}:${name}`, { id: `2026-12-02:ev:${e.id}:${e.type}:${name}` }]) : []);
   const messages = state.messages ??= [];
   const threads = state.threads ??= new Map((initialThreads ?? [{ emp: name, message_id: 999 }]).map(row => [row.emp, row]));
   const posts = [];
-  const jiraCalls = [];
   vm.runInNewContext(source(functionName), {
     Deno: { env: { get: key => ({ SUPABASE_URL: "https://db.invalid", SUPABASE_SERVICE_ROLE_KEY: "test",
       YANDEX_BOT_TOKEN: "test", DISCO_CHAT_ID: "channel", TEAM_LOGINS: JSON.stringify(login ? { [name]: login } : {}),
       TEAM_LOGINS_EXTRA: extraLogin ? JSON.stringify({ [name]: extraLogin }) : undefined,
-      OTP_STATUS_WEBHOOK_URL: webhook, OTP_STATUS_WEBHOOK_TOKEN: "test-secret", OTP_STATUS_WEBHOOK_FROM: webhookFrom, OTP_JIRA_READ_TOKEN: jiraIssue ? "test-jira" : undefined })[key] },
+      OTP_STATUS_WEBHOOK_URL: webhook, OTP_STATUS_WEBHOOK_TOKEN: "test-secret", OTP_STATUS_WEBHOOK_FROM: webhookFrom })[key] },
     serve: fn => { handler = fn; } },
     Date: Clock, Response, AbortSignal, console,
     fetch: async (url, init = {}) => {
-      if (url.startsWith("https://jira.centrofinans.ru/")) {
-        jiraCalls.push(url);
-        return new Response(JSON.stringify(jiraIssue));
-      }
       if (url === webhook) {
         posts.push({ ...init, body: JSON.parse(init.body) });
         return webhookReply?.() || new Response(null, { status: 204 });
@@ -91,7 +85,7 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
       return new Response(JSON.stringify(value));
     },
   });
-  return { events, messages, posts, notices, jiraCalls, notify: event => handler(new Request("https://db.invalid/notify", {
+  return { events, messages, posts, notices, notify: event => handler(new Request("https://db.invalid/notify", {
     method: "POST", body: JSON.stringify({ event }),
   })), health: async () => (await handler({ method: "GET" })).json(), run: async () => {
     const response = await handler(); const body = await response.json();
@@ -99,19 +93,6 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
   } };
 }
 (async () => {
-  for (const functionName of ["notify", "cron"]) {
-    for (const [security, initialThreads, enriched] of [[null, undefined, true], [undefined, undefined, true], [{ id: "restricted" }, undefined, false], [null, [], false]]) {
-      const fx = fixture({ functionName, delivered: false, initialThreads,
-        ticketReason: "По заявке — 123456", jiraIssue: { key: "HELP-123456", fields: { summary: "Настроить печать", security } } });
-      if (functionName === "notify") await fx.notify(fx.events[0]);
-      else await fx.run();
-      assert.equal(fx.messages.length, 1);
-      assert.match(fx.messages[0].text, /По заявке — 123456/);
-      assert.equal(fx.messages[0].text.includes("Настроить печать"), enriched);
-      assert.equal(fx.messages[0].thread_id, initialThreads ? undefined : 999);
-      assert.equal(fx.jiraCalls.length, initialThreads ? 0 : 1);
-    }
-  }
   const state = {};
   const cron = fixture({ start: true, delivered: false, state });
   const notify = fixture({ start: true, delivered: false, state, functionName: "notify" });
