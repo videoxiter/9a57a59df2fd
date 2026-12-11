@@ -3368,7 +3368,7 @@ html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important
 .op-status-btn { padding: 2px 6px; border: 1px solid var(--op-border, rgba(148,163,184,.35));
   border-radius: 5px; background: transparent; color: var(--op-accent, var(--text)); font: inherit; font-size: .73rem; cursor: pointer; }
 .op-status-btn:hover, .op-status-btn:focus-visible { border-color: currentColor; }
-.otp-status-dialog { width: min(28rem, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px;
+.otp-status-dialog { margin: auto; width: min(28rem, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px;
   border: 1px solid var(--op-border, rgba(148,163,184,.35)); border-radius: 12px;
   color: var(--text); background: var(--op-panel, var(--bg, #162437)); }
 .otp-status-dialog::backdrop { background: rgba(5,12,25,.65); }

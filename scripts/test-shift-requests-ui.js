@@ -111,9 +111,10 @@ async function pageFor(role, url, width, fixedTime) {
   return { page, context, errors };
 }
 async function runDelegation() {
-  for (const role of ["admin", "frolov", "bolgov", "author"]) {
+  const cases = [["admin", 1440], ["frolov", 1440], ["bolgov", 3440], ["bolgov", 390], ["author", 1440]];
+  for (const [role, width] of cases) {
     const url = role === "admin" ? "1bceb335668c/index.html" : `team/${(operators[role] || a).slug}/start/index.html`;
-    const { page, context, errors } = await pageFor(role, url, 1440, "2026-12-11T12:00:00+03:00");
+    const { page, context, errors } = await pageFor(role, url, width, "2026-12-11T12:00:00+03:00");
     try {
       if (role === "author") {
         await page.locator("#st-actions [data-act=start]").waitFor();
@@ -138,6 +139,12 @@ async function runDelegation() {
         await dialog.getByLabel("Причина").selectOption("Собрание/созвон");
         await dialog.getByLabel("Пояснение").fill("Планёрка");
       }
+      const bounds = await dialog.boundingBox();
+      const viewport = page.viewportSize();
+      assert.ok(Math.abs(bounds.x + bounds.width / 2 - viewport.width / 2) <= 1,
+        `Окно статуса смещено по горизонтали: ${role}, ${width}px`);
+      assert.ok(Math.abs(bounds.y + bounds.height / 2 - viewport.height / 2) <= 1,
+        `Окно статуса смещено по вертикали: ${role}, ${width}px`);
       await dialog.getByRole("button", { name: "Подтвердить" }).click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(delegated.role, role);

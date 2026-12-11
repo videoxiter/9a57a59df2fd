@@ -156,7 +156,7 @@ def build_pages():
         prefix = "../" if depth == 0 else "../../"
         page_head = head
         if not path:
-            page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=delegate-20261211", page_head)
+            page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=delegate-20261211-center", page_head)
         if path == "schedule":
             page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=20261210-role-absence", page_head)
         if path == "results":
