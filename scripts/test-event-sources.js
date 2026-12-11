@@ -24,6 +24,7 @@ vm.runInNewContext(code, {
     if (url.includes("/otp_devices?")) return response(url.includes("device=eq.test-device") ? [{ device: "test-device" }] : []);
     if (url.includes("/otp_requests?")) return response([]);
     if (url.endsWith("/rpc/otp_events_insert_with_sources")) return response(body.p_rows);
+    if (url.endsWith("/rpc/otp_status_delegate")) return response({ ok: true, actions: ["shift_start", "break_end", "absence_end"] });
     if (url.endsWith("/rpc/otp_event_sources_get")) return response([{ event_id: event.id, source: { kind: "app", host: "TEST-PC" } }]);
     if (url.includes("/otp_time_events?")) return response([event]);
     throw Error("Неожиданный запрос " + url);
@@ -47,6 +48,23 @@ async function api(payload, agent = browserAgent, headers = {}) {
   canSync = true;
   assert.equal((await api(roster)).status, 200);
   canSync = false;
+  sessionSlug = "example";
+
+  const delegated = { path: "now_board_action", method: "POST", body: { target: "example", actor: "admin" } };
+  assert.equal((await api(delegated)).status, 403);
+  assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_status_delegate")));
+  for (const actor of ["frolov", "bolgov", "admin"]) {
+    sessionSlug = actor;
+    admin = actor === "admin";
+    assert.equal((await api(delegated)).status, 200);
+    assert.equal(calls.find(call => call.url.endsWith("/rpc/otp_status_delegate")).body.p_actor, actor);
+  }
+  sessionSlug = "frolov";
+  admin = false;
+  const delegatedLinux = "Mozilla/5.0 (X11; Linux x86_64) Firefox/140";
+  assert.deepEqual((await (await api(delegated, delegatedLinux)).json()).actions, ["absence_end"]);
+  assert.equal((await api({ ...delegated, body: { target: "example", action: "shift_start" } }, delegatedLinux)).status, 403);
+  assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_status_delegate")));
   sessionSlug = "example";
 
   let result = await api({ path: "otp_time_events", method: "POST", body: [event],

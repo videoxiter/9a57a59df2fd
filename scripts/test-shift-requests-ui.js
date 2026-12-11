@@ -12,7 +12,9 @@ assert.equal(people.length, 2);
 const [a, b] = people;
 data.schedule.months["2098-12"] = { shifts: { [a.fullName]: { 1: { sym: "2", kind: "shift" }, 2: { sym: "2", kind: "shift" } } },
   lines: { OLD: { title: "Проверка точного дня", labels: ["02.12 - 02.12"], weeks: [[a.fullName]] } } };
-const profiles = Object.fromEntries(people.map((e) => [e.slug, JSON.parse(fs.readFileSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"), "utf8"))]));
+const operators = Object.fromEntries(data.employees.filter((e) => ["frolov", "bolgov"].includes(e.id)).map((e) => [e.id, e]));
+const profiles = Object.fromEntries([...people, ...Object.values(operators)].map((e) =>
+  [e.slug, JSON.parse(fs.readFileSync(path.join(dataRoot, "dist/profiles", e.slug + ".json"), "utf8"))]));
 profiles[a.slug].schedule.months["2027-01"] = {
   shifts: { [a.fullName]: { 11: { sym: "2", kind: "shift" } }, [b.fullName]: { 11: { sym: "О", kind: "vac" } } },
   workplaces: { 11: { north: [a.fullName], arkhangelsk: [] } },
@@ -23,9 +25,10 @@ let decision = null;
 let failDecision = false;
 let browser;
 let januaryPollAnswer;
+let delegated;
 async function pageFor(role, url, width, fixedTime) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "Europe/Moscow", reducedMotion: "reduce" });
-  const account = role === "author" ? a : b;
+  const account = operators[role] || (role === "author" ? a : b);
   const tokenSlug = role === "admin" ? "admin" : account.slug;
   await context.addInitScript((slug) => localStorage.setItem("otp_sess_" + slug, "qa-local"), tokenSlug);
   const errors = [];
@@ -33,6 +36,19 @@ async function pageFor(role, url, width, fixedTime) {
     const request = route.request();
     const parsed = new URL(request.url());
     const name = decodeURIComponent(parsed.pathname.slice(1));
+    if (parsed.pathname.endsWith("/functions/v1/api")) {
+      const { path, body } = request.postDataJSON() || {};
+      if (path === "now_board_staff") {
+        return route.fulfill({ json: [a, ...Object.values(operators)].map((e) =>
+          ({ slug: e.id, page_hash: e.slug, fio: e.fullName })) });
+      }
+      if (path === "now_board_action") {
+        if (body.action) delegated = { role, ...body };
+        return route.fulfill({ json: body.action ? { ok: true }
+          : { ok: true, name: a.fullName, revision: "qa-rev", actions: ["shift_start", "absence_start"] } });
+      }
+      return route.fulfill({ json: [] });
+    }
     if (parsed.pathname.includes("/rest/v1/rpc/")) {
       const rpc = parsed.pathname.split("/").at(-1);
       const body = request.postDataJSON() || {};
@@ -93,6 +109,45 @@ async function pageFor(role, url, width, fixedTime) {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("https://otp.test/" + url);
   return { page, context, errors };
+}
+async function runDelegation() {
+  for (const role of ["admin", "frolov", "bolgov", "author"]) {
+    const url = role === "admin" ? "1bceb335668c/index.html" : `team/${(operators[role] || a).slug}/start/index.html`;
+    const { page, context, errors } = await pageFor(role, url, 1440, "2026-12-11T12:00:00+03:00");
+    try {
+      if (role === "author") {
+        await page.locator("#st-actions [data-act=start]").waitFor();
+        assert.equal(await page.locator("[data-status-for]").count(), 0);
+        continue;
+      }
+      const button = page.locator(`[data-status-for="${a.id}"]`).first();
+      await button.waitFor();
+      if (operators[role]) assert.equal(await page.locator(`[data-status-for="${role}"]`).count(), 0);
+      const side = page.locator("#home-side");
+      const before = role === "admin" ? await side.boundingBox() : null;
+      await button.click();
+      const dialog = page.getByRole("dialog", { name: "Изменить статус сотрудника" });
+      await dialog.getByText(a.fullName, { exact: true }).waitFor();
+      if (before) {
+        const after = await side.boundingBox();
+        assert.equal(after.x, before.x);
+        assert.equal(after.width, before.width);
+      }
+      if (role === "bolgov") {
+        await dialog.getByLabel("Действие").selectOption("absence_start");
+        await dialog.getByLabel("Причина").selectOption("Собрание/созвон");
+        await dialog.getByLabel("Пояснение").fill("Планёрка");
+      }
+      await dialog.getByRole("button", { name: "Подтвердить" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal(delegated.role, role);
+      assert.equal(delegated.target, a.id);
+      assert.equal(delegated.revision, "qa-rev");
+      assert.equal(delegated.action, role === "bolgov" ? "absence_start" : "shift_start");
+      if (role === "bolgov") assert.equal(delegated.reason, "Собрание/созвон — Планёрка");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  }
 }
 async function run(width) {
   rows = [];
@@ -246,6 +301,10 @@ async function run(width) {
 }
 (async () => {
   browser = await chromium.launch({ executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" });
-  try { for (const width of [1440, 390]) await run(width); console.log("Обмен, передача, ответы, отказ, устаревшие данные и месяц/неделя/день и январский опрос проверены на 1440/390 px."); }
+  try {
+    await runDelegation();
+    for (const width of [1440, 390]) await run(width);
+    console.log("Статусы трёх руководителей, правая панель, обмен и январский опрос проверены.");
+  }
   finally { await browser.close(); }
 })().catch((e) => { console.error(e); process.exitCode = 1; });

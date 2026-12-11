@@ -3408,6 +3408,10 @@ function robotMenuHtml() {
     box.id = "now-personal";
     box.className = "now-block";
     sec.appendChild(box);
+    const auth = window.OTP_AUTH;
+    const operator = auth?.token?.("admin") ? "admin"
+      : ["frolov", "bolgov"].includes(String(emp.id)) ? [emp.id, emp.slug].find((key) => key && auth?.token?.(key)) : "";
+    const delegate = operator ? window.OTP_STATUS_DELEGATE : null;
     const esc2 = (s) => String(s == null ? "" : s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
     const SLOT2 = { tech1: "тех.перерыв 1", tech2: "тех.перерыв 2", lunch: "обед", absence: "отсутствие" };
     const stateOf = (ev, windows) => {
@@ -3489,9 +3493,11 @@ function robotMenuHtml() {
           <i class="ph-bold ${x.st.icon}"></i>
           <span class="now-body"><b>${esc2(x.emp.fullName)}</b><span>${esc2(x.st.label)}${x.st.since ? " · с " + stHm(x.st.since) : ""}</span></span>
           <span class="now-time"${x.st.running ? ` data-seconds="${x.st.sec}" data-since="${Date.now()}"` : ""}>${x.st.kind === "idle" ? "" : stHms(x.st.sec)}</span>
+          ${delegate && (operator === "admin" || x.emp.id !== String(emp.id)) ? delegate.button(x.emp.id, x.emp.fullName) : ""}
         </div>`).join("")}</div>`;
       }).catch(() => { if (!box.innerHTML) box.textContent = "Не удалось загрузить статусы смен. Проверьте подключение и вход."; });
     };
+    delegate?.mount(box, (body) => auth.api(operator, "now_board_action", "POST", body), refresh);
     refresh();
     setInterval(refresh, 15000);
     setInterval(() => {

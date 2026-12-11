@@ -770,6 +770,8 @@
     if (!c || !c.url) return;
     // данные доступны только после входа (прокси проверяет токен)
     if (!window.OTP_AUTH || !window.OTP_AUTH.token("admin")) return;
+    const delegate = homeStatus ? window.OTP_STATUS_DELEGATE : null;
+    delegate?.mount(box, (body) => window.OTP_AUTH.api("admin", "now_board_action", "POST", body), renderNowBoard);
     const dt = mskClock();
     const day = dt.toISOString().slice(0, 10);
     let rows = [];
@@ -950,6 +952,7 @@
     const sourceLabel = (source) => {
       if (!source || source.kind === "unknown") return "Источник не определён";
       if (source.kind === "app") return ["Приложение", source.host, source.os].filter(Boolean).join(" · ");
+      if (source.kind === "manager") return ["За сотрудника", source.actor_name].filter(Boolean).join(" · ");
       return ["Сайт", source.browser, source.os, source.device].filter(Boolean).join(" · ");
     };
     const shiftStartHtml = ({ emp, st }) => {
@@ -966,7 +969,8 @@
       ${homeStatus ? shiftStartHtml(x) : ""}
       <span class="op-since">${x.st.since ? hm(x.st.since) : "—"}</span>
       <span class="op-time${x.st.kind === "idle" ? " is-idle" : ""}">${x.st.kind === "idle" ? "—" : hms(x.st.sec)}</span>
-      <a class="op-go" href="${opLink(x, "start/")}" title="«Стартовая»: смена, перерывы, отсутствие">Стартовая</a>
+      <span class="op-row-actions"><a class="op-go" href="${opLink(x, "start/")}" title="«Стартовая»: смена, перерывы, отсутствие">Стартовая</a>
+        ${delegate ? delegate.button(x.emp.id, x.emp.fullName) : ""}</span>
     </div>`).join("") || '<p class="muted op-empty">Никого не найдено — измени фильтр или поиск.</p>';
     const tableHtml = (l) => `<div class="op-table" role="table" aria-label="Сотрудники">
       <div class="op-tr op-th" role="row"><span>ФИО</span>${homeStatus ? '<span class="op-line">Линия</span>' : ""}<span class="op-th-state">Статус</span>${homeStatus ? '<span>Начало смены</span>' : ""}<span class="op-th-since">${homeStatus ? "Статус с" : "С"}</span><span>Таймер</span><span class="op-th-go">Учёт</span></div>

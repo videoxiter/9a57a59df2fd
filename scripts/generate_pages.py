@@ -94,7 +94,7 @@ TEMPLATE = """<!DOCTYPE html>
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/regular/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/fill/style.css">
   <link rel="stylesheet" href="__PREFIX__assets/vendor/phosphor/bold/style.css">
-  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=__CALENDAR_V__&shell=20261130-forms&reminders=20261203">
+  <link rel="stylesheet" href="__PREFIX__assets/css/main.css?v=__V__&calendar=__CALENDAR_V__&shell=20261130-forms&reminders=20261203__DELEGATE_QUERY__">
   <link id="otp-shift-css" rel="stylesheet" href="__PREFIX__assets/css/shift-requests.css?v=20261203-visible">
 </head>
 <body class="otp-shell" data-profile="__ID__" data-section="__SECTION__">
@@ -131,7 +131,7 @@ __SECNAV__
   <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130&shifts=20261201__STATUS_QUERY__"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-c10&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261203-answer&actions=20261207b&notices=20261207__STATUS_QUERY__"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-c10&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261203-answer&actions=20261207b&notices=20261207__STATUS_QUERY____DELEGATE_QUERY__"></script>
 </body>
 </html>
 """
@@ -250,6 +250,7 @@ def main():
                     .replace("__V__", V)
                     .replace("__CALENDAR_V__", "20261130-legend" if key in ("start", "graph") else "20261130")
                     .replace("__STATUS_QUERY__", "&status=20261211" if key == "start" else "")
+                    .replace("__DELEGATE_QUERY__", "&delegate=20261211" if key == "start" else "")
                     .replace("__ID__", e["id"])
                     .replace("__SECTION__", key)
                     .replace("__SECNAV__", secnav_html(rel, key, secs))

@@ -157,6 +157,7 @@ vm.runInContext(extract("  function stApi(", "  const stLocal ="), apiContext);
     const people = [boss, chief, worker];
     const context = {
       D: { employees: people, schedule: source === "schedule" ? { people: people.map((e) => ({ slug: e.id, fio: e.fullName })) } : {} },
+      emp: chief,
       window: { OTP_AUTH: { staffList: async () => source === "staff"
         ? people.map((e) => ({ slug: e === boss ? "admin" : e.id, fio: e.fullName })) : [] } },
       document: { getElementById: (id) => id === "st-actions" ? host : null, createElement: () => box },

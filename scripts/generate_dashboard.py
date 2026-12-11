@@ -156,7 +156,7 @@ def build_pages():
         prefix = "../" if depth == 0 else "../../"
         page_head = head
         if not path:
-            page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=status-20261211", page_head)
+            page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=delegate-20261211", page_head)
         if path == "schedule":
             page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=20261210-role-absence", page_head)
         if path == "results":
@@ -200,7 +200,7 @@ def build_pages():
         if path == "schedule":
             body.append(f'  <script src="{prefix}assets/js/calendar.js?v=20261210-january-closure"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v=20261211-status&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261203-answer"></script>')
+        body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v=20261211-delegate&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261203-answer"></script>')
         body.append("</body>\n</html>\n")
 
         out_dir = os.path.join(DASH, path) if path else DASH

@@ -3364,6 +3364,19 @@ html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important
 .op-home .op-chip.is-on { color: var(--op-accent); background: #243d52; border-color: #46677e; }
 .op-home .op-tr { grid-template-columns: minmax(0, 1.55fr) minmax(40px, .45fr) minmax(0, 1.2fr) 80px 55px 69px 67px; gap: 7px; padding: 8px 10px; font-size: .8rem; }
 .op-home .op-st { display: grid; gap: 2px; min-width: 0; }
+.op-row-actions { display: grid; justify-items: start; gap: 4px; }
+.op-status-btn { padding: 2px 6px; border: 1px solid var(--op-border, rgba(148,163,184,.35));
+  border-radius: 5px; background: transparent; color: var(--op-accent, var(--text)); font: inherit; font-size: .73rem; cursor: pointer; }
+.op-status-btn:hover, .op-status-btn:focus-visible { border-color: currentColor; }
+.otp-status-dialog { width: min(28rem, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 20px;
+  border: 1px solid var(--op-border, rgba(148,163,184,.35)); border-radius: 12px;
+  color: var(--text); background: var(--op-panel, var(--bg, #162437)); }
+.otp-status-dialog::backdrop { background: rgba(5,12,25,.65); }
+.otp-status-dialog :is(h3,p) { margin: 0 0 10px; }
+.otp-status-dialog label { display: grid; gap: 4px; margin-bottom: 10px; }
+.otp-status-dialog [hidden] { display: none; }
+.otp-status-dialog :is(select,input) { width: 100%; padding: 7px; color: inherit; background: var(--op-panel, var(--bg, #162437)); border: 1px solid var(--muted); border-radius: 5px; }
+.otp-status-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .op-home .op-shift-start { font-family: var(--font-mono); color: var(--text); font-size: .78rem; }
 .op-home .op-shift-start small { display: block; color: var(--op-muted); white-space: nowrap; }
 .op-home .op-name, .op-home .op-st { overflow-wrap: anywhere; }
@@ -3393,6 +3406,7 @@ html[data-theme="light"] .otp-shell .op-nav a.is-now { color: #8bdcf4 !important
 @media (max-width: 640px) {
   .op-home .op-tr { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 64px 60px; padding-inline: 8px; }
   .op-home .op-tr :is(.op-line, .op-th-since, .op-since, .op-th-go, .op-go) { display: none; }
+  .op-home .op-row-actions { grid-column: 4; }
   .op-home .op-th .op-th-state { display: initial; }
   .op-kpis .hero-stats, .op-content .dt-grid { grid-template-columns: minmax(0, 1fr); }
   .op-kpis .hstat { padding: 10px 14px; }

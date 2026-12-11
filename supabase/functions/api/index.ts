@@ -101,6 +101,33 @@ Deno.serve(async (req: Request) => {
   const path = String(p.path || "");
   const table = path.split("?")[0].split("/")[0];
   const method = String(p.method || "GET").toUpperCase();
+  if (table === "now_board_action") {
+    if (path !== table || method !== "POST") return json({ ok: false, error: "bad_action_request" }, 400);
+    if (!(s.slug === "frolov" || s.slug === "bolgov" || (s.slug === "admin" && s.admin))) {
+      return json({ ok: false, error: "forbidden" }, 403);
+    }
+    if (smartphoneRequest(req)) return json({ ok: false, error: "action_unavailable" }, 403);
+    const body = p.body;
+    if (typeof body?.target !== "string" || !body.target || body.target.length > 100) {
+      return json({ ok: false, error: "bad_action_request" }, 400);
+    }
+    const linux = linuxRequest(req);
+    const prohibited = (action: string) => linux && (action === "shift_start" || action === "break_end");
+    const action = typeof body.action === "string" ? body.action : null;
+    if (action && prohibited(action)) return json({ ok: false, error: "linux_action_unavailable" }, 403);
+    const result = await fetch(SB + "/rest/v1/rpc/otp_status_delegate", {
+      method: "POST",
+      headers: { apikey: SRV, Authorization: `Bearer ${SRV}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_actor: s.slug, p_target: body.target, p_action: action,
+        p_reason: typeof body.reason === "string" ? body.reason.slice(0,160) : null,
+        p_revision: typeof body.revision === "string" ? body.revision : null,
+        p_id: typeof body.id === "string" ? body.id : null }),
+    });
+    if (!result.ok) return json({ ok: false, error: "action_unavailable" }, 502);
+    const response = await result.json();
+    if (Array.isArray(response.actions)) response.actions = response.actions.filter((item: string) => !prohibited(item));
+    return json(response);
+  }
   if (table === "now_board_staff") {
     if (path !== table || method !== "GET") return json({ ok: false, error: "invalid board request" }, 400);
     if (!s.admin && !s.canSync && s.slug !== "bolgov") {
