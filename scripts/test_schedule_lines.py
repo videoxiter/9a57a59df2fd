@@ -69,6 +69,19 @@ class ScheduleLinesTest(unittest.TestCase):
         self.assertFalse(any(i["day"] == 1 and i["line"] == "L1.2 (3-я смена)"
                              for i in line_coverage_issues("2026-12", self.cell, self.employees)))
 
+    def test_role_week_lists_each_person_once_and_keeps_dates(self):
+        days = {str(d): {"ALL": ["one"], "TN": ["one"]} for d in range(14, 19)}
+        for day in ("15", "16", "17", "18"):
+            days[day]["ALL"].append("two")
+        cell = {"__role_version": 1, "__assignments": days}
+        _, rows = weekly_lines("2026-12", cell, self.employees)
+        self.assertEqual(dict(rows)["ALL"][2], ["Первый <тест>", "Второй (15, 16, 17, 18)"])
+        self.assertEqual(dict(rows)["TN"][2], ["Первый <тест>"])
+        days["16"]["ALL"] = []
+        _, rows = weekly_lines("2026-12", cell, self.employees)
+        self.assertEqual(dict(rows)["ALL"][2], [
+            "Первый <тест> (14, 15, 17, 18)", "Второй (15, 17, 18)", "— (16)"])
+
     def test_week_summary_explains_changes_inside_week(self):
         labels, rows = weekly_lines("2026-12", self.cell, self.employees)
         self.assertEqual(labels[0], "01.12–04.12")

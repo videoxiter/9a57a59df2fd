@@ -146,6 +146,21 @@ def published_lines(month, cell, employees):
     return result
 
 
+def _weekly_role(days, assignments, role):
+    """Сначала постоянный состав, затем участники с датами и дни без назначений."""
+    by_name = {}
+    for day in days:
+        names = assignments.get(str(day), {}).get(role) or ["—"]
+        for name in names:
+            by_name.setdefault(name, []).append(day)
+    values = []
+    for name, dates in sorted(by_name.items(), key=lambda item: item[1] != days):
+        if dates != days:
+            name += " (" + ", ".join(map(str, dates)) + ")"
+        values.append(name)
+    return values or ["—"]
+
+
 def weekly_lines(month, cell, employees):
     year, number = map(int, month.split("-"))
     weeks = OrderedDict()
@@ -164,6 +179,9 @@ def weekly_lines(month, cell, employees):
     for line in assignment_codes(cell):
         columns = []
         for days in weeks.values():
+            if cell.get("__role_version") == 1:
+                columns.append(_weekly_role([d for d in days if d in active_days], assignments, line))
+                continue
             groups = OrderedDict()
             for day in days:
                 if day in active_days:
