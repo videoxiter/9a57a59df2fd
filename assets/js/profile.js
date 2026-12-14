@@ -10,6 +10,8 @@
   const MKEYS = otp.MKEYS;
   const history = emp.history || [];
   const hasKpi = !!emp.current;
+  const awaitingKpi = !hasKpi && emp.status === "active" && !emp.canManage;
+  const personalStats = hasKpi || awaitingKpi;
   const monthHasData = (h) => MKEYS.every((k) => h[k] != null) || h.bonus != null;
   const filledMonths = history.map((h, i) => (monthHasData(h) ? i : -1)).filter((i) => i >= 0);
   let selected = filledMonths.length ? filledMonths[filledMonths.length - 1] : Math.max(0, history.length - 1);
@@ -154,6 +156,7 @@
         ${emp.status === "adaptation" ? `<div class="adapt-note"><i class="ph-bold ph-info"></i>
           Пока идёт обучение и адаптация: KPI, звёзды, уровень и награды начнут считаться после её завершения.
           Заявки — отгулы, увольнительные, переработки — работают уже сейчас.</div>` : ""}
+        ${awaitingKpi && ["bonus", "stats"].includes(SECTION) ? '<p class="muted">Личные оценки KPI появятся после публикации итогов месяца.</p>' : ""}
         <div class="p-hero-badges">
           ${statusBadge}${deltaBadge}
           ${hasKpi ? `<span class="badge"><i class="ph ph-${trendIcon}"></i> тренд ${trend.delta > 0 ? "+" + trend.delta : trend.delta} за период</span>` : ""}
@@ -714,8 +717,8 @@ function robotMenuHtml() {
       </div>
       <div class="grid grid-2">
         <div class="card" data-reveal>
-          <h3 style="margin-bottom:4px">${hasKpi ? "Профиль за" : "Средний профиль команды за"} <span class="month-label">…</span></h3>
-          <p class="tt-hint" style="margin-bottom:16px">${hasKpi ? "5 метрик выбранного месяца" : "средние по " + teamMembers + " специалистам"}</p>
+          <h3 style="margin-bottom:4px">${personalStats ? "Профиль за" : "Средний профиль команды за"} <span class="month-label">…</span></h3>
+          <p class="tt-hint" style="margin-bottom:16px">${personalStats ? "5 метрик выбранного месяца" : "средние по " + teamMembers + " специалистам"}</p>
           <div class="chart-box"><canvas id="chart-radar"></canvas></div>
         </div>
         <div class="card" data-reveal>
@@ -729,7 +732,7 @@ function robotMenuHtml() {
           <div class="chart-box"><canvas id="chart-bonus"></canvas></div>
         </div>
         <div class="card" data-reveal>
-          <h3 style="margin-bottom:4px">${hasKpi ? "Все метрики в динамике" : "Все метрики команды в динамике"}</h3>
+          <h3 style="margin-bottom:4px">${personalStats ? "Все метрики в динамике" : "Все метрики команды в динамике"}</h3>
           <p class="tt-hint" style="margin-bottom:16px">клик по месяцу — детализация</p>
           <div class="chart-box"><canvas id="chart-lines"></canvas></div>
         </div>
@@ -748,7 +751,7 @@ function robotMenuHtml() {
         <div class="card" data-reveal><h3 style="margin-bottom:10px"><i class="ph ph-receipt"></i> Детализация бонусов: <span class="month-label">…</span></h3><div id="detail-money"></div></div>
         <div class="card" data-reveal><h3 style="margin-bottom:10px"><i class="ph ph-medal"></i> Награды месяца: <span class="month-label">…</span></h3><div class="awards-row" id="detail-awards"></div></div>
       </div>
-      ${hasKpi ? "" : `<p class="tt-hint" style="margin-top:12px">По должности KPI не ведётся — в таблице и графиках показаны средние значения команды (${teamMembers} специалистов).</p>`}
+      ${personalStats ? "" : `<p class="tt-hint" style="margin-top:12px">По должности KPI не ведётся — в таблице и графиках показаны средние значения команды (${teamMembers} специалистов).</p>`}
     </section>
 
     ${showBoard ? `<section class="p-sec"><div class="sub-head" data-reveal><i class="ph ph-trophy"></i> Турнирная таблица команды · ${D.meta.updated}</div><div id="leaderboard" class="lb" data-reveal></div></section>` : ""}
@@ -4209,11 +4212,11 @@ function robotMenuHtml() {
     if (window.Chart) {
       if (radarEl) radar = new Chart(radarEl, {
         type: "radar",
-        data: { labels: MKEYS.map((k) => D.metrics[k].label), datasets: [{ label: hasKpi ? emp.shortName : "Команда", data: MKEYS.map(() => 0), borderColor: "#22d3ee", backgroundColor: "rgba(34,211,238,.16)", borderWidth: 2, pointRadius: 4, pointHoverRadius: 7, pointBackgroundColor: "#22d3ee" }] },
+        data: { labels: MKEYS.map((k) => D.metrics[k].label), datasets: [{ label: personalStats ? emp.shortName : "Команда", data: MKEYS.map(() => 0), borderColor: "#22d3ee", backgroundColor: "rgba(34,211,238,.16)", borderWidth: 2, pointRadius: 4, pointHoverRadius: 7, pointBackgroundColor: "#22d3ee" }] },
         options: { responsive: true, maintainAspectRatio: false, scales: { r: { min: 0, max: 10, ticks: { stepSize: 2, display: false, backdropColor: "transparent" }, grid: { color: "rgba(255,255,255,.08)" }, angleLines: { color: "rgba(255,255,255,.08)" }, pointLabels: { color: "#8b96a8", font: { size: 12 } } } }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.label}: ${c.parsed.r}` } } } },
       });
       const avgEl = document.getElementById("chart-avg");
-      const avgData = hasKpi ? history.map((h) => avgOf(h)) : history.map((h) => teamAvgOf(h.key));
+      const avgData = personalStats ? history.map((h) => avgOf(h)) : history.map((h) => teamAvgOf(h.key));
       avgChart = new Chart(avgEl, {
         type: "line",
         data: { labels: D.months, datasets: [{ label: "Средний KPI", data: avgData, borderColor: "#22d3ee", backgroundColor: "#22d3ee", tension: .35, borderWidth: 2, spanGaps: true, pointRadius: 4, pointHoverRadius: 7 }] },
@@ -4228,7 +4231,7 @@ function robotMenuHtml() {
       const linesEl = document.getElementById("chart-lines");
       new Chart(linesEl, {
         type: "line",
-        data: { labels: D.months, datasets: MKEYS.map((k) => ({ label: D.metrics[k].label, data: history.map((h) => (hasKpi ? h[k] : (teamProfileOf(h.key) ? teamProfileOf(h.key)[MKEYS.indexOf(k)] : null))), borderColor: D.metrics[k].color, backgroundColor: D.metrics[k].color, tension: .35, borderWidth: 2, spanGaps: true, pointRadius: 3, pointHoverRadius: 5, pointHitRadius: 8 })) },
+        data: { labels: D.months, datasets: MKEYS.map((k) => ({ label: D.metrics[k].label, data: history.map((h) => (personalStats ? h[k] : (teamProfileOf(h.key) ? teamProfileOf(h.key)[MKEYS.indexOf(k)] : null))), borderColor: D.metrics[k].color, backgroundColor: D.metrics[k].color, tension: .35, borderWidth: 2, spanGaps: true, pointRadius: 3, pointHoverRadius: 5, pointHitRadius: 8 })) },
         options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, scales: { y: { min: 0, max: 10, grid: { color: "rgba(255,255,255,.05)" }, ticks: { stepSize: 2 } }, x: { grid: { display: false } } }, plugins: { legend: { position: "top" }, tooltip: { callbacks: { afterLabel: () => "клик — детализация месяца" } } } },
       });
       const clickMonth = (chart, canvas) => canvas && canvas.addEventListener("click", (ev) => {
@@ -4270,10 +4273,10 @@ function robotMenuHtml() {
       document.querySelectorAll(".st-row").forEach((tr) => tr.classList.toggle("is-now", +tr.dataset.i === selected));
       const a = avgOf(cur);
       const dv = document.getElementById("detail-avg");
-      if (dv) dv.textContent = hasKpi ? (a != null ? `средний ${a.toFixed(1)}` : "нет KPI") : `средний по команде ${teamAvgOf(cur.key) != null ? teamAvgOf(cur.key).toFixed(1) : "—"}`;
+      if (dv) dv.textContent = personalStats ? (a != null ? `средний ${a.toFixed(1)}` : "нет KPI") : `средний по команде ${teamAvgOf(cur.key) != null ? teamAvgOf(cur.key).toFixed(1) : "—"}`;
       if (radar) {
-        radar.data.datasets[0].data = hasKpi ? (MKEYS.every((k) => cur[k] != null) ? MKEYS.map((k) => cur[k]) : MKEYS.map(() => 0)) : (teamProfileOf(cur.key) || MKEYS.map(() => 0));
-        radar.data.datasets[0].label = hasKpi ? emp.shortName : "Команда";
+        radar.data.datasets[0].data = personalStats ? (MKEYS.every((k) => cur[k] != null) ? MKEYS.map((k) => cur[k]) : MKEYS.map(() => null)) : (teamProfileOf(cur.key) || MKEYS.map(() => 0));
+        radar.data.datasets[0].label = personalStats ? emp.shortName : "Команда";
         radar.update();
       }
       const dm = document.getElementById("detail-money");
@@ -4364,7 +4367,9 @@ function robotMenuHtml() {
     const me = rows.find((r) => r.id === emp.id);
     const tag = (r) => (r ? `${r.short} ${r.name.split(" ")[0].slice(0, 1)}.` : "—");
     let hint;
-    if (!me) {
+    if (!me && awaitingKpi) {
+      hint = '<div class="lb-hint">Твоё место в рейтинге появится после публикации первых оценок KPI.</div>';
+    } else if (!me) {
       hint = `<div class="lb-hint">Турнир ведётся между специалистами отдела — по должности руководителя KPI не оценивается, поэтому ты вне таблицы. Ниже — весь твой отдел: видно, кто на каком уровне и у кого сколько звёзд.</div>`;
     } else if (me.place === 1) {
       hint = `<div class="lb-hint lb-hint-top">🔥 Ты лидер турнира. Отрыв от ${tag(rows[1])} — ${me.gapDown} ${plural(me.gapDown)}. Держи темп: за тобой охотятся.</div>`;
