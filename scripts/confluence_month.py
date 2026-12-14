@@ -90,7 +90,8 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
                     symbol_cells.setdefault(symbol, fragment)
 
     def symbol_cell(symbol):
-        if symbol in ABSENCE_KINDS or symbol == "Х":
+        absence = symbol in ABSENCE_KINDS or symbol == "Х"
+        if absence:
             highlight = "grey"
         elif symbol in symbol_cells:
             return symbol_cells[symbol]
@@ -99,7 +100,9 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
         attrs = f' class="highlight-{highlight}" data-highlight-colour="{highlight}"' if highlight else ''
         style = 'text-align: center;'
         value = html.escape(symbol)
-        if symbol in COLORS:
+        if absence:
+            value = f'<strong>{value}</strong>'
+        elif symbol in COLORS:
             value = f'<span style="color: {COLORS[symbol]};">{value}</span>'
         return '<td' + attrs + ' style="' + style + '">' + value + '</td>'
 

@@ -22,7 +22,7 @@ class AbsencesTest(unittest.TestCase):
             _, body = build_month("2026-12", cell, self.employees, template=template)
             grid = body.split("<table")[2].split("</table>")[0]
             for symbol in symbols:
-                self.assertRegex(grid, rf'<td class="highlight-grey" data-highlight-colour="grey"[^>]*>{symbol}</td>')
+                self.assertRegex(grid, rf'<td class="highlight-grey" data-highlight-colour="grey"[^>]*><strong>{symbol}</strong></td>')
 
     def test_cross_month_vacation_has_full_dates_duration_and_replacement(self):
         vacations = {"2026": {"Первый Тест": [{"from": "2026-11-30", "to": "2026-12-06",
