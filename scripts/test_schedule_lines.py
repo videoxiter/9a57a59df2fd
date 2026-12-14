@@ -10,7 +10,7 @@ from unittest.mock import patch
 import publish_confluence_schedule
 import publish_schedule
 import fetch_confluence
-from schedule_lines import published_lines, weekly_lines, line_coverage_issues, coverage_message
+from schedule_lines import add_role_names, published_lines, weekly_lines, line_coverage_issues, coverage_message
 
 
 class ScheduleLinesTest(unittest.TestCase):
@@ -36,6 +36,25 @@ class ScheduleLinesTest(unittest.TestCase):
         self.assertEqual(lines["L2.2"]["labels"][0], "01.12 - 01.12")
         self.assertEqual(lines["L2.2"]["weeks"][0], ["Первый <тест>"])
         self.assertEqual(lines["L2.1"]["weeks"][0], ["Второй", "Первый <тест>"])
+
+    def test_role_import_keeps_dates_and_multiple_short_names(self):
+        client = unittest.mock.Mock()
+        client.user.return_value = "Первый Тест"
+        body = ('<table><tr><th></th><th>14.12–18.12</th></tr>'
+                '<tr><td>ALL</td><td><ri:user ri:userkey="first"/><br/>Второй (15, 17)</td></tr>'
+                '<tr><td>TN</td><td>Первый Тест (14)</td></tr></table>'
+                '<table><tr><th>ФИО</th>' + ''.join(f'<th>{d}</th>' for d in range(1, 19))
+                + '</tr><tr><td>Первый Тест</td>' + '<td>2</td>' * 18 + '</tr></table>')
+        parsed = fetch_confluence.parse_month(client, body, "2026-12")
+        days = {name: {str(d): {"sym": "2"} for d in range(14, 19)}
+                for name in ("Первый Тест", "Второй")}
+        month = {"shifts": days, "lines": parsed["lines"]}
+        add_role_names({"months": {"2026-12": month}})
+        self.assertEqual(month["lines"]["ALL"]["short_name"], "ALL")
+        self.assertEqual(days["Первый Тест"]["14"]["short_name"], "ALL, TN")
+        self.assertEqual(days["Первый Тест"]["15"]["role_codes"], ["ALL"])
+        self.assertEqual([x["short_name"] for x in days["Второй"].values()],
+                         [None, "ALL", None, "ALL", None])
 
     def test_regular_l12_and_third_shift_stay_separate(self):
         self.cell["one"]["1"] = "1"

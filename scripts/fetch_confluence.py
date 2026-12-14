@@ -161,18 +161,24 @@ class Tables(HTMLParser):
             self.row = []
         elif tag in ("td", "th") and self.row is not None:
             self.cell, self.cell_keys = "", []
+            self.parts = [("", [])]
+        elif tag == "br" and self.cell is not None:
+            self.parts.append(("", []))
         elif tag == "ri:user" and self.cell is not None:
             self.cell_keys.append(a.get("ri:userkey"))
+            self.parts[-1][1].append(a.get("ri:userkey"))
 
     def handle_data(self, d):
         if self.cell is not None:
             self.cell += d
+            text, keys = self.parts[-1]
+            self.parts[-1] = (text + d, keys)
         elif self.cur is None and d.strip():
             self.loose.append(" ".join(d.split()))
 
     def handle_endtag(self, tag):
         if tag in ("td", "th") and self.cell is not None:
-            self.row.append({"t": " ".join(self.cell.split()), "keys": list(self.cell_keys)})
+            self.row.append({"t": " ".join(self.cell.split()), "keys": list(self.cell_keys), "parts": self.parts})
             self.cell = None
         elif tag == "tr" and self.row is not None:
             self.cur.append(self.row)
@@ -182,12 +188,40 @@ class Tables(HTMLParser):
             self.cur = None
 
 
+def role_dates(client, labels, cells, shifts):
+    """Даты в скобках относятся только к строке до очередного <br/>."""
+    result = {"labels": [], "weeks": []}
+    for label, cell in zip(labels, cells):
+        span = re.fullmatch(r"(\d+)\.(\d+)\s*[-–]\s*(\d+)\.(\d+)", label)
+        if not span:
+            raise ValueError(f"Неизвестный диапазон дат роли: {label}")
+        start, month, end, _ = map(int, span.groups())
+        assigned = {}
+        for text, keys in cell["parts"]:
+            dates = re.search(r"\(([\d, ]+)\)\s*$", text)
+            if dates:
+                text = text[:dates.start()]
+            names = [client.user(key) for key in keys if key]
+            names.extend(name.strip() for name in text.split(",") if name.strip() not in ("", "—"))
+            days = map(int, dates[1].split(",")) if dates else range(start, end + 1)
+            for day in days:
+                if not dates and not any(row.get(str(day)) in ("1", "2", "3", "Т") for row in shifts.values()):
+                    continue
+                if start <= day <= end and names:
+                    assigned.setdefault(day, []).extend(canonical_employee_name(n) for n in names if n)
+        for day in sorted(assigned):
+            result["labels"].append(f"{day:02d}.{month:02d} - {day:02d}.{month:02d}")
+            result["weeks"].append(list(dict.fromkeys(assigned[day])))
+    return result
+
+
 def parse_month(client: Client, html: str, iso: str):
     """Сетка смен + распределение по линиям + важные даты."""
     p = Tables()
     p.feed(html)
     grids = []          # календарных таблиц на странице может быть несколько
     lines = {}
+    roles = {}
     for tb in p.tables:
         if not tb:
             continue
@@ -211,6 +245,9 @@ def parse_month(client: Client, html: str, iso: str):
                 lid, lname = (m.group(1), m.group(2)) if m else (line, line)
                 if lid == "L1.2" and re.search(r"3\s*[-–]?\s*я\s+смена", lname, re.I):
                     lid = "L1.2 (3-я смена)"
+                if lid in ROLE_NEEDS:
+                    roles[lid] = (week_labels, r[1:])
+                    continue
                 weeks = []
                 for c in r[1:]:
                     # в ячейке может быть НЕСКОЛЬКО человек (например, «Сафронов В.А. · Завьялов М.В.»)
@@ -244,6 +281,8 @@ def parse_month(client: Client, html: str, iso: str):
                 who = first if looks_like_name(first) else ""
             if not who:
                 continue
+            if roles:
+                who = canonical_employee_name(who)
             rec = shifts.get(who) or {}
             for i, c in enumerate(row[1:]):
                 if i >= len(days) or days[i] is None:
@@ -253,6 +292,8 @@ def parse_month(client: Client, html: str, iso: str):
                     rec[str(days[i])] = sym
             if rec:
                 shifts[who] = rec
+    for code, (labels, cells) in roles.items():
+        lines[code] = {"title": code, **role_dates(client, labels, cells, shifts)}
     facts = [x for x in p.loose if re.search(r"отпуск|больнич|рабочих дня|Выходных смен|Сокращенный день|Праздничные", x)]
     return {"month": iso, "days": {k: v for k, v in []}, "shifts": shifts, "lines": lines, "facts": facts}
 
@@ -266,9 +307,12 @@ def vacation_pages(client: Client):
     return pages
 
 
-def canonical_vacation_name(name):
+def canonical_employee_name(name):
     cleaned = " ".join(name.split())
     return {"Хасанов Радион Равильевич": "Хасанов Родион Равильевич"}.get(cleaned, cleaned)
+
+
+canonical_vacation_name = canonical_employee_name
 
 
 def parse_vacations(client: Client, html: str, year: int):

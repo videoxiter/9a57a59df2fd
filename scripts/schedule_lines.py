@@ -133,6 +133,34 @@ def assignment_names(cell, employees):
     return result
 
 
+def add_role_names(schedule):
+    """Дополняет смены публичного снимка по точным датам опубликованных ролей."""
+    for month in schedule["months"].values():
+        lines = month.get("lines") or {}
+        if not ROLE_NEEDS.keys() & lines.keys():
+            continue
+        shifts = month["shifts"]
+        for days in shifts.values():
+            for shift in days.values():
+                shift["role_codes"] = []
+        for code in ROLE_NEEDS:
+            if code not in lines:
+                continue
+            line = lines[code]
+            line["short_name"] = code
+            for label, names in zip(line["labels"], line["weeks"], strict=True):
+                first, last = label.replace("–", "-").split("-")
+                start, end = (int(part.split(".")[0]) for part in (first, last))
+                for day in range(start, end + 1):
+                    for name in names:
+                        shift = shifts.get(name, {}).get(str(day))
+                        if shift and code not in shift["role_codes"]:
+                            shift["role_codes"].append(code)
+        for days in shifts.values():
+            for shift in days.values():
+                shift["short_name"] = ", ".join(shift["role_codes"]) or None
+
+
 def published_lines(month, cell, employees):
     result = {}
     for day, lines in assignment_names(cell, employees).items():

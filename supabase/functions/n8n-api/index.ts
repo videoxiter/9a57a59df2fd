@@ -2,6 +2,7 @@
 const url = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const integrationToken = Deno.env.get("N8N_API_TOKEN") || "";
+const roleCodes = ["SV", "OLD", "ALL", "ЦО-С", "ЦО-А", "С10", "КС", "UPR", "RUK", "TN"];
 const logins: Record<string, string> = {
   frolov: "p.frolov", bolgov: "a.bolgov", melnikov: "a.melnikov",
   khasanov: "r.khasanov", pestovsky: "g.pestovskii", eliseev: "a.eliseev",
@@ -50,7 +51,7 @@ Deno.serve(async (req: Request) => {
         const month = schedule.schedule.months[date.slice(0, 7)];
         const previous = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
         const candidates = [month, schedule.schedule.months[previous]].filter(Boolean);
-        const lines = [...new Map(candidates.flatMap((item: any) => Object.entries(item.lines || {})).filter(([, line]: [string, any]) => (line.labels || []).some((label: string, i: number) => {
+        const lines = [...new Map<string, { id: string; title: string; short_name: string }>(candidates.flatMap((item: any) => Object.entries(item.lines || {})).filter(([, line]: [string, any]) => (line.labels || []).some((label: string, i: number) => {
           const m = label.match(/^(\d{1,2})\.(\d{1,2})\s*[-–]\s*(\d{1,2})\.(\d{1,2})$/);
           if (!m || !(line.weeks?.[i] || []).includes(person.fio)) return false;
           return [day.getUTCFullYear() - 1, day.getUTCFullYear()].some((year) => {
@@ -58,8 +59,10 @@ Deno.serve(async (req: Request) => {
             const end = Date.UTC(year + (+m[4] < +m[2] ? 1 : 0), +m[4] - 1, +m[3]);
             return day.getTime() >= start && day.getTime() <= end;
           });
-        })).map(([id, line]: [string, any]) => [id, { id, title: line.title }])).values()];
-        return { date, shift: month.shifts?.[person.fio]?.[String(day.getUTCDate())] || null, lines };
+        })).map(([id, line]: [string, any]) => [id, { id, title: line.title, short_name: line.short_name || id }] as const)).values()];
+        const role_codes = roleCodes.filter((code) => lines.some((line) => line.id === code));
+        const short_name = role_codes.join(", ") || null;
+        return { date, shift: month.shifts?.[person.fio]?.[String(day.getUTCDate())] || null, lines, role_codes, short_name };
       }) })), 200);
     } catch { return reply({ error: "data unavailable" }, 502); }
   }

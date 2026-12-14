@@ -15,7 +15,7 @@ import subprocess
 import sys
 import urllib.request
 
-from schedule_lines import published_lines
+from schedule_lines import add_role_names, published_lines
 from fetch_confluence import LEGEND
 from task_progress import report, fail, wait_public_file, publish_files
 
@@ -56,6 +56,7 @@ def save_data(head, payload):
 def write_public_schedule(payload, month):
     """Обновляет тот же снимок графика, который читают интеграции с Pages."""
     schedule = payload["schedule"]
+    add_role_names(schedule)
     shifts = schedule["months"][month]["shifts"]
     team = [{"fio": e["fullName"], "id": e["id"]} for e in payload.get("employees", [])
             if e.get("status") != "left" and e.get("fullName") in shifts]

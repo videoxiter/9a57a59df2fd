@@ -32,9 +32,20 @@ const run = (body) => handler({ method: "POST", json: async () => body });
   assert.equal((await run({ token, method: "GET", path: "otp_requests?select=*,otp_staff(*)" })).status, 400);
   assert.equal((await run({ token, method: "GET", path: "otp_requests?status=eq.pending" })).status, 200);
   assert.equal(calls, 1);
+  const dm = monday.toISOString().slice(5, 10).split("-").reverse().join(".");
+  const lines = months[monday.toISOString().slice(0, 7)].lines;
+  for (const id of ["TN", "UPR", "L1.1"]) {
+    lines[id] = { title: "Заголовок " + id, labels: [dm + " - " + dm], weeks: [["Фролов"]] };
+  }
   const schedule = await (await run({ token, method: "GET", path: "schedule" })).json();
   assert.equal(schedule[0].login, "p.frolov");
   assert.equal(schedule[0].days.length, 7);
+  const [first, second] = schedule[0].days;
+  assert.deepEqual(first.role_codes, ["UPR", "TN"]);
+  assert.equal(first.short_name, "UPR, TN");
+  assert.deepEqual(first.lines[0], { id: "TN", title: "Заголовок TN", short_name: "TN" });
+  assert.equal(second.short_name, null);
+  assert.deepEqual(second.role_codes, []);
   const statuses = await (await run({ token, method: "GET", path: "status" })).json();
   assert.equal(statuses[0].status, "work");
   assert.equal(statuses[0].login, "p.frolov");

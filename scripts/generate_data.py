@@ -6,7 +6,9 @@
 Запуск: PYTHONUTF8=1 python scripts/generate_data.py
 """
 import json, os, re, sys
+from datetime import date
 from public_cloud_config import public_cloud
+from schedule_lines import add_role_names
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT = os.path.join(ROOT, "scripts", "extracted.json")
@@ -1268,6 +1270,20 @@ def build():
                        "noTania": bool(inc.get("noTania")), "noTransport": bool(inc.get("noTransport"))}
     return data
 
+def public_team(data):
+    """Как при ручной публикации, учитываем действующий состав из календаря."""
+    schedule = data.get("schedule") or {}
+    active = [e for e in data["employees"] if e.get("status") != "left"]
+    months = schedule.get("months") or {}
+    current = months.get(date.today().isoformat()[:7], {})
+    if any("short_name" in line for line in current.get("lines", {}).values()):
+        return [{"fio": e["fullName"], "id": e["id"]} for e in active
+                if e.get("fullName") in current["shifts"]]
+    active_ids = {e["id"] for e in active}
+    return [{"fio": p.get("fio"), "id": p.get("slug")}
+            for p in schedule.get("people") or [] if p.get("slug") in active_ids]
+
+
 def schedule_only():
     """Обновляет ТОЛЬКО график в data.js и assets/data/schedule.json.
 
@@ -1296,6 +1312,7 @@ def schedule_only():
     sched["vacationYears"] = [years[k] for k in sorted(years)]
     if not sched.get("generated"):
         sched["generated"] = old.get("generated")
+    add_role_names(sched)
     data["schedule"] = sched
     head = raw[:raw.index(mark)]
     with open(path, "w", encoding="utf-8") as f:
@@ -1304,10 +1321,7 @@ def schedule_only():
     # публичный JSON с графиком (его читает cron с GitHub Pages)
     sched_out = os.path.join(ROOT, "assets", "data", "schedule.json")
     os.makedirs(os.path.dirname(sched_out), exist_ok=True)
-    active_ids = {e["id"] for e in data["employees"] if e.get("status") != "left"}
-    team = [{"fio": p.get("fio"), "id": p.get("slug")}
-            for p in ((data.get("schedule") or {}).get("people") or [])
-            if p.get("slug") in active_ids]
+    team = public_team(data)
     gen = (data.get("schedule") or {}).get("generated") or data.get("meta", {}).get("updated")
     with open(sched_out, "w", encoding="utf-8") as f:
         json.dump({"generated": gen, "team": team, "schedule": data.get("schedule")},
@@ -1320,6 +1334,8 @@ def main():
         schedule_only()
         return
     data = build()
+    if data.get("schedule"):
+        add_role_names(data["schedule"])
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     js = f"/* РЕАЛЬНЫЕ данные ({data['meta']['updated']}). Источник: scripts/extracted.json + itogi/*.txt */\n"
     js += "window.OTP_DATA = " + json.dumps(data, ensure_ascii=False, indent=2) + ";\n"
@@ -1331,10 +1347,7 @@ def main():
     os.makedirs(os.path.dirname(sched_out), exist_ok=True)
     # команда: только действующие сотрудники сайта (уволенные и посторонние из
     # выгрузки Confluence в уведомления и отчёты попадать не должны)
-    active_ids = {e["id"] for e in data["employees"] if e.get("status") != "left"}
-    team = [{"fio": p.get("fio"), "id": p.get("slug")}
-            for p in ((data.get("schedule") or {}).get("people") or [])
-            if p.get("slug") in active_ids]
+    team = public_team(data)
     with open(sched_out, "w", encoding="utf-8") as f:
         json.dump({"generated": data.get("meta", {}).get("updated"), "team": team,
                    "schedule": data.get("schedule")}, f, ensure_ascii=False)
