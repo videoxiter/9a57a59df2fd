@@ -5,7 +5,7 @@ import re
 from datetime import date
 
 from schedule_lines import weekly_lines, line_coverage_issues, coverage_message
-from confluence_absences import build_absences
+from confluence_absences import KINDS as ABSENCE_KINDS, build_absences
 from confluence_dates import build_dates
 from confluence_elapsed import highlight_elapsed_days
 
@@ -90,10 +90,12 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
                     symbol_cells.setdefault(symbol, fragment)
 
     def symbol_cell(symbol):
-        if symbol in symbol_cells:
+        if symbol in ABSENCE_KINDS or symbol == "Х":
+            highlight = "grey"
+        elif symbol in symbol_cells:
             return symbol_cells[symbol]
-        colors = {"I": "blue", "II": "yellow", "III": "green", "О": "grey", "В": "grey", "Б": "red"}
-        highlight = colors.get(symbol)
+        else:
+            highlight = {"I": "blue", "II": "yellow", "III": "green", "В": "grey"}.get(symbol)
         attrs = f' class="highlight-{highlight}" data-highlight-colour="{highlight}"' if highlight else ''
         style = 'text-align: center;'
         value = html.escape(symbol)

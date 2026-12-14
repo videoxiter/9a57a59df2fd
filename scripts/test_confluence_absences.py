@@ -13,6 +13,17 @@ class AbsencesTest(unittest.TestCase):
         return build_month(month, cell, self.employees,
                            schedule={"vacations": vacations or {}})[1]
 
+    def test_calendar_absences_are_grey_even_with_red_template(self):
+        symbols = ["Б", "О", "У", "X", "Х", "НВ"]
+        cell = {"one": {str(i): symbol for i, symbol in enumerate(symbols, 1)}}
+        old = ('<table></table><table><tr><th>ФИО</th><th>1</th></tr>'
+               '<tr><td>Первый Тест</td><td class="highlight-red">Б</td></tr></table>')
+        for template in ("", old):
+            _, body = build_month("2026-12", cell, self.employees, template=template)
+            grid = body.split("<table")[2].split("</table>")[0]
+            for symbol in symbols:
+                self.assertRegex(grid, rf'<td class="highlight-grey" data-highlight-colour="grey"[^>]*>{symbol}</td>')
+
     def test_cross_month_vacation_has_full_dates_duration_and_replacement(self):
         vacations = {"2026": {"Первый Тест": [{"from": "2026-11-30", "to": "2026-12-06",
                                                 "days": 7, "replacement": "Второй Тест"}]}}
