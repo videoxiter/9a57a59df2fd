@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.2.0"
+VERSION = "3.2.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -1685,10 +1685,21 @@ class App:
         except Exception as error:
             log("публикации графика: %r" % (error,))
         try:
-            res = self.api.rpc("otp_profile_get", {"p_token": self.api.token,
-                               "p_slug": "__data" if slug == "admin" else slug})
-            if res and res.get("ok"):
-                self.schedule_today = schedule_day(res.get("payload"), slug, datetime.now(TZ).date().isoformat())
+            day = datetime.now(TZ).date().isoformat()
+            params = {"p_token": self.api.token, "p_slug": "__data" if slug == "admin" else slug}
+            # В полночь нужна новая смена даже при прежней версии графика.
+            identity = (slug, day)
+            revision = None if force or getattr(self, "_schedule_identity", None) != identity else self._schedule_revision
+            try:
+                res = self.api.rpc("otp_schedule_delta", {**params, "p_revision": revision})
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+                res = self.api.rpc("otp_profile_get", params)
+            if res and res.get("ok") and res.get("payload") and self.api.slug == slug:
+                self.schedule_today = schedule_day(res["payload"], slug, day)
+                self._schedule_revision = res.get("revision")
+                self._schedule_identity = identity
         except Exception as error:
             log("график: не удалось обновить %r" % (error,))
 

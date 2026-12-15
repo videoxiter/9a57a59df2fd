@@ -169,7 +169,9 @@ async function run() {
               (data.shifts[fio] ||= {})[date.getDate()] = off
                 ? { sym: "В", kind: "off", title: "Выходной (отгул за выходную смену)" }
                 : { sym: "Т", kind: "duty", title: "Дежурство «Тания»", time: "09:00–18:00" };
-              window.OTP_AUTH.profileGet = async () => ({ ok: true, payload });
+              window.OTP_AUTH.scheduleDelta = async () => ({
+                ok: true, revision: off ? "off" : "work", payload: { schedule: payload.schedule }
+              });
               await window.OTP_LIVE_SCHEDULE.refresh(true);
             }, off);
             if (current.file.endsWith("/start/index.html")) {
@@ -195,7 +197,9 @@ async function run() {
               const month = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
               payload.schedule.months[month].shifts[payload.schedule.fio || payload.employee.fullName][date.getDate()] =
                 { sym: "В", kind: "off", title: "Выходной (отгул за выходную смену)", approvedDayoff: true };
-              window.OTP_AUTH.profileGet = async () => ({ ok: true, payload });
+              window.OTP_AUTH.scheduleDelta = async () => ({
+                ok: true, revision: "approved-off", payload: { schedule: payload.schedule }
+              });
               await window.OTP_LIVE_SCHEDULE.refresh(true);
             });
             assert.equal(await page.locator('[data-act="start"]').isDisabled(), true);

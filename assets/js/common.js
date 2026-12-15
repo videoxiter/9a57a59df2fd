@@ -281,14 +281,20 @@
       if (typeof WebSocket === "undefined") return;
       const c = cfg || (window.OTP_DATA && window.OTP_DATA.hrRules && window.OTP_DATA.hrRules.cloud);
       if (!c || !c.url || !c.key) return;
-      let ws = null, ref = 0, hb = 0, closed = false, retry = 0;
+      let ws = null, ref = 0, hb = 0, closed = false, retry = 0, reconnect = 0;
       const url = c.url.replace(/^http/, "ws").replace(/\/$/, "") +
         "/realtime/v1/websocket?apikey=" + encodeURIComponent(c.key) + "&vsn=1.0.0";
       const send = (obj) => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); } catch (e) {} };
+      const retryLater = () => {
+        if (closed || reconnect) return;
+        const delay = Math.min(300000, 3000 * 2 ** retry);
+        retry = Math.min(retry + 1, 7);
+        reconnect = setTimeout(() => { reconnect = 0; connect(); }, delay);
+      };
       const connect = () => {
-        try { ws = new WebSocket(url); } catch (e) { return; }
+        if (closed || reconnect || ws) return;
+        try { ws = new WebSocket(url); } catch (e) { retryLater(); return; }
         ws.onopen = () => {
-          retry = 0;
           send({
             topic: "realtime:" + table, event: "phx_join",
             payload: { config: { broadcast: { self: false }, presence: { key: "" },
@@ -301,20 +307,25 @@
         ws.onmessage = (ev) => {
           try {
             const m = JSON.parse(ev.data);
+            if (m && m.event === "phx_reply" && m.payload?.status === "ok") retry = 0;
             if (m && m.event === "postgres_changes") onChange(m.payload && m.payload.data);
           } catch (e) {}
         };
         ws.onclose = () => {
           clearInterval(hb);
-          if (closed) return;
-          retry = Math.min(retry + 1, 6);
-          setTimeout(connect, 3000 * retry);   // 3…18 с, потом ровно 18 с
+          ws = null;
+          retryLater();
         };
       };
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden && ws && ws.readyState !== 1) { try { ws.close(); } catch (e) {} connect(); }
+        if (!document.hidden && !ws) connect();
       });
-      window.addEventListener("beforeunload", () => { closed = true; try { ws && ws.close(); } catch (e) {} });
+      window.addEventListener("beforeunload", () => {
+        closed = true;
+        clearTimeout(reconnect);
+        clearInterval(hb);
+        try { ws && ws.close(); } catch (e) {}
+      });
       connect();
     } catch (e) {}
   }

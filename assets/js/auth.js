@@ -304,6 +304,14 @@
     },
     /* v28: данные страниц отдаются сервером только после входа.
        Руководителю разрешена любая страница — берём админский токен. */
+    scheduleDelta: function (slug, revision) {
+      var t = slug === "__data" ? tok("admin") : tok(slug) || tok("admin");
+      return rpc("otp_schedule_delta", { p_token: t, p_slug: slug, p_revision: revision })
+        .catch(function (error) {
+          if (error.message !== "HTTP 404") throw error;
+          return rpc("otp_profile_get", { p_token: t, p_slug: slug });
+        });
+    },
     profileGet: function (slug) {
       var t = tok(slug) || tok("admin");
       return rpc("otp_profile_get", { p_token: t, p_slug: slug })

@@ -2,6 +2,7 @@
 (function () {
   "use strict";
   let pending = null;
+  let revision = null, owner = null;
   let last = 0;
   async function refresh(force) {
     const data = window.OTP_EMP || window.OTP_DATA;
@@ -11,8 +12,13 @@
     if (!force && Date.now() - last < 15000) return false;
     last = Date.now();
     pending = (async () => {
-      const res = window.OTP_EMP ? await auth.profileGet(window.OTP_BOOT.slug) : await auth.dataGet();
+      const slug = window.OTP_EMP ? window.OTP_BOOT.slug : "__data";
+      const res = auth.scheduleDelta
+        ? await auth.scheduleDelta(slug, !force && owner === data ? revision : null)
+        : window.OTP_EMP ? await auth.profileGet(slug) : await auth.dataGet();
       if (!res?.ok || !res.payload?.schedule) return false;
+      owner = data;
+      revision = res.revision || null;
       if (JSON.stringify(data.schedule) === JSON.stringify(res.payload.schedule)) return false;
       // На этот объект ссылаются календари, стартовая и доска руководителя.
       const target = data.schedule || (data.schedule = {});
