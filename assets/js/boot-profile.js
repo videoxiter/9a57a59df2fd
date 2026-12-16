@@ -71,7 +71,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261210-january-closure";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261214-kpi";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261216-balance";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261210-roles";

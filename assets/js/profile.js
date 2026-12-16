@@ -3252,6 +3252,19 @@ function robotMenuHtml() {
           <div class="poll-row">
             <label class="poll-check"><input type="checkbox" id="poll-none" ${saved.weekend_none ? "checked" : ""}> Прошу без выходных смен</label>
           </div>
+          <div class="poll-row">
+            <label>Сколько смен хотелось бы
+              <input id="poll-weekend-target" type="number" min="1" step="1" placeholder="Не указано"
+                value="${Number.isInteger(saved.weekend_target) ? saved.weekend_target : ""}">
+            </label>
+            <label>Личный максимум
+              <input id="poll-weekend-max" type="number" min="0" step="1" placeholder="Без ограничения"
+                value="${Number.isInteger(saved.weekend_max) ? saved.weekend_max : ""}">
+            </label>
+          </div>
+          <div><p>Оба поля необязательны. Отметьте все подходящие даты. Желаемое число — ориентир.
+            Автосборка не превысит ваш максимум. Если не можете взять ни одной смены, укажите максимум 0.</p>
+          </div>
         </section>
 
         <section class="poll-sec">
@@ -3349,6 +3362,25 @@ function robotMenuHtml() {
       if (save) save.addEventListener("click", async () => {
         const pick = (kind) => Array.from(box.querySelectorAll(`[data-pd="${kind}"]:checked`)).map((x) => Number(x.value));
         const tania = box.querySelector('input[name="poll-tania"]:checked');
+        const none = !!box.querySelector("#poll-none")?.checked;
+        const target = box.querySelector("#poll-weekend-target");
+        const maximum = box.querySelector("#poll-weekend-max");
+        const quantity = input => input.value === "" ? null : Number(input.value);
+        const weekend_target = quantity(target), weekend_max = quantity(maximum);
+        const invalid = [target, maximum].find(input => !input.validity.valid ||
+          (input.value !== "" && !Number.isSafeInteger(quantity(input))));
+        let problem = "";
+        if (invalid) problem = "Введите целое число в допустимом диапазоне или оставьте поле пустым.";
+        else if (none && weekend_target !== null) problem = "Уберите желаемое количество или снимите галочку «Прошу без выходных смен».";
+        else if (weekend_target !== null && weekend_max !== null && weekend_target > weekend_max)
+          problem = "Желаемое количество превышает личный максимум.";
+        else if (weekend_max === 0 && !none && pick("weekend").length)
+          problem = "При максимуме 0 снимите выбранные выходные смены.";
+        if (problem) {
+          box.querySelector("#poll-msg").textContent = problem;
+          (invalid || target).focus();
+          return;
+        }
         save.disabled = true;
         const r = await A.pollSave(String(emp.id), poll.id, {
           weekend_dates: pick("weekend"),
@@ -3358,7 +3390,7 @@ function robotMenuHtml() {
             pick("weekend").forEach((d) => { out[String(d)] = wtimes[String(d)] || "05:00"; });
             return out;
           })(),
-          weekend_none: !!(box.querySelector("#poll-none") || {}).checked,
+          weekend_none: none, weekend_target, weekend_max,
           off_dates: pick("off"),
           ...(northPoll ? { remote_dates: pick("remote") } : {}),
           third_weeks: pick("third"),

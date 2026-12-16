@@ -225,7 +225,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(summary(), "p-2026-12");
   assert.equal(select("#sp-view-answers")["aria-expanded"], "true");
   const questions = select("#sp-answers").html;
-  assert.equal((questions.match(/<caption>/g) || []).length, 5);
+  assert.equal((questions.match(/<caption>/g) || []).length, 7);
   assert.match(questions, /05\.12 в 08:00, 06\.12 в 05:00/);
   assert.match(questions, /&lt;b&gt;Смены&lt;\/b&gt;/);
   assert.ok(questions.includes("длинный комментарий ".repeat(10)));
@@ -385,6 +385,23 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await january.click("sch-load");
   january.select("#sch-wish-priority").listeners.change({ target: { value: "profile-agarov" } });
   const jan = await january.auto();
+  assert.match(january.select("#sch-weekend-report").html, /Что не учтено/);
+  const limited = await setup({ targetMonth: "2027-01", previousMonth: "2026-12", answers: [
+    answer("melnikov", { weekend_none: true }),
+    answer("frolov", { weekend_dates: [3, 5, 7, 9], weekend_max: 0 }),
+    answer("bolgov", { weekend_dates: [3, 5, 7, 9], weekend_max: 1 }),
+    answer("eliseev", { weekend_dates: [3, 5, 7, 9], weekend_target: 2 }),
+    answer("another", { weekend_dates: [3] }),
+  ] });
+  await limited.click("sch-load");
+  const capPlan = await limited.auto();
+  const total = id => Object.values(capPlan["profile-" + id]).filter(x => ["I","II","1!","2!"].includes(x)).length;
+  assert.equal(total("melnikov"), 0);
+  assert.equal(total("frolov"), 0);
+  assert.equal(total("bolgov"), 1);
+  assert.equal(total("eliseev"), 2);
+  assert.equal(at(capPlan, "another", 3), "I");
+  assert.match(limited.select("#sch-weekend-report").html, /личный максимум/);
   for (const day of [3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 23, 24, 30, 31]) {
     assert.equal(at(jan, "pospelova", day), "В", "Поспелова, " + day + " января");
   }

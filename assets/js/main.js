@@ -1483,6 +1483,117 @@
   const SCH_THIRD_EXCLUDED = ["pospelova", "yakovlev", "frolov", "bolgov", "pestovsky", "zavyalov",
     "поспелова", "яковлев", "фролов", "болгов", "пестовский", "завьялов"];
   const schCanThird = (employee) => !schInLine(SCH_THIRD_EXCLUDED, employee);
+  // Сначала планируем весь месяц. Будни и роли строятся уже по итоговым выходным.
+  function schPlanWeekends({ slots, team, priority, previous, forcedWork }) {
+    const wanted = (e, s) => !e.none && e.wishes.get(s.d) === s.time;
+    const days = new Set(slots.map(s => s.d));
+    for (const e of team) {
+      e.booked = new Set();
+      e.options = slots.filter(s => wanted(e, s) && !e.block(s)).length;
+    }
+    const reason = (e, s) => {
+      const blocked = e.block(s);
+      if (blocked) return blocked;
+      if (e.booked.size >= e.max) return "личный максимум";
+      if (e.booked.has(s.d)) return "другая смена в этот день";
+      if (e.booked.has(s.d - 1) || e.booked.has(s.d + 1)) return "смена в соседний день";
+      const work = d => e.booked.has(d) || (!days.has(d) && forcedWork(e, d));
+      let streak = 1;
+      for (let d = s.d - 1; d >= 1 && work(d); d--) streak++;
+      if (streak === s.d) streak += e.carried;
+      for (let d = s.d + 1; streak <= 6 && work(d); d++) streak++;
+      return streak > 6 ? "больше шести смен подряд" : "";
+    };
+    const set = (s, e) => {
+      if (s.owner) s.owner.booked.delete(s.d);
+      s.owner = e;
+      if (e) e.booked.add(s.d);
+    };
+    const count = e => e.booked.size;
+    const byLoad = (a, b) => count(a) - count(b) || previous(a) - previous(b);
+    // В каждом проходе даём по одной смене, начиная с наименее гибких заявок.
+    const order = team.slice().sort((a, b) => a.options - b.options || byLoad(a, b));
+    const choose = e => slots.filter(s => !s.owner && wanted(e, s) && !reason(e, s))
+      .map(s => ({ s, others: team.filter(x => x !== e && wanted(x, s) && !reason(x, s)).length }))
+      .sort((a, b) => a.others - b.others || a.s.d - b.s.d)[0]?.s;
+    const first = team.find(e => e.id === priority);
+    if (first) {
+      for (const s of slots) if (wanted(first, s) && !reason(first, s) && count(first) < first.target) set(s, first);
+    }
+    for (let pass = 0; pass < slots.length; pass++) {
+      let changed = false;
+      for (const e of order) {
+        if (count(e) >= e.target) continue;
+        const s = choose(e);
+        if (s) { set(s, e); changed = true; }
+      }
+      if (!changed) break;
+    }
+    for (const s of slots.filter(s => !s.owner)) {
+      const eligible = team.filter(e => !reason(e, s));
+      eligible.sort((a, b) => Number(a.none) - Number(b.none)
+        || Number(wanted(b, s)) - Number(wanted(a, s)) || byLoad(a, b));
+      set(s, eligible[0]);
+    }
+
+    // Сравниваем целые планы по порядку критериев, без весов и общего лимита.
+    function score() {
+      let empty = 0, refused = 0, missed = 0, priorityMiss = 0, history = 0;
+      for (const s of slots) {
+        const e = s.owner;
+        if (!e) { empty++; continue; }
+        if (e.none) refused++;
+        if (!wanted(e, s)) missed++;
+        if (e === first && wanted(e, s) && -priorityMiss < e.target) priorityMiss--;
+        history += previous(e);
+      }
+      let deficit = 0, excess = 0, spread = 0, scarcity = 0;
+      for (const e of team) {
+        const n = count(e);
+        if (Number.isFinite(e.target)) {
+          deficit += Math.max(0, e.target - n);
+          excess += Math.max(0, n - e.target);
+        }
+        spread += n * n;
+        scarcity += n * e.options;
+      }
+      return [empty, refused, priorityMiss, deficit, excess, missed, spread, scarcity, history];
+    }
+    let best = score();
+    function improves() {
+      const next = score();
+      const i = next.findIndex((value, k) => value !== best[k]);
+      if (i < 0 || next[i] >= best[i]) return false;
+      best = next;
+      return true;
+    }
+    // Пробуем замены и обмены. Обе стороны проверяются после снятия старых смен.
+    for (let pass = 0; pass < slots.length; pass++) {
+      let changed = false;
+      for (const [i, s] of slots.entries()) {
+        for (const e of order) {
+          const old = s.owner;
+          if (e === old || reason(e, s)) continue;
+          set(s, e);
+          if (improves()) changed = true;
+          else set(s, old);
+        }
+        for (const other of slots.slice(i + 1)) {
+          const a = s.owner, b = other.owner;
+          if (a === b) continue;
+          set(s, null); set(other, null);
+          if ((!a || !reason(a, other)) && (!b || !reason(b, s))) {
+            set(s, b); set(other, a);
+            if (improves()) { changed = true; continue; }
+            set(s, null); set(other, null);
+          }
+          set(s, a); set(other, b);
+        }
+      }
+      if (!changed) break;
+    }
+    return { slots, team, reason, wanted };
+  }
   const schWeekendTime = (answer, day) => answer.weekend_times?.[day] || answer.weekend_time || "05:00";
   function schTotals(symbols) {
     const weekend = symbols.filter((s) => ["I", "II", "III", "1!", "2!", "2Р", "3Р"].includes(s)).length;
@@ -1687,6 +1798,7 @@
           <button class="btn btn-ghost" id="sch-auto-cancel" type="button">Отмена</button>
         </div>
       </div>
+      <details class="sch-report" id="sch-weekend-report" hidden></details>
       <details class="sch-report" id="sch-report" hidden>
         <summary id="sch-report-summary">Замечания автосборки</summary>
         <ul id="sch-report-list"></ul>
@@ -2365,6 +2477,34 @@
         cell.__assignments[day] = result;
       };
 
+      const weekdays = new Set(days.filter(day => lineDay(day.d)).map(day => day.d));
+      const weekendSlots = days.filter(day => !day.noShifts && flagOf(day.d) !== "holiday"
+        && (day.holiday || day.wd === 0 || day.wd === 6))
+        .flatMap(day => window.OTP_CALENDAR.weekendSlots(selected, day.d)
+          .map(([time, shift]) => ({ d: day.d, time, shift })));
+      const plannedWeekends = schPlanWeekends({
+        slots: weekendSlots, priority: prioritySlug,
+        previous: e => weekendUsed.get(e.id) || 0,
+        forcedWork: (e, d) => weekdays.has(d)
+          && !offDay(e.person, d) && !onVacation(e.person, d),
+        team: emps.map(person => {
+          const a = answer(person);
+          const limit = value => Number.isInteger(value) && value >= 0 ? value : Infinity;
+          return {
+            person, id: person.slug, carried: consec.get(person.slug) || 0,
+            none: !!a.weekend_none, target: limit(a.weekend_target), max: limit(a.weekend_max),
+            wishes: new Map((a.weekend_dates || []).map(d => [Number(d), schWeekendTime(a, d)])),
+            block: ({ d, shift }) => {
+              if (!schCanWeekend(person)) return "нет допуска";
+              if (onVacation(person, d)) return "отпуск";
+              if (offDay(person, d)) return "обязательный выходной";
+              if (d === 1 && lastWeekend.get(person.slug) === 0) return "смена в конце прошлого месяца";
+              if (nightOnly(person) && !["I", "1!"].includes(shift)) return "только 05:00";
+              return "";
+            },
+          };
+        }),
+      });
       for (const day of days) {
         const januaryClosure = selected.endsWith("-01") && day.d <= 2;
         const noShifts = day.noShifts || flagOf(day.d) === "holiday";
@@ -2378,38 +2518,18 @@
         const available = (e) => get(e.slug, day.d) === "В" && !offDay(e, day.d) && hasRoom(e);
 
         if (!noShifts && weekend) {
-          const slots = window.OTP_CALENDAR.weekendSlots(selected, day.d);
-          const slotCandidates = (shift) => emps.filter((e) => available(e) && schCanWeekend(e)
-            && lastWeekend.get(e.slug) !== day.d - 1 && (["I", "1!"].includes(shift) || !nightOnly(e)))
-            .sort((a, b) => Number(isPriority(b)) - Number(isPriority(a)) || byShift(shift)(a, b));
-          const open = [];
-          for (const [time, shift] of slots) {
-            const volunteer = slotCandidates(shift).find((e) => {
-              const a = answer(e);
-              return !a.weekend_none && (a.weekend_dates || []).map(Number).includes(day.d)
-                && schWeekendTime(a, day.d) === time;
-            });
-            if (volunteer) assign(volunteer, day, shift);
-            else open.push([time, shift]);
-          }
-          for (const [time, shift] of open) {
-            const tomorrow = days[day.d];
-            const protectsTomorrow = (e) => isPriority(e) && tomorrow && !tomorrow.noShifts
-              && flagOf(tomorrow.d) !== "holiday" && (tomorrow.holiday || tomorrow.wd === 0 || tomorrow.wd === 6)
-              && wishesWeekend(e, tomorrow.d) && !onVacation(e, tomorrow.d) && !offDay(e, tomorrow.d)
-              && window.OTP_CALENDAR.weekendSlots(selected, tomorrow.d).some(([start, code]) =>
-                start === schWeekendTime(answer(e), tomorrow.d) && (["I", "1!"].includes(code) || !nightOnly(e)));
-            const picked = slotCandidates(shift).filter((e) => !protectsTomorrow(e))
-              .sort((a, b) => Number(isPriority(a) && answer(a).weekend_none)
-                - Number(isPriority(b) && answer(b).weekend_none) || byShift(shift)(a, b))[0];
-            if (picked) {
-              assign(picked, day, shift);
-              report.push(`${day.d}-е: выходная смена ${time} — назначен без пожелания: ${fio(picked.slug)}`);
-            } else {
-              report.push(`${day.d}-е: выходная смена ${time} — нет доступного сотрудника`);
+          for (const slot of weekendSlots.filter(s => s.d === day.d)) {
+            const e = slot.owner;
+            const label = day.d + "-е: выходная смена " + slot.time;
+            if (!e || !available(e.person)) {
+              report.push(label + " — нет доступного сотрудника");
+              continue;
+            }
+            assign(e.person, day, slot.shift);
+            if (!plannedWeekends.wanted(e, slot)) {
+              report.push(label + (e.none ? " — вопреки просьбе без смен: " : " — назначен без пожелания: ") + fio(e.id));
             }
           }
-
           if (roleMode()) {
             const getShift = ({ slug }) => get(slug, day.d);
             const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day.d, getShift,
@@ -2544,6 +2664,37 @@
           }
         }
       }
+      const weekendReport = box.querySelector("#sch-weekend-report");
+      const lines = plannedWeekends.team.map(e => {
+        const requested = e.none ? [] : [...e.wishes];
+        const assigned = weekendSlots.filter(s => s.owner === e && get(e.id, s.d) === s.shift);
+        const exact = assigned.filter(s => plannedWeekends.wanted(e, s));
+        const other = assigned.filter(s => !plannedWeekends.wanted(e, s));
+        const format = s => s.d + "-е " + s.time;
+        const issues = [];
+        for (const [d, time] of requested) {
+          const s = weekendSlots.find(x => x.d === d && x.time === time);
+          if (s && exact.includes(s)) continue;
+          const why = !s ? "нет такой смены" : plannedWeekends.reason(e, s)
+            || (s.owner ? "назначен " + fio(s.owner.id) : "смена свободна");
+          issues.push(d + "-е " + time + " — " + why);
+        }
+        if (e.none && assigned.length) issues.push("Нарушена просьба без смен");
+        if (Number.isFinite(e.target) && assigned.length !== e.target) issues.push("Желаемое количество: " + e.target);
+        const hasReply = byAnswer.has(e.id) || byAnswer.has(e.person.alias);
+        const request = !schCanWeekend(e.person) ? "Нет допуска" : !hasReply ? "Нет ответа"
+          : e.none ? "Без смен" : requested.length + " дат";
+        const values = [fio(e.id), request, Number.isFinite(e.target) ? e.target : "—",
+          Number.isFinite(e.max) ? e.max : "—", assigned.length, exact.length,
+          exact.map(format).join(", ") || "—", other.map(format).join(", ") || "—", issues.join(" · ") || "—"];
+        return "<tr>" + values.map(v => '<td style="white-space:normal;vertical-align:top">' + escNow(String(v)) + "</td>").join("") + "</tr>";
+      });
+      weekendReport.innerHTML = '<summary>Распределение выходных смен · результат автосборки за ' + escNow(selected)
+        + '</summary><div style="overflow:auto"><table class="table" style="min-width:1000px;white-space:normal"><thead><tr>'
+        + ["Сотрудник", "Заявка", "Желаемое", "Максимум", "Назначено", "Совпало", "Даты по заявке", "Без пожелания", "Что не учтено и почему"]
+          .map(t => '<th scope="col">' + t + '</th>').join("")
+        + '</tr></thead><tbody>' + lines.join("") + '</tbody></table></div>';
+      weekendReport.hidden = false;
       materializeAssignments();
       const workplace = workplaces();
       if (workplace) report.push(...workplace.issues);
@@ -2647,6 +2798,7 @@
           if (/^\d+$/.test(k)) { SCH_LINE_NEED["week:" + k] = SCH_LINE_NEED[k]; delete SCH_LINE_NEED[k]; }
         });
         report = [];
+        box.querySelector("#sch-weekend-report").hidden = true;
         render();
         savedSnapshot = snap();
         syncMonth();
@@ -2900,6 +3052,8 @@
       const questions = [
         ["Выходные смены", (a) => a.weekend_none ? "Без выходных смен"
           : days(a.weekend_dates).map((d) => `${date(d)} в ${schWeekendTime(a, d)}`).join(", ")],
+        ["Желаемое количество", a => String(a.weekend_target ?? "Не указано")],
+        ["Личный максимум", a => String(a.weekend_max ?? "Без ограничения")],
         ["Обязательные выходные", (a) => days(a.off_dates).map(date).join(", ")],
         ["3-я смена", (a) => a.third_none ? "Без 3-й смены" : days(a.third_weeks).map((d) =>
           `${date(d)}–${date(Math.min(Number(d) + 4, lastDay))}`).join(", ")],
