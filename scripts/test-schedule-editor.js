@@ -24,6 +24,15 @@ assert.equal(new Set([11, 12, 13, 14].flatMap((day) => officeTeam.slice(0, 4)
 assert.ok(officePlan.issues.some((issue) => issue.includes("11-е: Пестовский")));
 assert.ok(officePlan.issues.some((issue) => issue.includes("15-е: Юрьев")));
 assert.equal(calendar.hasWorkplace("О"), false);
+const rotation = { 11: {north: [3,0,2]}, 12: {north: [3,0,1]}, 13: {north: [3,0,2]}, 18: {north: [0,2,3]} };
+const beforeRotation = JSON.stringify(rotation);
+const weeklyOffice = calendar.workplaceTable(officeTeam.slice().reverse(), [7,11,12,13,16,18], rotation,
+  (id,d) => !(id === 1 && d === 18), "2027-01").split("gs-month")[0];
+assert.match(weeklyOffice, /Северодвинск.*11\.01–13\.01/);
+assert.match(weeklyOffice, /ЦО.*Пестовский<br>Юрьев \(12\)<br>Агарков \(11, 13\)<br>Вторыгин/);
+assert.match(weeklyOffice, /Дистант.*Юрьев \(11, 13\)<br>Агарков \(12\)<\/td><td>—/);
+assert.doesNotMatch(weeklyOffice, /Другой|07\.01|16\.01/);
+assert.equal(JSON.stringify(rotation), beforeRotation);
 const occasions = [{ name: "Тест <script>", birthday: "12-02", started: "2025-12-02" }];
 assert.equal(calendar.events(new Date(2026, 11, 2), occasions).length, 2);
 assert.ok(calendar.html(new Date(2026, 11, 2), occasions).includes("&lt;script&gt;"));

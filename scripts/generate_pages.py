@@ -248,7 +248,7 @@ def main():
             html = (TEMPLATE
                     .replace("__PREFIX__", prefix)
                     .replace("__V__", V)
-                    .replace("__CALENDAR_V__", "20261130-legend" if key in ("start", "graph") else "20261130")
+                    .replace("__CALENDAR_V__", "20261216-north" if key in ("start", "graph") else "20261130")
                     .replace("__STATUS_QUERY__", "&status=20261211" if key == "start" else "")
                     .replace("__DELEGATE_QUERY__", "&delegate=20261211-center" if key == "start" else "")
                     .replace("__OUTBOX_QUERY__", "&outbox=20261211&poll=20261216-load" if key == "start" else "")

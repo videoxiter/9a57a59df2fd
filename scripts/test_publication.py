@@ -76,6 +76,33 @@ class PublicationTest(unittest.TestCase):
         self.assertIn('10:00–15:00', updated)
         self.assertEqual(updated, update_summary(updated, "2026-12", self.cell, self.employees))
 
+    def test_north_weekly_table_uses_saved_roster_and_preserves_summary(self):
+        employees = [{"id": name, "fullName": name + " Тест"} for name in
+                     ["Агарков", "Другой", "Вторыгин", "Юрьев", "Пестовский"]]
+        cell = {e["id"]: {"11": "2", "12": "2", "13": "2", "18": "2"} for e in employees}
+        cell["Юрьев"]["18"] = "О"
+        cell["__workplaces"] = {
+            str(d): {"north": ["Вторыгин", "Пестовский", "Юрьев" if d == 12 else "Агарков"]}
+            for d in (11, 12, 13, 18)
+        }
+        original = copy.deepcopy(cell)
+        _, monthly = build_month("2027-01", cell, employees)
+        self.assertIn("11.01–13.01", monthly)
+        self.assertIn("Юрьев Тест (11, 13)<br/>Агарков Тест (12)", monthly)
+        self.assertIn("Пестовский Тест<br/>Юрьев Тест (12)<br/>Агарков Тест (11, 13)<br/>Вторыгин Тест", monthly)
+        self.assertIn("<h3>Место работы</h3>", monthly)
+        page = ('<h3><u><strong>ДЕКАБРЬ 2026</strong></u></h3>'
+                '<table><tr><td>ночная смена</td></tr></table><table><tr><td>1 смена</td></tr></table>'
+                '<h3>Контакты</h3><table><tr><td>Сохранить</td></tr></table>')
+        summary = update_summary(page, "2027-01", cell, employees)
+        self.assertEqual(summary, update_summary(summary, "2027-01", cell, employees))
+        self.assertEqual(summary.count(">Дистант<"), 1)
+        self.assertIn("Юрьев Тест (11, 13)<br/>Агарков Тест (12)", summary)
+        self.assertIn("<h3>Контакты</h3><table><tr><td>Сохранить</td></tr></table>", summary)
+        self.assertEqual(cell, original)
+        cell.pop("__workplaces")
+        self.assertNotIn(">Дистант<", update_summary(summary, "2027-01", cell, employees))
+
     def test_unexpected_summary_layout_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'таблицы'):
             update_summary('<p>Иная страница</p>', '2026-12', self.cell, self.employees)

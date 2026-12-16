@@ -4,6 +4,8 @@ import html
 import re
 from datetime import date
 
+from confluence_workplaces import is_north_table, north_table
+
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ",
           "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
 WEEKEND = {"I", "II", "III", "1!", "2!", "2Р", "3Р"}
@@ -87,6 +89,10 @@ def update_summary(body, month, cell, employees, known_mentions=None):
             cells.append(value)
         values.append((label, cells))
     weekend_table = table(tables[1][0], [f"{day:02d}.{number:02d}" for day in weekends], values)
+    north = north_table(month, cell, employees, lambda name: content([name]), shade="yellow")
+    if len(tables) > 2 and is_north_table(tables[2][0]):
+        body = body[:tables[2].start()] + body[tables[2].end():]
+    weekend_table += north
     for match, replacement in reversed(list(zip(tables[:2], [weekday_table, weekend_table]))):
         body = body[:match.start()] + replacement + body[match.end():]
     heading = re.compile(r"(<h3\b[^>]*>\s*<u>\s*<strong>)[А-ЯЁ]+\s+\d{4}(</strong>\s*</u>\s*</h3>)")

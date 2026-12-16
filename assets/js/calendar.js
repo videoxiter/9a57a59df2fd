@@ -103,9 +103,42 @@
     if (row?.north?.includes(id)) return "north";
     return "remote";
   }
-  function workplaceTable(people, days, places, isWorking) {
+  function northWeekTable(people, days, places, isWorking, month) {
+    if (!month) return "";
+    const roster = people.filter(p => northRank(p.name) >= 0)
+      .sort((a, b) => northRank(a.name) - northRank(b.name));
+    const [year, number] = month.split("-").map(Number);
+    const weeks = new Map();
+    for (const day of days) {
+      const weekday = (new Date(year, number - 1, day).getDay() + 6) % 7;
+      if (!places[day] || weekday >= 5) continue;
+      const start = day - weekday;
+      if (!weeks.has(start)) weeks.set(start, []);
+      weeks.get(start).push(day);
+    }
+    if (!roster.length || !weeks.size) return "";
+    const columns = [...weeks.values()];
+    const date = d => String(d).padStart(2, "0") + "." + month.slice(5);
+    const cell = (week, code) => {
+      const missing = new Set(week), values = [];
+      for (const { id, name } of roster) {
+        const dates = week.filter(d => isWorking(id, d) && workplaceOf(places, d, id) === code);
+        if (!dates.length) continue;
+        dates.forEach(d => missing.delete(d));
+        values.push(escape(name) + (dates.length === week.length ? "" : " (" + dates.join(", ") + ")"));
+      }
+      if (missing.size && values.length) values.push("— (" + [...missing].join(", ") + ")");
+      return "<td>" + (values.join("<br>") || "—") + "</td>";
+    };
+    const row = (label, code) => '<tr><th scope="row">' + label + "</th>"
+      + columns.map(week => cell(week, code)).join("") + "</tr>";
+    return '<div class="gs-scroll"><table class="gs-table gs-north"><thead><tr><th scope="col">Северодвинск</th>'
+      + columns.map(week => '<th scope="col">' + date(week[0]) + "–" + date(week.at(-1)) + "</th>").join("")
+      + '</tr></thead><tbody>' + row("ЦО", "north") + row("Дистант", "remote") + '</tbody></table></div>';
+  }
+  function workplaceTable(people, days, places, isWorking, month) {
     const marks = { north: "ЦО-С", arkhangelsk: "ЦО-А", remote: "Дист." };
-    return `<div class="gs-scroll"><table class="gs-table gs-month">
+    return northWeekTable(people, days, places, isWorking, month) + `<div class="gs-scroll"><table class="gs-table gs-month">
       <thead><tr><th scope="col">Сотрудник</th>${days.map((day) => `<th scope="col">${day}</th>`).join("")}</tr></thead>
       <tbody>${people.map(({ id, name }) => `<tr><th scope="row">${escape(name)}</th>${days.map((day) => {
         if (!isWorking(id, day)) return "<td>—</td>";

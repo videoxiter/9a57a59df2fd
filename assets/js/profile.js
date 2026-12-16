@@ -1162,7 +1162,7 @@ function robotMenuHtml() {
         const days = Array.from({ length: new Date(year, month, 0).getDate() }, (_, index) => index + 1);
         document.getElementById("gs-workplaces-month").textContent = `${MON_GEN[month - 1]} ${year}`;
         document.getElementById("gs-workplaces-table").innerHTML = calendar.workplaceTable(people, days, locationSchedule.workplaces,
-          (fio, day) => calendar.hasWorkplace(locationSchedule.shifts[fio]?.[day]?.sym));
+          (fio, day) => calendar.hasWorkplace(locationSchedule.shifts[fio]?.[day]?.sym), locationMonth);
       }
       if (GS.period === "today" || GS.period === "tomorrow") {
         const dt = GS.period === "tomorrow" ? addDays(today, 1) : today;

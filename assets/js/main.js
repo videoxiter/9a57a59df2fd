@@ -1965,6 +1965,7 @@
 
     const get = (slug, d) => (cell[slug] || {})[String(d)] || "";
     let remoteAnswers = new Map();
+    let loadedWorkplaceSnapshot = null;
     const workplacePeople = emps.map((e) => ({ id: e.slug, name: e.fio || e.fullName || e.slug }));
     const isWorkplaceShift = (slug, day) => roleCalendar.hasWorkplace(get(slug, day));
     const workplaces = () => {
@@ -2086,10 +2087,11 @@
       renderLines();
       renderLineCalendar(head);
       renderVacs();
-      const workplace = workplaces();
+      const workplace = cell.__workplaces && loadedWorkplaceSnapshot === snap()
+        ? { places: cell.__workplaces } : workplaces();
       box.querySelector("#sch-workplace").hidden = !workplace;
       box.querySelector("#sch-workplace-table").innerHTML = workplace
-        ? roleCalendar.workplaceTable(workplacePeople, days.map(({ d }) => d), workplace.places, isWorkplaceShift) : "";
+        ? roleCalendar.workplaceTable(workplacePeople, days.map(({ d }) => d), workplace.places, isWorkplaceShift, month) : "";
       const review = lineReview();
       const warning = box.querySelector("#sch-line-review");
       warning.hidden = !review.length;
@@ -2968,6 +2970,7 @@
         report = [];
         box.querySelector("#sch-weekend-report").hidden = true;
         box.querySelector("#sch-third-report").hidden = true;
+        loadedWorkplaceSnapshot = cell.__workplaces ? snap() : null;
         render();
         savedSnapshot = snap();
         syncMonth();

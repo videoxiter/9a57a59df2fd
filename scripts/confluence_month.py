@@ -7,6 +7,7 @@ from datetime import date
 from schedule_lines import weekly_lines, line_coverage_issues, coverage_message
 from confluence_absences import KINDS as ABSENCE_KINDS, build_absences
 from confluence_dates import build_dates
+from confluence_workplaces import north_table
 from confluence_elapsed import highlight_elapsed_days
 
 MONTHS = ["", "ЯНВАРЬ", "ФЕВРАЛЬ", "МАРТ", "АПРЕЛЬ", "МАЙ", "ИЮНЬ", "ИЮЛЬ", "АВГУСТ", "СЕНТЯБРЬ", "ОКТЯБРЬ", "НОЯБРЬ", "ДЕКАБРЬ"]
@@ -191,6 +192,7 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
         heading = "РАСПРЕДЕЛЕНИЕ ПО РОЛЯМ" if roles_mode else "РАСПРЕДЕЛЕНИЕ ПО ЛИНИЯМ"
         body += f'<p><br /></p><h2>{heading}</h2>' + table_open(2,61.8576) + '<tbody>' + line_header + ''.join(line_rows) + '</tbody></table>'
     if "__workplaces" in cell:
+        body += north_table(month, cell, ordered, person)
         places = cell["__workplaces"]
         shifts = cell.get("__assignments") or {}
         work_rows = []
