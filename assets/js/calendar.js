@@ -103,7 +103,7 @@
     if (row?.north?.includes(id)) return "north";
     return "remote";
   }
-  function northWeekTable(people, days, places, isWorking, month) {
+  function northWeekTable(people, days, places, isWorking, month, editor = false) {
     if (!month) return "";
     const roster = people.filter(p => northRank(p.name) >= 0)
       .sort((a, b) => northRank(a.name) - northRank(b.name));
@@ -132,13 +132,15 @@
     };
     const row = (label, code) => '<tr><th scope="row">' + label + "</th>"
       + columns.map(week => cell(week, code)).join("") + "</tr>";
-    return '<div class="gs-scroll"><table class="gs-table gs-north"><thead><tr><th scope="col">Северодвинск</th>'
+    const classes = editor ? "sch-table sch-line-summary" : "gs-table";
+    return '<table class="' + classes + ' gs-north">'
+      + '<caption>Северодвинск по рабочим неделям</caption><thead><tr><th scope="col">Место работы</th>'
       + columns.map(week => '<th scope="col">' + date(week[0]) + "–" + date(week.at(-1)) + "</th>").join("")
-      + '</tr></thead><tbody>' + row("ЦО", "north") + row("Дистант", "remote") + '</tbody></table></div>';
+      + '</tr></thead><tbody>' + row("ЦО", "north") + row("Дистант", "remote") + '</tbody></table>';
   }
-  function workplaceTable(people, days, places, isWorking, month) {
+  function workplaceTable(people, days, places, isWorking) {
     const marks = { north: "ЦО-С", arkhangelsk: "ЦО-А", remote: "Дист." };
-    return northWeekTable(people, days, places, isWorking, month) + `<div class="gs-scroll"><table class="gs-table gs-month">
+    return `<div class="gs-scroll"><table class="gs-table gs-month">
       <thead><tr><th scope="col">Сотрудник</th>${days.map((day) => `<th scope="col">${day}</th>`).join("")}</tr></thead>
       <tbody>${people.map(({ id, name }) => `<tr><th scope="row">${escape(name)}</th>${days.map((day) => {
         if (!isWorking(id, day)) return "<td>—</td>";
@@ -216,5 +218,5 @@
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
   window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments,
-    northRank, planWorkplaces, workplaceOf, workplaceTable, workplaceTitles, hasWorkplace };
+    northRank, planWorkplaces, workplaceOf, northWeekTable, workplaceTable, workplaceTitles, hasWorkplace };
 })();

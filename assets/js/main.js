@@ -1879,6 +1879,7 @@
         Повторное нажатие снимает выбранную роль.</p>
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
+      <div class="sch-wrap" id="sch-north-summary" hidden></div>
       <div class="sch-lines" id="sch-lines"></div>
       <details class="sch-report" id="sch-workplace" hidden>
         <summary>Место работы</summary>
@@ -2090,8 +2091,12 @@
       const workplace = cell.__workplaces && loadedWorkplaceSnapshot === snap()
         ? { places: cell.__workplaces } : workplaces();
       box.querySelector("#sch-workplace").hidden = !workplace;
+      const north = box.querySelector("#sch-north-summary");
+      const workplaceArgs = [workplacePeople, days.map(({ d }) => d), workplace?.places, isWorkplaceShift];
+      north.innerHTML = workplace ? roleCalendar.northWeekTable(...workplaceArgs, month, true) : "";
+      north.hidden = !north.innerHTML;
       box.querySelector("#sch-workplace-table").innerHTML = workplace
-        ? roleCalendar.workplaceTable(workplacePeople, days.map(({ d }) => d), workplace.places, isWorkplaceShift, month) : "";
+        ? roleCalendar.workplaceTable(...workplaceArgs) : "";
       const review = lineReview();
       const warning = box.querySelector("#sch-line-review");
       warning.hidden = !review.length;

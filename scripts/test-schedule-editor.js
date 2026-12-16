@@ -26,8 +26,8 @@ assert.ok(officePlan.issues.some((issue) => issue.includes("15-е: Юрьев"))
 assert.equal(calendar.hasWorkplace("О"), false);
 const rotation = { 11: {north: [3,0,2]}, 12: {north: [3,0,1]}, 13: {north: [3,0,2]}, 18: {north: [0,2,3]} };
 const beforeRotation = JSON.stringify(rotation);
-const weeklyOffice = calendar.workplaceTable(officeTeam.slice().reverse(), [7,11,12,13,16,18], rotation,
-  (id,d) => !(id === 1 && d === 18), "2027-01").split("gs-month")[0];
+const weeklyOffice = calendar.northWeekTable(officeTeam.slice().reverse(), [7,11,12,13,16,18], rotation,
+  (id,d) => !(id === 1 && d === 18), "2027-01");
 assert.match(weeklyOffice, /Северодвинск.*11\.01–13\.01/);
 assert.match(weeklyOffice, /ЦО.*Пестовский<br>Юрьев \(12\)<br>Агарков \(11, 13\)<br>Вторыгин/);
 assert.match(weeklyOffice, /Дистант.*Юрьев \(11, 13\)<br>Агарков \(12\)<\/td><td>—/);
@@ -460,6 +460,9 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await january.click("sch-load");
   january.select("#sch-wish-priority").listeners.change({ target: { value: "profile-agarov" } });
   const jan = await january.auto();
+  assert.equal(january.select("#sch-north-summary").hidden, false);
+  assert.match(january.select("#sch-north-summary").html, /sch-line-summary.*Северодвинск по рабочим неделям.*Дистант/);
+  assert.doesNotMatch(january.select("#sch-workplace-table").html, /gs-north/);
   assert.match(january.select("#sch-weekend-report").html, /Что не учтено/);
   const limited = await setup({ targetMonth: "2027-01", previousMonth: "2026-12", answers: [
     answer("melnikov", { weekend_none: true }),

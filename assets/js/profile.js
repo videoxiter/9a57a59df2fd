@@ -1091,6 +1091,7 @@ function robotMenuHtml() {
       </div>
 
       <div class="gs-panel" id="gs-panel"></div>
+      <div class="gs-scroll" id="gs-north-summary" hidden></div>
       <details class="gs-hist" id="gs-workplaces" hidden>
         <summary><i class="ph-bold ph-map-pin"></i> Место работы отдела <span class="muted" id="gs-workplaces-month"></span></summary>
         <div id="gs-workplaces-table"></div>
@@ -1154,6 +1155,8 @@ function robotMenuHtml() {
       const locationMonth = GS.period === "tomorrow" ? isoOf(addDays(today, 1)) : iso;
       const locationSchedule = SCHED.months[locationMonth];
       const workplacePanel = document.getElementById("gs-workplaces");
+      const north = document.getElementById("gs-north-summary");
+      north.hidden = true;
       workplacePanel.hidden = !locationSchedule?.workplaces;
       if (!workplacePanel.hidden) {
         const [year, month] = locationMonth.split("-").map(Number);
@@ -1161,8 +1164,11 @@ function robotMenuHtml() {
           .map((name) => ({ id: name, name }));
         const days = Array.from({ length: new Date(year, month, 0).getDate() }, (_, index) => index + 1);
         document.getElementById("gs-workplaces-month").textContent = `${MON_GEN[month - 1]} ${year}`;
-        document.getElementById("gs-workplaces-table").innerHTML = calendar.workplaceTable(people, days, locationSchedule.workplaces,
-          (fio, day) => calendar.hasWorkplace(locationSchedule.shifts[fio]?.[day]?.sym), locationMonth);
+        const workplaceArgs = [people, days, locationSchedule.workplaces,
+          (fio, day) => calendar.hasWorkplace(locationSchedule.shifts[fio]?.[day]?.sym)];
+        north.innerHTML = calendar.northWeekTable(...workplaceArgs, locationMonth);
+        north.hidden = !north.innerHTML;
+        document.getElementById("gs-workplaces-table").innerHTML = calendar.workplaceTable(...workplaceArgs);
       }
       if (GS.period === "today" || GS.period === "tomorrow") {
         const dt = GS.period === "tomorrow" ? addDays(today, 1) : today;
