@@ -122,7 +122,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     WD_SHORT: ["вс", "пн", "вт", "ср", "чт", "пт", "сб"],
     WD_FULL: ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"] };
   const exposed = await vm.runInNewContext(source.slice(start, end)
-    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird, schCanWeekend }));", context);
+    + "\ninitSchedulePage().then(() => ({ schDayLines, schTotals, schWorkingWeeks, schMonthDays, schCanThird, schCanWeekend, schPlanThirdWeeks }));", context);
   await new Promise(setImmediate); // автоматическая первоначальная загрузка редактора
   select("#sch-month").value = targetMonth;
   const click = async (id) => select("#" + id).listeners.click();
@@ -396,6 +396,41 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(customPlan, "melnikov", 20), "НВ");
   assert.equal(at(customPlan, "melnikov", 31), "Я");
   assert.ok(!Object.values(customPlan.__assignments[20]).flat().includes("profile-melnikov"));
+  // Сравниваем с расчётом без закреплений, включая отработку и обе смены 7-го.
+  rules.thirdWeeks = { 11: "profile-khasanov", 18: "profile-yuryev", 25: "profile-vtorygin" };
+  const pinnedPlan = await custom.auto();
+  for (const [start, id] of Object.entries(rules.thirdWeeks)) {
+    for (let d = +start; d < +start + 5; d++) {
+      assert.equal(pinnedPlan[id][d], "3");
+      assert.equal(shiftsOn(pinnedPlan, d, "3"), 1);
+      assert.deepEqual(Array.from(pinnedPlan.__assignments[d]["С10"]), [id]);
+    }
+  }
+  for (const id of Object.keys(customPlan).filter(k => k.startsWith("profile-"))) {
+    for (const d of [1,2,3,4,5,6,7,8,9,10,16,17,23,24,30,31]) {
+      assert.equal(pinnedPlan[id][d], customPlan[id][d]);
+    }
+  }
+  assert.match(custom.select("#sch-third-report").html, /закреплено руководителем.*Другие кандидаты/);
+  rules.thirdWeeks[11] = "profile-frolov";
+  await custom.click("sch-auto"); await custom.click("sch-auto-run");
+  assert.match(custom.select("#sch-msg").textContent, /Закрепление третьей смены/);
+  delete rules.thirdWeeks;
+  const member = (slug, days, params = {}) => ({ person: { slug }, work: new Set(days),
+    none: false, wishes: new Set(), history: 0, ...params });
+  const thirdPicks = (team, starts = [1], fixed = {}) => Array.from(custom.schPlanThirdWeeks({
+    team, weeks: new Map(starts.map(d => [d, [d, d + 1]])), fixed,
+  }).rows, row => row.choice?.member.person.slug);
+  const allDays = [1, 2, 8, 9, 15, 16];
+  const flexible = member("a", allDays);
+  // Простой последовательный выбор отдал бы обе недели первому.
+  assert.deepEqual(thirdPicks([flexible, member("b", [1, 2], { none: true })], [1, 8]), ["b", "a"]);
+  assert.deepEqual(thirdPicks([member("b", [1, 2], { none: true }), flexible]), ["a"]);
+  assert.deepEqual(thirdPicks([flexible, member("b", [1, 2, 30])]), ["b"]);
+  assert.deepEqual(thirdPicks([member("b", allDays, { history: 5 }), flexible]), ["a"]);
+  assert.deepEqual(thirdPicks([flexible, member("b", allDays, { wishes: new Set([1, 8]) })], [1, 8]), ["b", "b"]);
+  assert.deepEqual(thirdPicks([flexible, member("b", allDays)], [1, 8], { 8: "a" }), ["b", "a"]);
+  assert.deepEqual(thirdPicks([flexible], [1, 8, 15]), ["a", "a", "a"]);
   rules.fixed.push({ day: 31, time: "05:00", id: "profile-melnikov" });
   await custom.click("sch-auto"); await custom.click("sch-auto-run");
   assert.match(custom.select("#sch-msg").textContent, /График не изменён/);

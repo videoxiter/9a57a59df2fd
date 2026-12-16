@@ -1604,6 +1604,61 @@
     return { slots, team, reason, wanted };
   }
   const schWeekendTime = (answer, day) => answer.weekend_times?.[day] || answer.weekend_time || "05:00";
+  // Состояния с одинаковым числом недель у каждого сотрудника имеют
+  // одинаковые варианты продолжения. Оставляем лучший из таких планов.
+  function schPlanThirdWeeks({ weeks, team, fixed, priority }) {
+    const better = (a, b) => {
+      const i = a.findIndex((v, k) => v !== b[k]);
+      return i >= 0 && a[i] < b[i];
+    };
+    const zero = team.map(() => 0);
+    let plans = new Map([["", { counts: zero, score: [0, 0, 0, 0], picks: [] }]]);
+    const rows = [];
+    for (const key of Object.keys(fixed)) {
+      if (!weeks.has(Number(key)) || String(Number(key)) !== key || !fixed[key]) {
+        return { error: "Проверьте закрепление третьей смены на неделю " + key };
+      }
+    }
+    for (const [start, dates] of weeks) {
+      const pin = fixed[start];
+      const options = team.map((member, index) => {
+        const available = dates.filter(d => member.work.has(d)).length;
+        const wanted = !member.none && member.wishes.has(start);
+        const rank = [-available, -Number(start <= 0 && member.continues),
+          -Number(member.person === priority && wanted), Number(member.person === priority && member.none),
+          -Number(wanted)];
+        return { member, index, available, wanted, rank };
+      }).filter(x => x.available);
+      const locked = options.find(x => x.member.person.slug === pin);
+      if (pin && locked?.available !== dates.length) {
+        return { error: "Закрепление третьей смены на " + dates[0] + "–" + dates.at(-1)
+          + " недоступно. Проверьте допуск, отпуск, отгулы и отдых." };
+      }
+      const top = options.reduce((best, x) => !best || better(x.rank, best.rank) ? x : best, null);
+      const choices = locked ? [locked] : options.filter(x => !better(top.rank, x.rank));
+      rows.push({ start, dates, options, pin });
+      const next = new Map();
+      for (const plan of plans.values()) {
+        for (const choice of choices.length ? choices : [null]) {
+          const counts = plan.counts.slice(), score = plan.score.slice();
+          if (choice) {
+            const { index, member } = choice;
+            score[0] += counts[index]++;
+            score[1] += Number(member.none);
+            score[2] += member.work.size;
+            score[3] += member.history;
+          }
+          const key = counts.join(",");
+          if (!next.has(key) || better(score, next.get(key).score)) {
+            next.set(key, { counts, score, picks: [...plan.picks, choice] });
+          }
+        }
+      }
+      plans = next;
+    }
+    const best = [...plans.values()].reduce((a, b) => better(b.score, a.score) ? b : a);
+    return { rows: rows.map((row, i) => ({ ...row, choice: best.picks[i] })) };
+  }
   function schTotals(symbols) {
     const weekend = symbols.filter((s) => ["I", "II", "III", "1!", "2!", "2Р", "3Р"].includes(s)).length;
     const total = symbols.filter((s) => s && !["О", "В", "Б", "X", "Х", "НВ"].includes(s)).length;
@@ -1808,6 +1863,7 @@
         </div>
       </div>
       <details class="sch-report" id="sch-weekend-report" hidden></details>
+      <details class="sch-report" id="sch-third-report" hidden></details>
       <details class="sch-report" id="sch-report" hidden>
         <summary id="sch-report-summary">Замечания автосборки</summary>
         <ul id="sch-report-list"></ul>
@@ -2542,6 +2598,34 @@
         }),
       });
       if (plannedWeekends.error) return rejectPlan(plannedWeekends.error);
+      const thirdRows = new Map();
+      if (selected >= "2027-01") {
+        const weeks = new Map();
+        for (const { d, wd } of days.filter(x => weekdays.has(x.d))) {
+          const start = d - ((wd + 6) % 7);
+          if (!weeks.has(start)) weeks.set(start, []);
+          weeks.get(start).push(d);
+        }
+        const team = plannedWeekends.team.filter(e => schCanThird(e.person)).map(e => {
+          const a = answer(e.person), work = new Set();
+          let streak = e.carried;
+          for (const { d } of days) {
+            const working = e.booked.has(d) || e.makeup === d ||
+              (weekdays.has(d) && !onVacation(e.person, d) && !offDay(e.person, d));
+            if (working && streak < 6) { work.add(d); streak++; }
+            else streak = 0;
+          }
+          return { person: e.person, work, none: !!a.third_none,
+            wishes: new Set((a.third_weeks || []).map(Number)),
+            continues: carried.get(e.id) === "3", history: shiftHistory.get(e.id + ":3") || 0 };
+        });
+        const third = schPlanThirdWeeks({ weeks, team, fixed: rules?.thirdWeeks || {}, priority });
+        if (third.error) return rejectPlan(third.error);
+        for (const row of third.rows) {
+          thirdRows.set(row.start, row);
+          weeklyThird.set(row.start, row.choice ? [row.choice.member.person] : []);
+        }
+      }
       pushUndo();
       const exchangeRevision = cell.__exchange_revision;
       cell = priority ? { __wishPriority: priority.slug } : {};
@@ -2632,6 +2716,7 @@
             weeklyThird.set(weekStart, candidates.filter((e) => workdays.some((x) => canThird(e, x.d))).slice(0, need));
           }
           const thirdTeam = weeklyThird.get(weekStart);
+          const weekPlan = thirdRows.get(weekStart);
           const line22Candidates = line22.who.map((key) => emps.find((e) => schInLine([key], e) && eligibleDay(e))).filter(Boolean);
           for (const e of line22Candidates.slice(0, roleMode() ? 0 : needFor(line22))) assign(e, day, "2");
           const firstCandidates = emps.filter((e) => eligible(e) && !dayOnly(e) && !thirdTeam.includes(e)).sort(byShift("1"));
@@ -2649,12 +2734,14 @@
           for (const e of thirdTeam.filter(eligibleDay)) {
             assign(e, day, "3");
             thirdCount++;
-            if (!wantThird(e)) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(e.slug)} (на рабочую неделю)`);
+            if (!weekPlan && !wantThird(e)) report.push(`${day.d}-е: 3-я смена — назначен без пожелания: ${fio(e.slug)} (на рабочую неделю)`);
           }
           if (thirdCount < thirdTeam.length) {
             const candidates = emps.filter((e) => eligibleDay(e) && schCanThird(e))
               .sort((a, b) => Number(isPriority(b) && wantThird(b)) - Number(isPriority(a) && wantThird(a))
                 || Number(isPriority(a) && answer(a).third_none) - Number(isPriority(b) && answer(b).third_none)
+                || (weekPlan ? Number(wantThird(b)) - Number(wantThird(a))
+                  || Number(!!answer(a).third_none) - Number(!!answer(b).third_none) : 0)
                 || byShift("3")(a, b));
             for (const third of candidates.slice(0, thirdTeam.length - thirdCount)) {
               assign(third, day, "3");
@@ -2755,6 +2842,27 @@
           .map(t => '<th scope="col">' + t + '</th>').join("")
         + '</tr></thead><tbody>' + lines.join("") + '</tbody></table></div>';
       weekendReport.hidden = false;
+      const thirdReport = box.querySelector("#sch-third-report");
+      thirdReport.hidden = !thirdRows.size;
+      const thirdLines = [...thirdRows.values()].map(({ start, dates, options, choice, pin }) => {
+        const range = dates[0] + "–" + dates.at(-1);
+        if (!choice) return range + " — нет доступного сотрудника";
+        const { member, wanted } = choice;
+        const status = x => x.member.none ? "просил без третьей" : x.wanted ? "по заявке"
+          : byAnswer.has(x.member.person.slug) || byAnswer.has(x.member.person.alias) ? "без заявки" : "нет ответа";
+        const reason = pin ? "закреплено руководителем" : start <= 0 && member.continues ? "продолжение недели"
+          : wanted ? (member.person === priority ? "приоритет по заявке" : "по заявке") : "баланс недель и нагрузки";
+        const alternatives = options.filter(x => x !== choice && x.available === dates.length)
+          .map(x => fio(x.member.person.slug) + " (" + status(x) + ")").join(", ");
+        const note = range + " — " + fio(member.person.slug) + ", " + reason
+          + (wanted ? "" : ", " + status(choice));
+        if (!wanted) report.push("3-я смена " + note);
+        return note + ". Рабочих дней за месяц — " + member.work.size
+          + ", третьих смен в прошлом месяце — " + member.history
+          + ". Другие кандидаты на всю неделю — " + (alternatives || "нет") + ".";
+      });
+      thirdReport.innerHTML = "<summary>Третьи смены · результат автосборки за " + escNow(selected)
+        + "</summary><ul>" + thirdLines.map(line => "<li>" + escNow(line) + "</li>").join("") + "</ul>";
       materializeAssignments();
       const workplace = workplaces();
       if (workplace) report.push(...workplace.issues);
@@ -2859,6 +2967,7 @@
         });
         report = [];
         box.querySelector("#sch-weekend-report").hidden = true;
+        box.querySelector("#sch-third-report").hidden = true;
         render();
         savedSnapshot = snap();
         syncMonth();
