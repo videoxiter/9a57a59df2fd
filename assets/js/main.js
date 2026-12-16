@@ -1464,7 +1464,7 @@
   /* экранирование для шаблонов: нужно и редактору, и разделу «График на месяц»
      (раньше helper был только внутри initStaffPage — раздел падал с ошибкой) */
   const escNow = (s) => String(s == null ? "" : s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
-  const SCH_SYMBOLS = ["2", "1", "3", "В", "I", "II", "III", "1!", "2!", "Ср", "Т", "О", "Б", "X", "НВ", "Д", "У", "К"];
+  const SCH_SYMBOLS = ["2", "1", "3", "В", "I", "II", "III", "1!", "2!", "Ср", "Т", "О", "Б", "X", "НВ", "Я", "Д", "У", "К"];
   const SCH_DAY_OFF = new Map([
     ["В", "Выходной"], ["О", "Отпуск"], ["Б", "Больничный"], ["У", "Учебный отпуск"],
     ["X", "Отгул за свой счёт"], ["Х", "Отгул за свой счёт"], ["НВ", "Отгул с отработкой"],
@@ -1472,10 +1472,10 @@
   const SCH_KIND = {
     "1": "shift", "2": "shift", "3": "shift", "I": "week", "II": "week", "III": "week", "1!": "week", "2!": "week",
     "В": "off", "О": "vac", "Б": "sick", "У": "study", "X": "dayoff",
-    "НВ": "dayoff", "Д": "extra", "К": "trip", "Ср": "duty", "Т": "duty",
+    "НВ": "dayoff", "Я": "extra", "Д": "extra", "К": "trip", "Ср": "duty", "Т": "duty",
   };
   const SCH_SHIFT_CODES = new Set(["1", "2", "3", "I", "II", "III", "1!", "2!", "2Р", "3Р"]);
-  const SCH_WORK_CODES = new Set([...SCH_SHIFT_CODES, "Д", "Ср", "Т"]);
+  const SCH_WORK_CODES = new Set([...SCH_SHIFT_CODES, "Д", "Ср", "Т", "Я"]);
   const schCanWeekend = (employee) => !schInLine([
     "yakovlev", "яковлев", "cb3d9562760a",
     "pospelova", "поспелова", "d2b44b366961",
@@ -1485,11 +1485,12 @@
   const schCanThird = (employee) => !schInLine(SCH_THIRD_EXCLUDED, employee);
   // Сначала планируем весь месяц. Будни и роли строятся уже по итоговым выходным.
   function schPlanWeekends({ slots, team, priority, previous, forcedWork }) {
-    const wanted = (e, s) => !e.none && e.wishes.get(s.d) === s.time;
+    const wanted = (e, s) => !e.none && (e.wishes.get(s.d) === s.time
+      || (e.wishes.has(s.d) && e.extraTime === s.time));
     const days = new Set(slots.map(s => s.d));
     for (const e of team) {
       e.booked = new Set();
-      e.options = slots.filter(s => wanted(e, s) && !e.block(s)).length;
+      e.options = new Set(slots.filter(s => wanted(e, s) && !e.block(s)).map(s => s.d)).size;
     }
     const reason = (e, s) => {
       const blocked = e.block(s);
@@ -1497,7 +1498,7 @@
       if (e.booked.size >= e.max) return "личный максимум";
       if (e.booked.has(s.d)) return "другая смена в этот день";
       if (e.booked.has(s.d - 1) || e.booked.has(s.d + 1)) return "смена в соседний день";
-      const work = d => e.booked.has(d) || (!days.has(d) && forcedWork(e, d));
+      const work = d => e.booked.has(d) || e.makeup === d || (!days.has(d) && forcedWork(e, d));
       let streak = 1;
       for (let d = s.d - 1; d >= 1 && work(d); d--) streak++;
       if (streak === s.d) streak += e.carried;
@@ -1510,7 +1511,13 @@
       if (e) e.booked.add(s.d);
     };
     const count = e => e.booked.size;
-    const byLoad = (a, b) => count(a) - count(b) || previous(a) - previous(b);
+    for (const s of slots.filter(s => s.fixed)) {
+      const e = team.find(x => x.id === s.fixed);
+      const error = e ? reason(e, s) : "нет сотрудника";
+      if (error) return { error: s.d + "-е " + s.time + " — " + error };
+      set(s, e);
+    }
+    const byLoad = (a, b) => count(a) - count(b) || b.preference - a.preference || previous(a) - previous(b);
     // В каждом проходе даём по одной смене, начиная с наименее гибких заявок.
     const order = team.slice().sort((a, b) => a.options - b.options || byLoad(a, b));
     const choose = e => slots.filter(s => !s.owner && wanted(e, s) && !reason(e, s))
@@ -1518,7 +1525,7 @@
       .sort((a, b) => a.others - b.others || a.s.d - b.s.d)[0]?.s;
     const first = team.find(e => e.id === priority);
     if (first) {
-      for (const s of slots) if (wanted(first, s) && !reason(first, s) && count(first) < first.target) set(s, first);
+      for (const s of slots) if (!s.owner && wanted(first, s) && !reason(first, s) && count(first) < first.target) set(s, first);
     }
     for (let pass = 0; pass < slots.length; pass++) {
       let changed = false;
@@ -1547,7 +1554,7 @@
         if (e === first && wanted(e, s) && -priorityMiss < e.target) priorityMiss--;
         history += previous(e);
       }
-      let deficit = 0, excess = 0, spread = 0, scarcity = 0;
+      let deficit = 0, excess = 0, spread = 0, scarcity = 0, preference = 0;
       for (const e of team) {
         const n = count(e);
         if (Number.isFinite(e.target)) {
@@ -1555,9 +1562,10 @@
           excess += Math.max(0, n - e.target);
         }
         spread += n * n;
+        preference -= n * e.preference;
         scarcity += n * e.options;
       }
-      return [empty, refused, priorityMiss, deficit, excess, missed, spread, scarcity, history];
+      return [empty, refused, priorityMiss, deficit, excess, missed, spread, preference, scarcity, history];
     }
     let best = score();
     function improves() {
@@ -1571,6 +1579,7 @@
     for (let pass = 0; pass < slots.length; pass++) {
       let changed = false;
       for (const [i, s] of slots.entries()) {
+        if (s.fixed) continue;
         for (const e of order) {
           const old = s.owner;
           if (e === old || reason(e, s)) continue;
@@ -1580,7 +1589,7 @@
         }
         for (const other of slots.slice(i + 1)) {
           const a = s.owner, b = other.owner;
-          if (a === b) continue;
+          if (other.fixed || a === b) continue;
           set(s, null); set(other, null);
           if ((!a || !reason(a, other)) && (!b || !reason(b, s))) {
             set(s, b); set(other, a);
@@ -2349,11 +2358,13 @@
       const previousDays = schMonthDays(previousMonth);
       const days = schMonthDays(month);
       const overlap = (days[0].wd + 6) % 7;
-      const [poll, previous, vacationRes, flagRes] = await Promise.all([
+      const hasRules = selected === "2027-01";
+      const [poll, previous, vacationRes, flagRes, rulesRes] = await Promise.all([
         A.pollSummary("p-" + selected),
         A.scheduleGet(previousMonth),
         A.vacationsGet(selected),
         A.flagsGet(selected),
+        hasRules ? A.profileGet("__schedule_rules_" + selected) : null,
       ]);
       if (month !== selected || selected !== (box.querySelector("#sch-month").value || nextMonth)) return;
       if (!poll?.ok) { setMsg("Не удалось загрузить пожелания. График не изменён."); return; }
@@ -2369,12 +2380,25 @@
       }
 
       const byAnswer = new Map((poll.list || []).map((r) => [r.emp_slug, r.answers || {}]));
-      remoteAnswers = pollRemoteAnswers(poll.list);
+      const rules = rulesRes?.payload?.autoRules;
+      if (hasRules && (!rulesRes?.ok || rules?.month !== selected || !Array.isArray(rules.fixed))) {
+        setMsg("Не удалось загрузить индивидуальные условия месяца. График не изменён.");
+        return;
+      }
+      const rule = e => rules?.people?.[e.slug] || {};
+      const originalAnswer = e => byAnswer.get(e.slug) || byAnswer.get(e.alias) || {};
+      const overrides = new Map(emps.map(e => {
+        const a = originalAnswer(e);
+        const { allowWeekend, maximum, leave } = rule(e);
+        return [e.slug, { ...a, weekend_none: allowWeekend ? false : a.weekend_none,
+          weekend_max: Math.min(a.weekend_max ?? Infinity, maximum ?? Infinity),
+          off_dates: leave ? [...(a.off_dates || []), leave] : a.off_dates }];
+      }));
       const putAuto = (slug, day, value) => {
         if (!lineDay(day) && (value === "X" || (!schCanWeekend(bySlug.get(slug)) && SCH_WORK_CODES.has(value)))) value = "В";
         put(slug, day, value);
       };
-      const answer = (e) => byAnswer.get(e.slug) || byAnswer.get(e.alias) || {};
+      const answer = (e) => overrides.get(e.slug) || {};
       const prioritySlug = cell.__wishPriority || "";
       const priority = emps.find((e) => e.slug === prioritySlug);
       const isPriority = (e) => e === priority;
@@ -2406,7 +2430,8 @@
           const sameWeek = day.d > previousDays.length - overlap;
           if (SCH_SHIFT_CODES.has(sym)) recordShift(e, sym);
           if (["I", "II", "III", "1!", "2!", "2Р", "3Р"].includes(sym)) lastWeekend.set(e.slug, day.d - previousDays.length);
-          if (SCH_SHIFT_CODES.has(sym) || sym === "Д") increment(consec, e.slug);
+          if (sym === "Я") lastWeekend.set(e.slug, day.d - previousDays.length);
+          if (SCH_SHIFT_CODES.has(sym) || sym === "Д" || sym === "Я") increment(consec, e.slug);
           else consec.set(e.slug, 0);
           if (sameWeek && day.wd >= 1 && day.wd <= 5 && !day.holiday && ["1", "2", "3"].includes(sym)) {
             carried.set(e.slug, sym);
@@ -2414,21 +2439,15 @@
         }
       }
 
-      pushUndo();
-      const exchangeRevision = cell.__exchange_revision;
-      cell = priority ? { __wishPriority: priority.slug } : {};
-      if (exchangeRevision) cell.__exchange_revision = exchangeRevision;
-      if (selected >= "2026-12") cell.__role_version = 1;
-      report = [];
-      if (priority) {
-        report.push(`Приоритет пожеланий — ${fio(priority.slug)}.`);
-        if (!byAnswer.has(priority.slug) && !byAnswer.has(priority.alias)) {
-          report.push(`${fio(priority.slug)} — ответы на опрос отсутствуют, приоритетные пожелания не заданы.`);
-        }
-      }
+      const previousVacations = vacations, previousFlags = flags;
+      const rejectPlan = reason => {
+        vacations = previousVacations;
+        flags = previousFlags;
+        setMsg("График не изменён. " + reason);
+      };
       vacations = vacationRes.list || [];
       flags = flagRes.list || [];
-      if (overlap && !previousCell && !previousSource) report.push("График прошлого месяца отсутствует. Переходная неделя собрана по доступным пожеланиям.");
+
 
       const assign = (e, day, shift) => {
         putAuto(e.slug, day.d, shift);
@@ -2482,6 +2501,20 @@
         && (day.holiday || day.wd === 0 || day.wd === 6))
         .flatMap(day => window.OTP_CALENDAR.weekendSlots(selected, day.d)
           .map(([time, shift]) => ({ d: day.d, time, shift })));
+      for (const { day, time, id } of rules?.fixed || []) {
+        const slot = weekendSlots.find(s => s.d === day && s.time === time);
+        if (!slot || slot.fixed || !id) return rejectPlan("Проверьте закрепление на " + day + "-е.");
+        slot.fixed = id;
+      }
+      for (const [id, { leave, makeup }] of Object.entries(rules?.people || {})) {
+        const person = emps.find(e => e.slug === id);
+        if (!person) return rejectPlan("Проверьте состав сотрудников.");
+        if (!leave && !makeup) continue;
+        if (!weekdays.has(leave) || !weekendSlots.some(s => s.d === makeup) ||
+            !schCanWeekend(person) || offDay(person, makeup) || onVacation(person, makeup) || onVacation(person, leave)) {
+          return rejectPlan("Проверьте даты отгула и отработки для " + fio(id));
+        }
+      }
       const plannedWeekends = schPlanWeekends({
         slots: weekendSlots, priority: prioritySlug,
         previous: e => weekendUsed.get(e.id) || 0,
@@ -2492,10 +2525,13 @@
           const limit = value => Number.isInteger(value) && value >= 0 ? value : Infinity;
           return {
             person, id: person.slug, carried: consec.get(person.slug) || 0,
+            preference: a.weekend_preference === "more" ? 1 : a.weekend_preference === "less" ? -1 : 0,
+            makeup: rule(person).makeup, extraTime: rule(person).extraTime,
             none: !!a.weekend_none, target: limit(a.weekend_target), max: limit(a.weekend_max),
             wishes: new Map((a.weekend_dates || []).map(d => [Number(d), schWeekendTime(a, d)])),
             block: ({ d, shift }) => {
               if (!schCanWeekend(person)) return "нет допуска";
+              if (Math.abs(d - rule(person).makeup) <= 1) return "отработка в этот или соседний день";
               if (onVacation(person, d)) return "отпуск";
               if (offDay(person, d)) return "обязательный выходной";
               if (d === 1 && lastWeekend.get(person.slug) === 0) return "смена в конце прошлого месяца";
@@ -2505,6 +2541,21 @@
           };
         }),
       });
+      if (plannedWeekends.error) return rejectPlan(plannedWeekends.error);
+      pushUndo();
+      const exchangeRevision = cell.__exchange_revision;
+      cell = priority ? { __wishPriority: priority.slug } : {};
+      if (exchangeRevision) cell.__exchange_revision = exchangeRevision;
+      if (selected >= "2026-12") cell.__role_version = 1;
+      report = [];
+      if (priority) {
+        report.push(`Приоритет пожеланий — ${fio(priority.slug)}.`);
+        if (!byAnswer.has(priority.slug) && !byAnswer.has(priority.alias)) {
+          report.push(`${fio(priority.slug)} — ответы на опрос отсутствуют, приоритетные пожелания не заданы.`);
+        }
+      }
+      remoteAnswers = pollRemoteAnswers(poll.list);
+      if (overlap && !previousCell && !previousSource) report.push("График прошлого месяца отсутствует. Переходная неделя собрана по доступным пожеланиям.");
       for (const day of days) {
         const januaryClosure = selected.endsWith("-01") && day.d <= 2;
         const noShifts = day.noShifts || flagOf(day.d) === "holiday";
@@ -2513,6 +2564,8 @@
         const transition = overlap && day.d <= 7 - overlap;
         for (const e of emps) {
           if (januaryClosure) put(e.slug, day.d, "X");
+          else if (rule(e).leave === day.d) put(e.slug, day.d, "НВ");
+          else if (rule(e).makeup === day.d) assign(e, day, "Я");
           else putAuto(e.slug, day.d, onVacation(e, day.d) ? "О" : offDay(e, day.d) ? "X" : "В");
         }
         const available = (e) => get(e.slug, day.d) === "В" && !offDay(e, day.d) && hasRoom(e);
@@ -2526,7 +2579,9 @@
               continue;
             }
             assign(e.person, day, slot.shift);
-            if (!plannedWeekends.wanted(e, slot)) {
+            if (slot.fixed && !plannedWeekends.wanted(e, slot)) {
+              report.push(label + " — закреплено руководителем: " + fio(e.id));
+            } else if (!plannedWeekends.wanted(e, slot)) {
               report.push(label + (e.none ? " — вопреки просьбе без смен: " : " — назначен без пожелания: ") + fio(e.id));
             }
           }
@@ -2638,7 +2693,7 @@
         }
 
         for (const e of emps) {
-          if (SCH_SHIFT_CODES.has(get(e.slug, day.d))) {
+          if (SCH_SHIFT_CODES.has(get(e.slug, day.d)) || get(e.slug, day.d) === "Я") {
             increment(consec, e.slug);
           } else {
             consec.set(e.slug, 0);
@@ -2652,7 +2707,8 @@
           const weekendShift = SCH_KIND[shift] === "week";
           const wantedShift = window.OTP_CALENDAR.weekendSlots(selected, day.d)
             .find(([time]) => time === schWeekendTime(a, day.d))?.[1];
-          if (wishesWeekend(priority, day.d) && shift !== wantedShift) {
+          const alternative = weekendSlots.some(s => s.d === day.d && s.time === rule(priority).extraTime && s.shift === shift);
+          if (wishesWeekend(priority, day.d) && shift !== wantedShift && !alternative) {
             report.push(`${day.d}-е: пожелание ${fio(priority.slug)} на ${schWeekendTime(a, day.d)} не выполнено — ограничения графика или доступных смен.`);
           }
           if (a.weekend_none && weekendShift) report.push(`${day.d}-е: ${fio(priority.slug)} назначен вопреки просьбе без выходных смен — другие кандидаты недоступны.`);
@@ -2674,12 +2730,16 @@
         const issues = [];
         for (const [d, time] of requested) {
           const s = weekendSlots.find(x => x.d === d && x.time === time);
-          if (s && exact.includes(s)) continue;
-          const why = !s ? "нет такой смены" : plannedWeekends.reason(e, s)
+          if (exact.some(slot => slot.d === d)) continue;
+          const why = !s ? "нет такой смены" : s.fixed ? "закреплено за " + fio(s.fixed) : plannedWeekends.reason(e, s)
             || (s.owner ? "назначен " + fio(s.owner.id) : "смена свободна");
           issues.push(d + "-е " + time + " — " + why);
         }
         if (e.none && assigned.length) issues.push("Нарушена просьба без смен");
+        if (assigned.some(s => s.fixed)) issues.push("Закреплено руководителем: " + assigned.filter(s => s.fixed).map(format).join(", "));
+        if (e.makeup) issues.push("Отгул " + rule(e.person).leave + "-го, отработка " + e.makeup + "-го");
+        if (e.extraTime) issues.push("Также согласовано " + e.extraTime);
+        if (e.preference) issues.push(e.preference > 0 ? "Больше смен!" : "Меньше смен!");
         if (Number.isFinite(e.target) && assigned.length !== e.target) issues.push("Желаемое количество: " + e.target);
         const hasReply = byAnswer.has(e.id) || byAnswer.has(e.person.alias);
         const request = !schCanWeekend(e.person) ? "Нет допуска" : !hasReply ? "Нет ответа"
@@ -3052,7 +3112,8 @@
       const questions = [
         ["Выходные смены", (a) => a.weekend_none ? "Без выходных смен"
           : days(a.weekend_dates).map((d) => `${date(d)} в ${schWeekendTime(a, d)}`).join(", ")],
-        ["Желаемое количество", a => String(a.weekend_target ?? "Не указано")],
+          ["Желаемое количество", a => String(a.weekend_target ?? "Не указано")],
+          ["Предпочтение", a => a.weekend_preference === "more" ? "Больше смен!" : a.weekend_preference === "less" ? "Меньше смен!" : "Без разницы"],
         ["Личный максимум", a => String(a.weekend_max ?? "Без ограничения")],
         ["Обязательные выходные", (a) => days(a.off_dates).map(date).join(", ")],
         ["3-я смена", (a) => a.third_none ? "Без 3-й смены" : days(a.third_weeks).map((d) =>

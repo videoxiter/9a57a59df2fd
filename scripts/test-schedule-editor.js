@@ -107,7 +107,7 @@ async function setup({ answers = [], previous = null, currentCell = null, previo
     flagsGet: async () => ({ ok: true, list: flags }),
     acksList: async () => ({ ok: true }),
     tasksRecent: async () => ({ ok: true }),
-    profileGet: async () => ({ ok: true, payload: { scheduleOccasions: occasions } }),
+    profileGet: async () => ({ ok: true, payload: { scheduleOccasions: occasions, autoRules: { month: targetMonth, fixed: [] } } }),
   };
   const doc = {
     getElementById: (id) => select("#" + id),
@@ -225,7 +225,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(summary(), "p-2026-12");
   assert.equal(select("#sp-view-answers")["aria-expanded"], "true");
   const questions = select("#sp-answers").html;
-  assert.equal((questions.match(/<caption>/g) || []).length, 7);
+  assert.equal((questions.match(/<caption>/g) || []).length, 8);
+  assert.match(questions, /Без разницы/);
   assert.match(questions, /05\.12 в 08:00, 06\.12 в 05:00/);
   assert.match(questions, /&lt;b&gt;Смены&lt;\/b&gt;/);
   assert.ok(questions.includes("длинный комментарий ".repeat(10)));
@@ -374,6 +375,36 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(rest.schCanWeekend({ slug: "pospelova" }), false);
   assert.equal(rest.schCanWeekend({ fio: "Поспелова Екатерина" }), false);
   assert.equal(rest.schCanWeekend({ slug: "melnikov" }), true);
+  const custom = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
+    answers: [answer("khasanov", { weekend_none: true }),
+      answer("frolov", { weekend_dates: [30], weekend_time: "08:00" })] });
+  const rules = { month: "2027-01", fixed: [
+    { day: 17, time: "05:00", id: "profile-khasanov" },
+    { day: 30, time: "05:00", id: "profile-frolov" },
+    { day: 30, time: "08:00", id: "profile-vtorygin" },
+  ], people: {
+    "profile-vtorygin": { maximum: 1 }, "profile-khasanov": { maximum: 1, allowWeekend: true },
+    "profile-melnikov": { leave: 20, makeup: 31 }, "profile-frolov": { extraTime: "05:00" },
+  }};
+  custom.auth.profileGet = async () => ({ ok: true, payload: { autoRules: rules } });
+  const customPlan = await custom.auto();
+  assert.equal(at(customPlan, "khasanov", 17), "I");
+  assert.equal(at(customPlan, "vtorygin", 30), "II");
+  assert.equal(at(customPlan, "frolov", 30), "I");
+  assert.doesNotMatch(custom.select("#sch-report-list").html, /30-е: выходная смена 05:00/);
+  assert.equal(schTotals(Object.values(customPlan["profile-vtorygin"])).weekend, 1);
+  assert.equal(at(customPlan, "melnikov", 20), "НВ");
+  assert.equal(at(customPlan, "melnikov", 31), "Я");
+  assert.ok(!Object.values(customPlan.__assignments[20]).flat().includes("profile-melnikov"));
+  rules.fixed.push({ day: 31, time: "05:00", id: "profile-melnikov" });
+  await custom.click("sch-auto"); await custom.click("sch-auto-run");
+  assert.match(custom.select("#sch-msg").textContent, /График не изменён/);
+  for (const [first, second, winner] of [["more", "neutral", "frolov"], ["less", "neutral", "bolgov"]]) {
+    const pref = await setup({ targetMonth: "2027-02", previousMonth: "2027-01",
+      answers: [answer("frolov", { weekend_dates: [6], weekend_preference: first, weekend_max: 1 }),
+        answer("bolgov", { weekend_dates: [6], weekend_preference: second, weekend_max: 1 })] });
+    assert.equal(at(await pref.auto(), winner, 6), "I");
+  }
   const january = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
     answers: [answer("agarov", {weekend_dates: [7], weekend_times: {7: "10:00"}, remote_dates: [11]}),
       answer("pospelova", {weekend_dates: [7, 10], weekend_times: {7: "05:00", 10: "05:00"}}),
