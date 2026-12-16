@@ -9,7 +9,7 @@ vm.runInNewContext(fs.readFileSync("assets/js/calendar.js", "utf8"), calendarCon
 const calendar = calendarContext.window.OTP_CALENDAR;
 const officeTeam = ["Пестовский", "Юрьев", "Агарков", "Вторыгин", "Другой"]
   .map((name, id) => ({ id, name }));
-const officeDays = Array.from({ length: 6 }, (_, index) => ({ day: index + 11, office: index < 5 }));
+const officeDays = Array.from({ length: 6 }, (_, index) => ({ day: index + 11, office: index < 5, wd: index + 1 }));
 const officePlan = calendar.planWorkplaces(officeTeam, officeDays,
   (id, day) => !(id === 2 && day === 15), () => [4],
   (id, day) => (day === 11 && [0, 3].includes(id)) || (day === 15 && id === 1), 3);
@@ -20,7 +20,21 @@ assert.equal(officePlan.places[15].north.includes(2), false);
 assert.equal(officePlan.places[16], undefined);
 for (const day of [11, 12, 13, 14]) assert.equal(officePlan.places[day].north.length, 3);
 assert.equal(new Set([11, 12, 13, 14].flatMap((day) => officeTeam.slice(0, 4)
-  .filter(({ id }) => calendar.workplaceOf(officePlan.places, day, id) === "remote").map(({ id }) => id))).size, 4);
+  .filter(({ id }) => calendar.workplaceOf(officePlan.places, day, id) === "remote").map(({ id }) => id))).size, 1);
+const januaryDays = [11,18,25].flatMap(start => Array.from({length: 5}, (_, i) =>
+  ({day: start + i, office: true, wd: i + 1})));
+const wishes = (id, day) => id === 1 || (id === 2 && [12,14,15,19,21,22,26,28,29].includes(day));
+const weeklyPlan = calendar.planWorkplaces(officeTeam, januaryDays, () => true, () => [], wishes);
+for (const {day} of januaryDays) {
+  const away = day >= 18 && day <= 22 ? 2 : 1;
+  assert.deepEqual(Array.from(weeklyPlan.places[day].north), [0,1,2,3].filter(id => id !== away));
+}
+const transitionPlan = calendar.planWorkplaces(officeTeam,
+  [{ day: 1, wd: 4, office: true }, { day: 2, wd: 5, office: true }, { day: 5, wd: 1, office: true }],
+  () => true, () => [], id => id === 1, undefined, 0);
+assert.deepEqual(Array.from(transitionPlan.places[1].north), [1,2,3]);
+assert.deepEqual(Array.from(transitionPlan.places[2].north), [1,2,3]);
+assert.deepEqual(Array.from(transitionPlan.places[5].north), [0,2,3]);
 assert.ok(officePlan.issues.some((issue) => issue.includes("11-е: Пестовский")));
 assert.ok(officePlan.issues.some((issue) => issue.includes("15-е: Юрьев")));
 assert.equal(calendar.hasWorkplace("О"), false);
@@ -464,6 +478,15 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.match(january.select("#sch-north-summary").html, /sch-line-summary.*Северодвинск по рабочим неделям.*Дистант/);
   assert.doesNotMatch(january.select("#sch-workplace-table").html, /gs-north/);
   assert.match(january.select("#sch-weekend-report").html, /Что не учтено/);
+  const existing = await setup({ targetMonth: "2027-01" });
+  existing.auth.scheduleGet = async () => ({ ok: true, schedule: { cell: {
+    "profile-agarov": {11: "2", 12: "2"}, __workplaces: rotation
+  } } });
+  await existing.click("sch-load");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await existing.click("sch-save");
+    assert.equal(JSON.stringify(existing.saved().__workplaces), beforeRotation);
+  }
   const limited = await setup({ targetMonth: "2027-01", previousMonth: "2026-12", answers: [
     answer("melnikov", { weekend_none: true }),
     answer("frolov", { weekend_dates: [3, 5, 7, 9], weekend_max: 0 }),

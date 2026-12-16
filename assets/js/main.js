@@ -1971,12 +1971,12 @@
     const isWorkplaceShift = (slug, day) => roleCalendar.hasWorkplace(get(slug, day));
     const workplaces = () => {
       if (month < "2027-01") return null;
-      const days = schMonthDays(month).map(({ d }) => ({ day: d, office: lineDay(d) }));
+      const days = schMonthDays(month).map(({ d, wd }) => ({ day: d, wd, office: lineDay(d) }));
       if (!days.some(({ day }) => workplacePeople.some(({ id }) => isWorkplaceShift(id, day)))) return null;
       return roleCalendar.planWorkplaces(workplacePeople, days, isWorkplaceShift,
         (day) => assignments(day)["ЦО-А"] || [],
         (slug, day) => (remoteAnswers.get(slug) || remoteAnswers.get(bySlug.get(slug)?.alias) || new Set()).has(day),
-        cell.__wishPriority);
+        cell.__wishPriority, cell.__northCarry);
     };
     const pollRemoteAnswers = (rows) => new Map((rows || []).map(({ emp_slug, answers }) =>
       [emp_slug, new Set(Array.isArray(answers?.remote_dates) ? answers.remote_dates.map(Number) : [])]));
@@ -2637,6 +2637,13 @@
       const exchangeRevision = cell.__exchange_revision;
       cell = priority ? { __wishPriority: priority.slug } : {};
       if (exchangeRevision) cell.__exchange_revision = exchangeRevision;
+      if (selected >= "2027-01" && overlap > 0 && overlap < 5 && previousCell?.__workplaces) {
+        const tail = previousDays.slice(-overlap).map(({ d }) => previousCell.__workplaces[d]?.north)
+          .filter(Array.isArray);
+        const remaining = workplacePeople.filter(({ name, id }) => roleCalendar.northRank(name) >= 0
+          && tail.every(row => row.length === 3 && !row.includes(id)));
+        if (tail.length && remaining.length === 1) cell.__northCarry = remaining[0].id;
+      }
       if (selected >= "2026-12") cell.__role_version = 1;
       report = [];
       if (priority) {
@@ -3065,9 +3072,11 @@
       if (b) b.addEventListener("click", () => setFlag(kind));
     });
     const packLines = (payload) => {
+      const preservePlaces = cell.__workplaces && loadedWorkplaceSnapshot === snap();
       materializeAssignments();
       const packed = Object.assign({}, payload, { __lines: SCH_LINE_NEED });
-      const workplace = workplaces();
+      if (preservePlaces) loadedWorkplaceSnapshot = snap();
+      const workplace = preservePlaces ? { places: cell.__workplaces } : workplaces();
       if (workplace) packed.__workplaces = workplace.places;
       else delete packed.__workplaces;
       return packed;

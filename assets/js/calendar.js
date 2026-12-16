@@ -72,28 +72,40 @@
   const workplaceShifts = new Set(["1", "2", "3", "I", "II", "III", "1!", "2!", "2Р", "3Р", "Д", "Ср", "Т", "Я"]);
   const hasWorkplace = (shift) => workplaceShifts.has(shift);
   const northRank = (name) => northRoster.indexOf(String(name || "").trim().split(/\s+/)[0].toLowerCase());
-  function planWorkplaces(people, days, isWorking, arkhangelskOn, wantsRemote, priority) {
-    const roster = people.filter(({ name }) => northRank(name) >= 0);
-    const remoteCount = new Map();
+  function planWorkplaces(people, days, isWorking, arkhangelskOn, wantsRemote, priority, carry) {
+    const roster = people.filter(({ name }) => northRank(name) >= 0)
+      .sort((a, b) => northRank(a.name) - northRank(b.name));
+    const remoteCount = new Map(), weeks = new Map();
     const places = {}, issues = [];
-    for (const { day, office } of days) {
+    for (const { day, office, wd } of days) {
       if (!office) continue;
+      const start = day - (wd + 6) % 7;
+      if (!weeks.has(start)) weeks.set(start, []);
       const arkhangelsk = arkhangelskOn(day).filter((id) => isWorking(id, day)).slice(0, 1);
       const available = roster.filter(({ id }) => isWorking(id, day) && !arkhangelsk.includes(id));
-      available.sort((a, b) => Number(wantsRemote(b.id, day)) - Number(wantsRemote(a.id, day))
-        || Number(b.id === priority && wantsRemote(b.id, day)) - Number(a.id === priority && wantsRemote(a.id, day))
-        || (remoteCount.get(a.id) || 0) - (remoteCount.get(b.id) || 0)
-        || northRank(a.name) - northRank(b.name));
-      const remote = available.slice(0, Math.max(0, available.length - 3));
-      const north = available.slice(remote.length);
-      for (const { id } of remote) remoteCount.set(id, (remoteCount.get(id) || 0) + 1);
-      if (north.length < 3) issues.push(`${day}-е: ЦО Северодвинск — ${north.length} из 3, остальные сотрудники состава недоступны.`);
-      for (const { id, name } of roster) {
-        if (wantsRemote(id, day) && (north.some((employee) => employee.id === id) || arkhangelsk.includes(id))) {
-          issues.push(`${day}-е: ${name} — пожелание работать дистанционно не выполнено, требуется выход в ЦО.`);
+      weeks.get(start).push({ day, arkhangelsk, available });
+    }
+    for (const [start, week] of weeks) {
+      const full = week.filter(row => row.available.length === 4);
+      const wants = new Set(roster.filter(({ id }) => full.some(({ day }) => wantsRemote(id, day)))
+        .map(({ id }) => id));
+      const candidates = roster.filter(({ id }) => !wants.size || wants.has(id));
+      const continued = start <= 0 && roster.find(({ id }) => id === carry);
+      const chosen = continued || candidates.find(({ id }) => wants.has(id) && id === priority)
+        || candidates.sort((a, b) => (remoteCount.get(a.id) || 0) - (remoteCount.get(b.id) || 0))[0];
+      if (full.length) remoteCount.set(chosen.id, (remoteCount.get(chosen.id) || 0) + full.length);
+      for (const { day, arkhangelsk, available } of week) {
+        const north = available.filter(person => available.length <= 3 || person !== chosen)
+          .slice(0, 3).map(({ id }) => id);
+        if (north.length < 3) issues.push(`${day}-е: ЦО Северодвинск — ${north.length} из 3, остальные сотрудники состава недоступны.`);
+        else if (available.length === 3) issues.push(`${day}-е: в Северодвинске доступны только трое, все работают в ЦО.`);
+        for (const { id, name } of roster) {
+          if (wantsRemote(id, day) && (north.includes(id) || arkhangelsk.includes(id))) {
+            issues.push(`${day}-е: ${name} — пожелание работать дистанционно не выполнено, требуется выход в ЦО.`);
+          }
         }
+        places[day] = { north, arkhangelsk };
       }
-      places[day] = { north: north.map(({ id }) => id), arkhangelsk };
     }
     return { places, issues };
   }
