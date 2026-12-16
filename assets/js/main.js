@@ -1476,7 +1476,10 @@
   };
   const SCH_SHIFT_CODES = new Set(["1", "2", "3", "I", "II", "III", "1!", "2!", "2Р", "3Р"]);
   const SCH_WORK_CODES = new Set([...SCH_SHIFT_CODES, "Д", "Ср", "Т"]);
-  const schCanWeekend = (employee) => !schInLine(["yakovlev", "яковлев", "cb3d9562760a"], employee);
+  const schCanWeekend = (employee) => !schInLine([
+    "yakovlev", "яковлев", "cb3d9562760a",
+    "pospelova", "поспелова", "d2b44b366961",
+  ], employee);
   const SCH_THIRD_EXCLUDED = ["pospelova", "yakovlev", "frolov", "bolgov", "pestovsky", "zavyalov",
     "поспелова", "яковлев", "фролов", "болгов", "пестовский", "завьялов"];
   const schCanThird = (employee) => !schInLine(SCH_THIRD_EXCLUDED, employee);

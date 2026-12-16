@@ -370,8 +370,13 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.equal(at(oldRest.saved(), "agarov", 1), "X");
   assert.equal(at(oldRest.saved(), "pestovsky", 5), "О");
   assert.equal(at(oldRest.saved(), "pestovsky", 6), "Б");
+  assert.equal(rest.schCanWeekend({ slug: "d2b44b366961" }), false);
+  assert.equal(rest.schCanWeekend({ slug: "pospelova" }), false);
+  assert.equal(rest.schCanWeekend({ fio: "Поспелова Екатерина" }), false);
+  assert.equal(rest.schCanWeekend({ slug: "melnikov" }), true);
   const january = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
     answers: [answer("agarov", {weekend_dates: [7], weekend_times: {7: "10:00"}, remote_dates: [11]}),
+      answer("pospelova", {weekend_dates: [7, 10], weekend_times: {7: "05:00", 10: "05:00"}}),
       answer("yakovlev", {weekend_none: true, off_dates: [1, 2]})],
     displayNames: { agarov: "Агарков", pestovsky: "Пестовский", yuryev: "Юрьев", vtorygin: "Вторыгин" },
     vacations: [{emp_slug: "profile-vtorygin", from_day: 12, to_day: 12},
@@ -380,6 +385,9 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await january.click("sch-load");
   january.select("#sch-wish-priority").listeners.change({ target: { value: "profile-agarov" } });
   const jan = await january.auto();
+  for (const day of [3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 23, 24, 30, 31]) {
+    assert.equal(at(jan, "pospelova", day), "В", "Поспелова, " + day + " января");
+  }
   assert.equal(jan.__workplaces[7], undefined);
   assert.equal(jan.__workplaces[11].north.length, 3);
   assert.ok(!jan.__workplaces[11].north.includes("profile-agarov"));
