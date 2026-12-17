@@ -39,10 +39,21 @@
     { line: "TN", need: 1, max: 1, title: "Тикеты ООО МКК «Тания»" },
   ];
   const fixedRoleRosters = {
-    RUK: [["yakovlev", "яковлев", "cb3d9562760a"], ["frolov", "фролов"]],
+    RUK: [["yakovlev", "яковлев", "cb3d9562760a"]],
     "ЦО-С": [["pestovsky", "пестовский"], ["yuryev", "юрьев"]],
     "КС": [["pospelova", "поспелова"], ["melnikov", "мельников"]],
   };
+  function roleConflict(person, code, lines = {}) {
+    if (!person) return "";
+    const keys = [person.slug, person.alias, person.surname, (person.fio || person.fullName || "").trim().split(/\s+/)[0]]
+      .map(key => String(key || "").toLowerCase());
+    if (keys.some(key => key === "frolov" || key === "фролов") && !["SV", "UPR"].includes(code))
+      return "Фролову доступны только SV и UPR.";
+    const other = code === "TN" ? "SV" : code === "SV" ? "TN" : null;
+    if (other && keys.some(key => key === "bolgov" || key === "болгов")
+        && lines[other]?.includes(person.slug)) return "Болгов не может совмещать SV и TN в один день.";
+    return "";
+  }
   function fixedRoleRank(person, code) {
     const keys = [person.slug, person.alias, (person.fio || person.fullName || "").split(" ")[0]]
       .map((key) => String(key || "").toLowerCase());
@@ -54,8 +65,8 @@
   function fixedRoleAssignments(people, month, day, shiftOf, available, regularDay, tania = []) {
     const onDuty = people.filter((person) => available(person));
     const result = {
-      "С10": regularDay ? onDuty.filter((person) => startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug) : [],
-      TN: onDuty.filter(({ slug }) => tania.includes(slug)).map(({ slug }) => slug),
+      "С10": regularDay ? onDuty.filter((person) => !roleConflict(person, "С10") && startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug) : [],
+      TN: onDuty.filter(person => !roleConflict(person, "TN") && tania.includes(person.slug)).map(({ slug }) => slug),
     };
     for (const [code, roster] of Object.entries(fixedRoleRosters)) {
       const first = regularDay && roster
@@ -227,6 +238,6 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments,
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments,
     northRank, planWorkplaces, workplaceOf, northWeekTable, workplaceTable, workplaceTitles, hasWorkplace };
 })();

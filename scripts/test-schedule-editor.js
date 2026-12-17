@@ -281,6 +281,10 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await click("sch-save");
   assert.equal(JSON.stringify(saved()), JSON.stringify(plan));
   select("#sch-line-tools").listeners.click({ target: { closest: () => ({ dataset: { line: "OLD" } }) } });
+  testLineCell.dataset.slug = "profile-frolov";
+  testLineCell.listeners.click();
+  assert.match(select("#sch-msg").textContent, /Фролову/);
+  testLineCell.dataset.slug = "profile-agarov";
   const hadOld = [7,8,9,10,11].every((day) => plan.__assignments[day].OLD.includes("profile-agarov"));
   testLineCell.listeners.click();
   await click("sch-save");
@@ -556,7 +560,28 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     answer("pospelova", { off_dates: [1] }),
   ] });
   const withReplacements = await replacements.auto();
-  assert.deepEqual(Array.from(withReplacements.__assignments[1].RUK), ["profile-frolov"]);
+  assert.deepEqual(Array.from(withReplacements.__assignments[1].RUK), []);
+  for (const sample of [plan, withReplacements, pinnedPlan, jan]) {
+    for (const row of Object.values(sample.__assignments)) {
+      for (const [code, members] of Object.entries(row)) {
+        if (!["SV", "UPR"].includes(code)) assert.ok(!members.includes("profile-frolov"), code);
+      }
+      assert.ok(!row.SV.includes("profile-bolgov") || !row.TN.includes("profile-bolgov"));
+    }
+  }
+  const invalid = await setup({ currentCell: { __role_version: 1,
+    "profile-bolgov": {8: "2"}, __assignments: {8: {TN: ["profile-bolgov"], SV: ["profile-bolgov"]}} } });
+  await invalid.click("sch-load");
+  await invalid.click("sch-save");
+  await invalid.click("sch-publish");
+  assert.equal(invalid.saved(), undefined);
+  assert.match(invalid.select("#sch-msg").textContent, /Болгов/);
+  const bolgov = {slug:"profile-bolgov", alias:"bolgov"};
+  for (const [code, other] of [["SV","TN"], ["TN","SV"]]) {
+    assert.ok(calendar.roleConflict(bolgov, code, {[other]: [bolgov.slug]}));
+  }
+  assert.equal(calendar.roleConflict(bolgov, "UPR", {TN:[bolgov.slug]}), "");
+  assert.ok(calendar.roleConflict({fio:"Фролов Павел"}, "ALL"));
   assert.deepEqual(Array.from(withReplacements.__assignments[1]["ЦО-С"]), ["profile-yuryev"]);
   assert.deepEqual(Array.from(withReplacements.__assignments[1]["КС"]), ["profile-melnikov"]);
   assert.ok(jan.__assignments[11].ALL.length >= 1);

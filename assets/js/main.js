@@ -1952,7 +1952,8 @@
     const fio = (slug) => slug === roleAi ? "AI" : (bySlug.get(slug) || {}).fio || slug;
     const lead = (e) => schInLine(["frolov", "bolgov", "фролов", "болгов"], e);
     const roleCalendar = window.OTP_CALENDAR;
-    const roleEligible = (role, slug, day) => {
+    const roleEligible = (role, slug, day, lines) => {
+      if (roleCalendar.roleConflict(bySlug.get(slug), role.line, lines)) return false;
       if (slug === roleAi) return role.line === "SV";
       const employee = bySlug.get(slug);
       const shift = get(slug, day);
@@ -2146,6 +2147,12 @@
       const e = bySlug.get(slug);
       if (!e && !(roleMode() && slug === roleAi && lineName === "SV")) return;
       const removing = line && dates.every((day) => assignments(day)[lineName].includes(slug));
+      if (roleMode() && line && !removing) {
+        for (const day of dates) {
+          const conflict = roleCalendar.roleConflict(e, lineName, assignments(day));
+          if (conflict) return setMsg(`${day}-е: ${conflict}`);
+        }
+      }
       pushUndo();
       if (roleMode()) cell.__role_version = 1;
       cell.__assignments = cell.__assignments || {};
@@ -2238,9 +2245,9 @@
         if (roleMode()) {
           for (const role of lineCatalog()) {
             const members = lines[role.line];
-            const valid = members.filter((slug) => roleEligible(role, slug, day.d));
+            const valid = members.filter((slug) => roleEligible(role, slug, day.d, lines));
             for (const slug of members.filter((id) => !valid.includes(id))) {
-              add(role.line, [slug], `${fio(slug)} на ${role.line}: проверьте смену`);
+              add(role.line, [slug], roleCalendar.roleConflict(bySlug.get(slug), role.line, lines) || `${fio(slug)} на ${role.line}: проверьте смену`);
             }
             const need = schNeedFor(role.line, month, day.d, role.need);
             if (valid.length < need) add(role.line, [], `${role.line} — ${valid.length} из ${need}`);
@@ -2554,20 +2561,23 @@
           const role = roles.find(item => item.line === code);
           const carried = previousRoles?.[code] || [];
           const allowed = (e, day) => {
-            if (!roleEligible(role, e.slug, day)) return false;
+            if (!roleEligible(role, e.slug, day, result[day])) return false;
             if (code === "TN") return schInLine(["bolgov", "melnikov", "eliseev"], e)
               && get(e.slug, day) === "2" && answer(e).tania !== false;
             return code === "SV" || code === "UPR" || !used.get(day).has(e.slug);
           };
           const targets = new Map(dates.map(day => [day, code === "ALL" ? role.max
             : Math.min(role.max || 1, need(role, day))]));
+          const sv = roles.find(item => item.line === "SV");
           const candidates = emps.map(e => ({
             e, days: dates.filter(day => targets.get(day) && allowed(e, day)),
+            blocksSV: code === "TN" && schInLine(["bolgov", "болгов"], e) && dates.some(day =>
+              need(sv, day) && allowed(e, day) && !emps.some(other => other !== e && roleEligible(sv, other.slug, day))),
             carry: carried.includes(e.slug) || !!e.alias && carried.includes(e.alias),
             north: code === "ЦО-А" && selected >= "2027-01" && roleCalendar.northRank(fio(e.slug)) >= 0,
             load: roleLoad.get(code + e.slug) || 0,
           })).filter(c => c.days.length);
-          candidates.sort((a, b) => Number(a.north) - Number(b.north)
+          candidates.sort((a, b) => Number(a.north) - Number(b.north) || Number(a.blocksSV) - Number(b.blocksSV)
             || Number(b.carry) - Number(a.carry) || b.days.length - a.days.length
             || a.load - b.load || byLoad(a.e, b.e));
           // Один порядок на все дни. При отсутствии основного берём следующего только на его даты.
@@ -3111,8 +3121,25 @@
       return packed;
     };
     const publication = window.OTP_PUBLICATION?.mount(box.querySelector("#sch-publication"), A, () => month);
+    const checkRoleConflicts = () => {
+      if (!roleMode()) return true;
+      for (const { d } of schMonthDays(month)) {
+        const lines = assignments(d);
+        for (const [code, members] of Object.entries(lines)) {
+          for (const slug of members) {
+            const conflict = roleCalendar.roleConflict(bySlug.get(slug), code, lines);
+            if (conflict) {
+              setMsg(`${d}-е: ${conflict} Исправьте назначение перед сохранением.`);
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    };
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
+      if (!checkRoleConflicts()) return;
       btnSave.disabled = true;
       monthInput.disabled = true;
       try {
@@ -3130,6 +3157,7 @@
     });
     const btnPub = box.querySelector("#sch-publish"); if (btnPub) btnPub.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
+      if (!checkRoleConflicts()) return;
       btnPub.disabled = true;
       monthInput.disabled = true;
       publication?.database("Сохранение графика в базе и постановка задач…");
