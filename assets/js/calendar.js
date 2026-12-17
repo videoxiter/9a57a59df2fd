@@ -32,7 +32,7 @@
     { line: "ALL", need: 1, max: 9, title: "Все задачи, начиная с наивысшего приоритета" },
     { line: "ЦО-С", need: 1, max: 1, title: "ЦО Северодвинска. При отсутствии задач — ALL" },
     { line: "ЦО-А", need: 1, max: 1, title: "ЦО Архангельска. При отсутствии задач — ALL" },
-    { line: "С10", need: 1, title: "Смена с 10:00. Сервисные задачи. При отсутствии задач — ALL" },
+    { line: "С10", need: 1, title: "Рабочие будни с 10:00. Сервисные задачи. При отсутствии задач — ALL" },
     { line: "КС", need: 1, max: 1, title: "Корпоративная связь, делопроизводство и взаимодействие с контрагентами" },
     { line: "UPR", need: 1, max: 3, title: "Оперативное управление ОТП и развитие. Главный и ведущие специалисты" },
     { line: "RUK", need: 1, max: 1, title: "Стратегическое управление, развитие и персонал. Руководитель ОТП" },
@@ -49,14 +49,12 @@
     return (fixedRoleRosters[code] || []).findIndex((group) => group.some((key) => keys.includes(key)));
   }
   function startsAtTen(month, day, shift) {
-    return shift === "3" || shift === "3Р"
-      || (month === "2027-01" && day === 7 && shift === "2!")
-      || (month.endsWith("-12") && day === 31 && shift === "III");
+    return shift === "3";
   }
   function fixedRoleAssignments(people, month, day, shiftOf, available, regularDay, tania = []) {
     const onDuty = people.filter((person) => available(person));
     const result = {
-      "С10": onDuty.filter((person) => startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug),
+      "С10": regularDay ? onDuty.filter((person) => startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug) : [],
       TN: onDuty.filter(({ slug }) => tania.includes(slug)).map(({ slug }) => slug),
     };
     for (const [code, roster] of Object.entries(fixedRoleRosters)) {

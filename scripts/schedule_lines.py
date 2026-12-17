@@ -10,10 +10,14 @@ ROLE_LIMITS = {line: need for line, need in ROLE_NEEDS.items() if line != "С10"
 ROLE_LIMITS.update(ALL=9, UPR=3)
 
 
-def starts_at_ten(month, day, shift):
-    return (shift in ("3", "3Р")
-            or (month == "2027-01" and day == 7 and shift == "2!")
-            or (month.endswith("-12") and day == 31 and shift == "III"))
+def schedule_holidays(month):
+    year = int(month[:4])
+    fixed = {"01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04"}
+    transfers = {2026: {"01-09", "03-09", "05-11", "12-31"}, 2027: {"02-22", "05-03", "05-10", "06-14", "11-05", "12-31"}}
+    holidays = fixed | transfers.get(year, set())
+    if month == "2027-01":
+        holidays.update({"01-09", "01-10"})
+    return holidays
 
 
 def assignment_codes(cell):
@@ -56,9 +60,11 @@ def line_coverage_issues(month, cell, employees):
         return []
     by_key = {str(e[key]): e for e in employees for key in ("id", "slug") if e.get(key)}
     issues = []
+    holidays = schedule_holidays(month)
     for day in line_days(month, cell):
         lines = (cell.get("__assignments") or {}).get(str(day)) or {}
         roles = cell.get("__role_version") == 1
+        holiday = f"{month[5:]}-{day:02d}" in holidays
         for line in assignment_codes(cell):
             people, unknown, unavailable, mismatch = {}, set(), set(), set()
             for key in lines.get(line, []):
@@ -72,7 +78,7 @@ def line_coverage_issues(month, cell, employees):
                 name = employee.get("fullName") or employee.get("fio") or str(key)
                 row = cell.get(str(employee.get("id"))) or cell.get(str(employee.get("slug"))) or {}
                 shift = row.get(str(day))
-                ten = roles and line == "С10" and starts_at_ten(month, day, shift)
+                ten = roles and line == "С10" and not holiday and shift == "3"
                 wrong_shift = (line == "С10" and shift in WORKING and not ten) if roles else (
                     (line == "L1.2 (3-я смена)" and shift in WORKING and shift != "3")
                     or (line != "L1.2 (3-я смена)" and shift == "3"))
@@ -82,9 +88,9 @@ def line_coverage_issues(month, cell, employees):
                     people[str(employee.get("id") or employee["slug"])] = name
                 else:
                     unavailable.add(name)
-            special = roles and ((month.endswith("-12") and day == 31)
-                                 or (month == "2027-01" and day == 7))
-            need = 0 if special and line != "С10" else line_need(month, cell, day, line)
+            special = (month.endswith("-12") and day == 31) or (month == "2027-01" and day == 7)
+            skip_need = roles and (special or (line == "С10" and holiday))
+            need = 0 if skip_need else line_need(month, cell, day, line)
             missing = set()
             if line == "L1.2 (3-я смена)":
                 for employee in employees:

@@ -1959,7 +1959,7 @@
       return SCH_WORK_CODES.has(shift) && (!role.shift || role.shift === shift)
         && (!["SV", "UPR"].includes(role.line) || lead(employee))
         && (!roleCalendar.fixedRoleRosters[role.line] || roleCalendar.fixedRoleRank(employee || {}, role.line) >= 0)
-        && (role.line !== "С10" || roleCalendar.startsAtTen(month, day, shift));
+        && (role.line !== "С10" || (lineDay(day) && roleCalendar.startsAtTen(month, day, shift)));
     };
 
     const setMsg = (t) => { const m = box.querySelector("#sch-msg"); if (m) m.textContent = t; };
@@ -2128,6 +2128,7 @@
       const saved = cell.__assignments?.[day];
       if (!saved) return computedAssignments(day);
       return Object.fromEntries(lineCatalog().map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
+        if (line.line === "С10" && !lineDay(day)) return false;
         return bySlug.has(slug) || (slug === roleAi && line.line === "SV");
       })]));
     };
@@ -2136,6 +2137,10 @@
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
     };
     const editLine = (slug, dates, lineName) => {
+      if (lineName === "С10") {
+        dates = dates.filter(lineDay);
+        if (!dates.length) return setMsg("С10 назначается только в рабочие будни.");
+      }
       if (!dates.length) return;
       const line = lineCatalog().find((item) => item.line === lineName);
       const e = bySlug.get(slug);
@@ -2681,15 +2686,6 @@
               report.push(label + " — закреплено руководителем: " + fio(e.id));
             } else if (!plannedWeekends.wanted(e, slot)) {
               report.push(label + (e.none ? " — вопреки просьбе без смен: " : " — назначен без пожелания: ") + fio(e.id));
-            }
-          }
-          if (roleMode()) {
-            const getShift = ({ slug }) => get(slug, day.d);
-            const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day.d, getShift,
-              (employee) => SCH_WORK_CODES.has(getShift(employee)), false);
-            if (fixed["С10"].length) {
-              cell.__assignments ||= {};
-              cell.__assignments[day.d] = fixed;
             }
           }
           if (!dec31 && !(selected === "2027-01" && day.d <= 10) && day.wd === 0) {

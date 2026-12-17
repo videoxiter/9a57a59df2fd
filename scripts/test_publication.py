@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from confluence_month import build_month
+from schedule_lines import line_coverage_issues
 from confluence_summary import update_summary
 from task_progress import safe_error
 import sync_schedule as agent
@@ -17,6 +18,12 @@ import otp_tray
 
 
 class PublicationTest(unittest.TestCase):
+    def test_ten_only_on_regular_days(self):
+        for month, day in [("2027-01", "7"), ("2026-12", "31"), ("2027-02", "22")]:
+            cell = {"__role_version": 1, "__assignments": {}, "one": {day: "2", "11": "3"}}
+            issues = line_coverage_issues(month, cell, self.employees)
+            self.assertEqual([x["day"] for x in issues if x["line"] == "С10"], [11])
+
     def setUp(self):
         self.employees = [{"id": "one", "fullName": "Первый Тест"}, {"id": "two", "fullName": "Второй Тест"}]
         self.cell = {"one": {"1": "Т", "5": "I", "31": "III"}, "two": {"1": "3", "5": "II", "31": "I"},

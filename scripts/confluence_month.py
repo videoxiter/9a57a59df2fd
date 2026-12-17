@@ -4,7 +4,7 @@ import html
 import re
 from datetime import date
 
-from schedule_lines import weekly_lines, line_coverage_issues, coverage_message
+from schedule_lines import schedule_holidays, weekly_lines, line_coverage_issues, coverage_message
 from confluence_absences import KINDS as ABSENCE_KINDS, build_absences
 from confluence_dates import build_dates
 from confluence_workplaces import north_table
@@ -22,7 +22,7 @@ ROLE_DESCRIPTIONS = {
     "ALL": "Обработка всех задач от наивысшего приоритета к низшему.",
     "ЦО-С": "Обработка задач ЦО Северодвинска. При отсутствии задач — ALL.",
     "ЦО-А": "Обработка задач ЦО Архангельска. При отсутствии задач — ALL.",
-    "С10": "Обработка сервисных задач. Назначается сотруднику со сменой с 10:00. При отсутствии задач — ALL.",
+    "С10": "Обработка сервисных задач. Назначается в рабочие будни сотруднику со сменой с 10:00. При отсутствии задач — ALL.",
     "КС": "Корпоративная связь, делопроизводство и взаимодействие с контрагентами.",
     "UPR": "Оперативное управление ОТП и развитие. Роль главного и ведущих специалистов.",
     "RUK": "Стратегическое управление ОТП, развитие и управление персоналом.",
@@ -133,11 +133,7 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
                             + '<td style="text-align: center;"><strong>' + str(total) + '</strong></td></tr>')
         calendar_rows.append('<tr><th style="text-align: center;"><strong>' + person(name) + '</strong></th>'
                              + ''.join(symbol_cell(symbol) for symbol in symbols) + '</tr>')
-    fixed = {"01-01", "01-02", "01-03", "01-04", "01-05", "01-06", "01-07", "01-08", "02-23", "03-08", "05-01", "05-09", "06-12", "11-04"}
-    transfers = {2026: {"01-09", "03-09", "05-11", "12-31"}, 2027: {"02-22", "05-03", "05-10", "06-14", "11-05", "12-31"}}
-    holidays = fixed | transfers.get(year, set())
-    if month == "2027-01":
-        holidays = holidays | {"01-09", "01-10"}
+    holidays = schedule_holidays(month)
     rest = {day for day in range(1, total_days + 1) if date(year, number, day).weekday() >= 5 or f"{number:02d}-{day:02d}" in holidays}
     intro = f'<p><strong>Всего в этом месяце {total_days-len(rest)} рабочих дней и {len(rest)} выходных/праздничных дней.</strong></p>'
     special = [f"{day:02d}.{number:02d}" for day in range(1, total_days+1) if f"{number:02d}-{day:02d}" in holidays]
