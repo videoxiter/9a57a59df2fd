@@ -9,6 +9,7 @@ import threading
 import time
 from pathlib import Path
 from unittest.mock import Mock, patch
+from contextlib import nullcontext
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app" / "tray"))
 import otp_tray as tray
@@ -78,7 +79,9 @@ def exercise(window=False):
             return app.can_return()
         return app.can_slot(act.removeprefix("slot-"))
 
-    with patch("shift_guard.confirm", return_value=True), patch.object(tray, "http_json", side_effect=transport), \
+    # Проверка пакетов в Linux CI работает без графической библиотеки.
+    ui = nullcontext() if window else patch.dict(sys.modules, {"tkinter": Mock()})
+    with ui, patch("shift_guard.confirm", return_value=True), patch.object(tray, "http_json", side_effect=transport), \
             patch.object(tray.socket, "gethostname", return_value="QA-PC"), \
             patch.object(tray.sys, "platform", "win32"), patch.object(tray, "log"):
         if not window:
