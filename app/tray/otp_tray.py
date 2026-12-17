@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.2.1"
+VERSION = "3.3.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -893,6 +893,8 @@ class App:
         self.icon = None
         self.lock = threading.RLock()
         self._publication_lock = threading.Lock()
+        self._messages = None
+        self._confirmed_messages = set()
         self._shift_requests_lock = threading.Lock()
         self._alive = True
         self.events = []
@@ -1681,7 +1683,10 @@ class App:
         try:
             notices = self.api.rpc("otp_schedule_notices", {"p_token": self.api.token})
             if notices and notices.get("ok"):
-                self.accept_schedule_notices(notices.get("list") or [])
+                if "messages" in notices and slug == self.api.slug:
+                    self.receive_messages(slug, notices["messages"])
+                elif slug == self.api.slug:
+                    self.accept_schedule_notices(notices.get("list") or [])
         except Exception as error:
             log("публикации графика: %r" % (error,))
         try:
@@ -1702,6 +1707,59 @@ class App:
                 self._schedule_identity = identity
         except Exception as error:
             log("график: не удалось обновить %r" % (error,))
+
+    def receive_messages(self, account, messages):
+        alerts = []
+        fresh = []
+        with self._publication_lock:
+            seen = list(self.cfg.get("message_alerts") or [])
+            for item in messages:
+                month = item["month"]
+                if "app" in item["acked"] or not re.fullmatch(r"\d{4}-\d{2}", month):
+                    continue
+                key = account + "|" + item["id"]
+                if key in self._confirmed_messages:
+                    continue
+                label = month[5:] + "." + month[:4]
+                title, body = {
+                    "poll": ("Открыт опрос по графику", f"Заполните пожелания на {label} в разделе «Опрос»."),
+                    "published": ("График опубликован", f"График на {label} опубликован. Проверьте свои смены."),
+                    "changed": ("График изменён", f"График на {label} изменён. Проверьте свои смены и линии."),
+                }[item["kind"]]
+                alerts.append(dict(type="notice", key=key, account=account, message=item["id"],
+                                   title=title, body=body, button="Ознакомлен(а)"))
+                if key not in seen:
+                    seen.append(key)
+                    self.cfg.setdefault("publication_toasts", {})[key] = body
+                    fresh.append(body)
+            self._messages = alerts
+            if fresh:
+                self.cfg["message_alerts"] = seen[-256:]
+                save_config(self.cfg)
+        for text in fresh:
+            self.push_feed(text)
+        if fresh:
+            self.update_icon()
+
+    def next_message(self):
+        return next((m for m in getattr(self, "_messages", None) or []
+                     if m["account"] == self.api.slug), None)
+
+    def confirm_message(self, message):
+        try:
+            token = self.api.token
+            if message["account"] != self.api.slug:
+                return "Учётная запись изменилась."
+            res = self.api.rpc("otp_message_ack", {"p_token": token,
+                               "p_message": message["message"], "p_channel": "app"})
+            if res and res.get("ok"):
+                with self._publication_lock:
+                    self._confirmed_messages.add(message["key"])
+                    self._messages = [m for m in self._messages if m["key"] != message["key"]]
+                return ""
+        except Exception as exc:
+            log("Подтверждение сообщения: %r" % (exc,))
+        return "Не удалось подтвердить. Проверьте связь и повторите."
 
     def accept_schedule_notices(self, notices):
         """Одно уведомление за месяц на учётную запись, включая перезапуски."""
@@ -1827,7 +1885,7 @@ class App:
             delivered = False
             for key, text in own.items():
                 try:
-                    self.icon.notify(text, "ОТП: график опубликован")
+                    self.icon.notify(text, "ОТП: график работы")
                 except Exception as error:
                     log("публикация графика: уведомление отложено %r" % (error,))
                     continue
@@ -1989,7 +2047,7 @@ class App:
         root.configure(bg="#193449")
         panel = tk.Frame(root, bg="#ffffff", padx=28, pady=24)
         panel.pack(fill="both", expand=True, padx=3, pady=3)
-        tk.Label(panel, text="ОТП · УЧЁТ РАБОЧЕГО ВРЕМЕНИ", bg="white", fg="#32617a",
+        tk.Label(panel, text="ОТП · УВЕДОМЛЕНИЕ", bg="white", fg="#32617a",
                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
         title = tk.Label(panel, bg="white", fg="#152b3c", font=("Segoe UI", 18, "bold"),
                          wraplength=440, justify="left")
@@ -2007,17 +2065,19 @@ class App:
             if busy or not current:
                 return
             busy = True
-            button.configure(state="disabled", text="Сохраняем статус…")
+            button.configure(state="disabled", text="Сохраняем…")
             error.configure(text="")
             captured = dict(current)
             def work():
-                self._reminder_results.put(self.submit_reminder(captured))
+                result = (self.confirm_message(captured) if captured["type"] == "notice"
+                          else self.submit_reminder(captured))
+                self._reminder_results.put(result)
             threading.Thread(target=work, daemon=True).start()
 
         button = tk.Button(panel, command=send, bg="#086b50", fg="white", activebackground="#07553f",
                            activeforeground="white", font=("Segoe UI", 13, "bold"), pady=12)
         button.pack(fill="x")
-        tk.Label(panel, text="Окно закроется после изменения статуса.", bg="white", fg="#526173",
+        tk.Label(panel, text="Окно закроется после подтверждения.", bg="white", fg="#526173",
                  font=("Segoe UI", 10)).pack(pady=(12, 0))
         root.protocol("WM_DELETE_WINDOW", lambda: None)
         root.bind("<Escape>", lambda _: "break")
@@ -2033,9 +2093,9 @@ class App:
                 error.configure(text=message)
             except queue.Empty:
                 pass
-            wanted = self.required_reminder()
+            wanted = self.required_reminder() or self.next_message()
             # При потере связи открытое требование остаётся видимым.
-            if not busy and (self._state_online or current is None):
+            if not busy and (self._state_online or current is None or current["type"] == "notice"):
                 if wanted != current:
                     current = wanted
                     error.configure(text="")
@@ -2045,7 +2105,7 @@ class App:
                 body.configure(text=current["body"])
                 if not busy:
                     button.configure(text=current["button"], state="normal")
-                if root.state() != "normal":
+                if root.state() != "normal" or root.winfo_reqheight() != root.winfo_height():
                     root.update_idletasks()
                     width = min(510, root.winfo_screenwidth())
                     height = root.winfo_reqheight()
@@ -2695,6 +2755,8 @@ class App:
         key = f"{self.api.slug}|{poll['id']}|{revision}|{datetime.now(TZ).date().isoformat()}"
         self.cfg["pollOpen"] = {"month": month, "due": due or ""}
         text = f"Открыт опрос по графику на {month}. Заполните пожелания в разделе «Опрос»."
+        if getattr(self, "_messages", None) is not None:
+            return poll
         if self.cfg.get("poll_feed_key") != key:
             self.cfg["poll_feed_key"] = key
             self.push_feed(text)

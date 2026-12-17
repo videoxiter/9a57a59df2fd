@@ -62,7 +62,7 @@ def template_people(template, employees, user_name=None):
     return ordered, mentions
 
 
-def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None, occasions=None, mentions_template=""):
+def build_month(month, cell, employees, template="", user_name=None, schedule=None, flags=None, legend=None, occasions=None, mentions_template="", known_mentions=None):
     year, number = map(int, month.split("-"))
     total_days = calendar.monthrange(year, number)[1]
     title = f"График на {MONTHS[number]} {year}г."
@@ -75,6 +75,7 @@ def build_month(month, cell, employees, template="", user_name=None, schedule=No
     if roles_mode and mentions_template:
         _, current_mentions = template_people(mentions_template, employees, user_name)
         mentions.update(current_mentions)
+    mentions.update(known_mentions or {})
     person = lambda name: mentions.get(name, html.escape(name))
     # Точные стили известных обозначений берём из календарной таблицы образца.
     symbol_cells = {}

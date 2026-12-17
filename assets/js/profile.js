@@ -2984,7 +2984,7 @@ function robotMenuHtml() {
     if (emp.canManage) initStartSync();   // главный специалист: синхронизация графика
     loadLeaveWins().then((w) => { leaveWins = w; render(); }).catch(() => {});
     window.OTP_SHIFT_REMINDERS?.mount({ host: document.getElementById("st-notifications"), slug: ME_SLUG, pollUrl: "../poll/",
-      getPoll: () => window.OTP_AUTH.pollMy(String(emp.id)),
+      getPoll: window.OTP_AUTH.scheduleMessages ? null : () => window.OTP_AUTH.pollMy(String(emp.id)),
       read: () => ({ day: today, work: isWorkDay, shift: shiftInfo && shiftInfo.sh,
         ready: remindersReady, state: stCalc(events, Date.now(), winsNow()),
         onLeave: winsNow().some((w) => Date.now() >= w.from && Date.now() < w.to) }) });

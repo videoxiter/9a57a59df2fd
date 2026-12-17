@@ -71,7 +71,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261216-north-visible";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261216-north-visible";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261217-messages";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261210-roles";
@@ -101,6 +101,12 @@
     A.profileGet(slug).then(function (res) {
       if (res && res.ok && res.payload) {
         window.OTP_EMP = res.payload;
+        if (A.token(B.slug) && !document.getElementById("otp-message-script")) {
+          var messages = document.createElement("script");
+          messages.id = "otp-message-script";
+          messages.src = PREFIX + "assets/js/schedule-messages.js?v=20261217-1";
+          document.body.appendChild(messages);
+        }
         var live = document.createElement("script");
         live.src = PREFIX + "assets/js/live-schedule.js?v=20261130-live";
         live.onload = loadProfileJs;

@@ -256,6 +256,12 @@
       }).catch(function () { return null; });
     },
     /* v25: подтверждение графика «ознакомлен» */
+    scheduleMessages: function (slug) {
+      return rpc("otp_schedule_notices", { p_token: tok(slug) });
+    },
+    confirmMessage: function (slug, id) {
+      return rpc("otp_message_ack", { p_token: tok(slug), p_message: id, p_channel: "browser" });
+    },
     ackMy: function (slug) {
       var t = tok(slug);
       if (!t) return Promise.resolve(null);

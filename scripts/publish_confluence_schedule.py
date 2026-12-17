@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import urllib.request
+import urllib.parse
 
 from schedule_lines import weekly_lines
 from confluence_dates import load_occasions, update_dates_only
@@ -63,6 +64,36 @@ def summary_displays_month(body, month):
     return any(" ".join(plain(value).split()).upper() == heading for value in headings)
 
 
+def resolve_mentions(client, employees, template, existing=""):
+    """Дополняем образец только однозначными совпадениями полного имени."""
+    _, known = template_people(template, employees, client.user)
+    if existing:
+        _, current = template_people(existing, employees, client.user)
+        known.update(current)
+    for employee in employees:
+        name = employee.get("fullName", "").strip()
+        if not name or name in known:
+            continue
+        surname = name.split()[0]
+        if not re.fullmatch(r"[а-яА-ЯёЁ-]+", surname):
+            continue
+        try:
+            query = urllib.parse.urlencode({"cql": f'user.fullname~"{surname}"', "limit": 100})
+            result = client.get("/rest/api/search?" + query)
+            if result.get("_links", {}).get("next"):
+                continue
+            users = [row.get("user") or {} for row in result["results"]]
+            keys = {u["userKey"] for u in users if u.get("userKey") and u.get("type") == "known"
+                    and u.get("displayName") == name}
+            if len(keys) == 1:
+                key = keys.pop()
+                if client.user(key) == name:
+                    known[name] = '<ac:link><ri:user ri:userkey="' + html.escape(key, quote=True) + '" /></ac:link>'
+        except (OSError, ValueError, KeyError):
+            print("Confluence: поиск упоминания недоступен, оставлено ФИО", file=sys.stderr)
+    return known
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--month", required=True)
@@ -103,11 +134,16 @@ def main():
     pid = next((value for name, value in existing.items() if normalized(name) == normalized(expected_title)), None)
     if pid and (args.dates_only or (sch.get("cell") or {}).get("__role_version") == 1):
         page = client.get(f"/rest/api/content/{pid}?expand=version,space,body.storage")
+    employees = payload.get("employees") or []
+    cell = sch.get("cell") or {}
+    participants = [e for e in employees if any(str(e.get(k)) in cell for k in ("id", "slug"))]
+    known_mentions = resolve_mentions(client, participants, template,
+                                      page["body"]["storage"]["value"] if page else "") if client and not args.dates_only else {}
     title, body = build_html(args.month, sch.get("cell") or {}, payload.get("employees") or [],
                              template=template, user_name=client.user if client else None,
                              schedule=schedule, legend=fc.LEGEND,
                              occasions=load_occasions(os.environ.get("OTP_INPUT_ROOT", ROOT)),
-                             mentions_template=page["body"]["storage"]["value"] if page else "")
+                             known_mentions=known_mentions)
 
     if args.dry_run:
         out = os.path.join(ROOT, "downloads", f"confluence-{args.month}.html")
@@ -154,7 +190,6 @@ def main():
         if not summary_displays_month(summary["body"]["storage"]["value"], args.month):
             report("done", 100, "Месячная страница обновлена; сводная показывает другой месяц", monthly=monthly_url)
             return 0
-    _, known_mentions = template_people(template, payload.get("employees") or [], client.user)
     updated = update_summary(summary["body"]["storage"]["value"], args.month,
                              sch.get("cell") or {}, payload.get("employees") or [], known_mentions=known_mentions)
     summary_url = write_page("10355157", summary["title"], updated, summary)
