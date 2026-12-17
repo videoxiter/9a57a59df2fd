@@ -2157,6 +2157,9 @@
       if (roleMode() && line && !removing) {
         for (const day of dates) {
           const conflict = roleCalendar.roleConflict(e, lineName, assignments(day));
+          if (lineName === "ЦО-А" && (!lineDay(day) || !SCH_WORK_CODES.has(get(slug, day)))) {
+            return setMsg(`${day}-е: для ЦО-А нужна рабочая смена в будний день.`);
+          }
           if (conflict) return setMsg(`${day}-е: ${conflict}`);
         }
       }
@@ -2169,7 +2172,8 @@
           for (const key of Object.keys(next)) next[key] = next[key].filter((id) => id !== slug);
         } else {
           next[lineName] = next[lineName].filter((id) => id !== slug);
-          if (!removing) next[lineName].push(slug);
+          if (!removing && lineName === "ЦО-А") next[lineName] = [slug];
+          else if (!removing) next[lineName].push(slug);
         }
         cell.__assignments[day] = next;
       }
@@ -2316,8 +2320,9 @@
         const ids = assigned[line.line] || [];
         const on = ids.map((slug) => slug === roleAi ? { slug } : bySlug.get(slug)).filter(Boolean);
         const pool = roleMode() ? [
-          ...emps.filter((e) => ids.includes(e.slug) || !["SV", "UPR", "RUK"].includes(line.line)
-            || (line.line === "RUK" ? roleCalendar.fixedRoleRank(e, "RUK") >= 0 : lead(e))),
+          ...emps.filter((e) => ids.includes(e.slug) || (line.line === "ЦО-А"
+            ? !roleCalendar.roleConflict(e, line.line) : !["SV", "UPR", "RUK"].includes(line.line)
+            || (line.line === "RUK" ? roleCalendar.fixedRoleRank(e, "RUK") >= 0 : lead(e)))),
           ...(line.line === "SV" ? [{ slug: roleAi }] : []),
         ] : line.manual ? emps : line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
         const need = allMode
@@ -2576,15 +2581,21 @@
           const targets = new Map(dates.map(day => [day, code === "ALL" ? role.max
             : Math.min(role.max || 1, need(role, day))]));
           const sv = roles.find(item => item.line === "SV");
+          const office = roles.find(item => item.line === "ЦО-А");
+          const officeAvailable = (e, day) => !used.get(day).has(e.slug)
+            && roleEligible(office, e.slug, day, result[day]);
           const candidates = emps.map(e => ({
             e, days: dates.filter(day => targets.get(day) && allowed(e, day)),
             blocksSV: code === "TN" && schInLine(["bolgov", "болгов"], e) && dates.some(day =>
               need(sv, day) && allowed(e, day) && !emps.some(other => other !== e && roleEligible(sv, other.slug, day))),
             carry: carried.includes(e.slug) || !!e.alias && carried.includes(e.alias),
-            north: code === "ЦО-А" && selected >= "2027-01" && roleCalendar.northRank(fio(e.slug)) >= 0,
+            blocksOffice: code === "TN" && dates.some(day => need(office, day)
+              && allowed(e, day) && officeAvailable(e, day)
+              && !emps.some(other => other !== e && officeAvailable(other, day))),
             load: roleLoad.get(code + e.slug) || 0,
           })).filter(c => c.days.length);
-          candidates.sort((a, b) => Number(a.north) - Number(b.north) || Number(a.blocksSV) - Number(b.blocksSV)
+          candidates.sort((a, b) => Number(a.blocksSV) - Number(b.blocksSV)
+            || Number(a.blocksOffice) - Number(b.blocksOffice)
             || Number(b.carry) - Number(a.carry) || b.days.length - a.days.length
             || a.load - b.load || byLoad(a.e, b.e));
           // Один порядок на все дни. При отсутствии основного берём следующего только на его даты.
@@ -3132,6 +3143,11 @@
       if (!roleMode()) return true;
       for (const { d } of schMonthDays(month)) {
         const lines = assignments(d);
+        const office = lines["ЦО-А"] || [];
+        if (office.length > 1 || office.some(id => !lineDay(d) || !SCH_WORK_CODES.has(get(id, d)))) {
+          setMsg(`${d}-е: проверьте ЦО-А. Допускается один сотрудник с рабочей сменой.`);
+          return false;
+        }
         for (const [code, members] of Object.entries(lines)) {
           for (const slug of members) {
             const conflict = roleCalendar.roleConflict(bySlug.get(slug), code, lines);

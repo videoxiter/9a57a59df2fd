@@ -504,6 +504,29 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     await existing.click("sch-save");
     assert.equal(JSON.stringify(existing.saved().__workplaces), beforeRotation);
   }
+  const ark = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
+    vacations: [{emp_slug: "profile-eliseev", from_day: 18, to_day: 22},
+      {emp_slug: "profile-melnikov", from_day: 20, to_day: 20}],
+    answers: [answer("bolgov", { weekend_none: true }), answer("melnikov", { weekend_none: true })] });
+  await ark.click("sch-load");
+  const arkPlan = await ark.auto();
+  for (const d of [18,19,20,21,22]) {
+    const expected = d === 20 ? [] : ["profile-melnikov"];
+    assert.deepEqual(Array.from(arkPlan.__assignments[d]["ЦО-А"]), expected);
+    assert.deepEqual(Array.from(arkPlan.__workplaces[d].arkhangelsk), expected);
+  }
+  assert.match(ark.select("#sch-report-list").html, /20-е: ЦО-А/);
+  ark.select("#sch-line-tools").listeners.click({ target: { closest: () => ({ dataset: { line: "ЦО-А" } }) } });
+  ark.testLineCell.dataset.day = "18";
+  ark.testLineCell.listeners.click();
+  assert.match(ark.select("#sch-msg").textContent, /Елисеев или Мельников/);
+  const wrongOffice = await setup({ currentCell: { __role_version: 1,
+    "profile-khasanov": {8: "2"}, __assignments: {8: {"ЦО-А": ["profile-khasanov"]}} } });
+  await wrongOffice.click("sch-load");
+  await wrongOffice.click("sch-save");
+  await wrongOffice.click("sch-publish");
+  assert.equal(wrongOffice.saved(), undefined);
+  assert.match(wrongOffice.select("#sch-msg").textContent, /Елисеев или Мельников/);
   const limited = await setup({ targetMonth: "2027-01", previousMonth: "2026-12", answers: [
     answer("melnikov", { weekend_none: true }),
     answer("frolov", { weekend_dates: [3, 5, 7, 9], weekend_max: 0 }),
@@ -576,6 +599,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
       for (const [code, members] of Object.entries(row)) {
         if (!["SV", "UPR", "RUK"].includes(code)) assert.ok(!members.includes("profile-frolov"), code);
       }
+      assert.ok(row["ЦО-А"].every(id => ["profile-melnikov", "profile-eliseev"].includes(id)));
       assert.ok(!row.SV.includes("profile-bolgov") || !row.TN.includes("profile-bolgov"));
     }
   }
