@@ -299,7 +299,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   select("#sch-line-tools").listeners.click({ target: { closest: () => ({ dataset: { line: "OLD" } }) } });
   testLineCell.dataset.slug = "profile-frolov";
   testLineCell.listeners.click();
-  assert.match(select("#sch-msg").textContent, /Фролову/);
+  assert.match(select("#sch-line-review-list").html, /Фролову/);
+  await click("sch-undo");
   testLineCell.dataset.slug = "profile-agarov";
   const hadOld = [7,8,9,10,11].every((day) => plan.__assignments[day].OLD.includes("profile-agarov"));
   testLineCell.listeners.click();
@@ -545,12 +546,20 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     loaded = manual.saved();
     assert.equal(JSON.stringify(loaded.__workplaces), originalPlaces);
   };
+  await assignNorth("pestovsky", 11);
+  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), []);
+  await manual.click("sch-load");
+  await manual.click("sch-save");
+  assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]), []);
   await assignNorth("vtorygin", 11);
   await manual.click("sch-load");
   await manual.click("sch-save");
   assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]), ["profile-vtorygin"]);
+  manual.select("#sch-add-role").checked = true;
   await assignNorth("yuryev", 11);
-  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-vtorygin"]);
+  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-vtorygin","profile-yuryev"]);
+  assert.match(manual.select("#sch-line-review-list").html, /вне офиса/);
+  manual.select("#sch-add-role").checked = false;
   await assignNorth("pestovsky", 11);
   assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-pestovsky"]);
   await assignNorth("vtorygin", 15);
@@ -560,7 +569,7 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await assignNorth("agarov", 11);
   for (const day of five) assert.deepEqual(Array.from(loaded.__assignments[day]["ЦО-С"]), ["profile-agarov"]);
   await assignNorth("pestovsky", 11);
-  assert.deepEqual(Array.from(loaded.__assignments[15]["ЦО-С"]), ["profile-agarov"]);
+  assert.deepEqual(Array.from(loaded.__assignments[15]["ЦО-С"]), ["profile-pestovsky"]);
   assert.deepEqual(Array.from(loaded.__assignments[14]["ЦО-С"]), ["profile-pestovsky"]);
   assert.ok(calendar.roleConflict({slug:"khasanov"}, "ЦО-С"));
   const existing = await setup({ targetMonth: "2027-01" });
@@ -587,14 +596,14 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   ark.select("#sch-line-tools").listeners.click({ target: { closest: () => ({ dataset: { line: "ЦО-А" } }) } });
   ark.testLineCell.dataset.day = "18";
   ark.testLineCell.listeners.click();
-  assert.match(ark.select("#sch-msg").textContent, /Елисеев или Мельников/);
+  assert.match(ark.select("#sch-line-review-list").html, /Елисеев или Мельников/);
   const wrongOffice = await setup({ currentCell: { __role_version: 1,
     "profile-khasanov": {8: "2"}, __assignments: {8: {"ЦО-А": ["profile-khasanov"]}} } });
   await wrongOffice.click("sch-load");
   await wrongOffice.click("sch-save");
   await wrongOffice.click("sch-publish");
-  assert.equal(wrongOffice.saved(), undefined);
-  assert.match(wrongOffice.select("#sch-msg").textContent, /Елисеев или Мельников/);
+  assert.deepEqual(Array.from(wrongOffice.saved().__assignments[8]["ЦО-А"]), ["profile-khasanov"]);
+  assert.match(wrongOffice.select("#sch-line-review-list").html, /Елисеев или Мельников/);
   const limited = await setup({ targetMonth: "2027-01", previousMonth: "2026-12", answers: [
     answer("melnikov", { weekend_none: true }),
     answer("frolov", { weekend_dates: [3, 5, 7, 9], weekend_max: 0 }),
@@ -676,8 +685,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await invalid.click("sch-load");
   await invalid.click("sch-save");
   await invalid.click("sch-publish");
-  assert.equal(invalid.saved(), undefined);
-  assert.match(invalid.select("#sch-msg").textContent, /Болгов/);
+  assert.deepEqual(Array.from(invalid.saved().__assignments[8].TN), ["profile-bolgov"]);
+  assert.match(invalid.select("#sch-line-review-list").html, /Болгов/);
   const bolgov = {slug:"profile-bolgov", alias:"bolgov"};
   for (const [code, other] of [["SV","TN"], ["TN","SV"]]) {
     assert.ok(calendar.roleConflict(bolgov, code, {[other]: [bolgov.slug]}));

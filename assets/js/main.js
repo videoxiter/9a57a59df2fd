@@ -1876,7 +1876,9 @@
       <h4>Роли сотрудников</h4>
       <div class="sch-toolbar" id="sch-line-tools"></div>
       <p class="staff-hint">Выберите роль и нажмите на ячейку сотрудника. Поле «Заполнение» действует и здесь.
-        Повторное нажатие снимает выбранную роль.</p>
+        Повторное нажатие снимает выбранную роль. Ручной выбор сохраняется и при отклонении от правил.</p>
+      <label id="sch-add-label"><input type="checkbox" id="sch-add-role"> Добавлять без замены ответственного</label>
+      <p class="staff-hint" id="sch-role-feedback" role="status"></p>
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
       <div class="sch-wrap" id="sch-north-summary" hidden></div>
@@ -1964,7 +1966,10 @@
         && (role.line !== "С10" || (lineDay(day) && roleCalendar.startsAtTen(month, day, shift)));
     };
 
-    const setMsg = (t) => { const m = box.querySelector("#sch-msg"); if (m) m.textContent = t; };
+    const setMsg = (t) => {
+      box.querySelector("#sch-msg").textContent = t;
+      box.querySelector("#sch-role-feedback").textContent = "";
+    };
 
     const get = (slug, d) => (cell[slug] || {})[String(d)] || "";
     let remoteAnswers = new Map();
@@ -2088,6 +2093,9 @@
             if (previous["ЦО-С"]?.length) delete fixed["ЦО-С"];
             Object.assign(previous, fixed);
             previous["ЦО-А"] = previous["ЦО-А"].filter(id => isWorkplaceShift(id, day) && !mustRemote(id, day));
+            for (const code of cell.__manual_roles?.[day] || []) {
+              previous[code] = cell.__assignments?.[day]?.[code] || [];
+            }
           }
           cell.__assignments = cell.__assignments || {};
           cell.__assignments[day] = previous;
@@ -2140,20 +2148,21 @@
     };
     const inNorthOffice = (slug, day) => lineDay(day) && isWorkplaceShift(slug, day)
       && !mustRemote(slug, day) && (month < "2027-01" || currentPlaces?.[day]?.north?.includes(slug));
+    const manualRole = (day, code) => cell.__manual_roles?.[day]?.includes(code);
     const assignments = (day) => {
       const saved = cell.__assignments?.[day];
       const lines = !saved ? computedAssignments(day) : Object.fromEntries(lineCatalog().map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
-        if (line.line === "С10" && !lineDay(day)) return false;
+        if (line.line === "С10" && !lineDay(day) && !manualRole(day, line.line)) return false;
         return bySlug.has(slug) || (slug === roleAi && line.line === "SV");
       })]));
       if (roleMode()) {
-        if (month >= "2027-01") {
+        if (month >= "2027-01" && !manualRole(day, "ЦО-С")) {
           const selected = lines["ЦО-С"].find(id => inNorthOffice(id, day)
             && !roleCalendar.roleConflict(bySlug.get(id), "ЦО-С"));
           lines["ЦО-С"] = selected ? [selected] : roleCalendar.fixedRoleOwner(
             emps.filter(e => inNorthOffice(e.slug, day)), "ЦО-С");
         }
-        lines.RUK = lineDay(day) ? roleCalendar.fixedRoleOwner(
+        if (!manualRole(day, "RUK")) lines.RUK = lineDay(day) ? roleCalendar.fixedRoleOwner(
           emps.filter(e => SCH_WORK_CODES.has(get(e.slug, day))), "RUK") : [];
       }
       return lines;
@@ -2163,58 +2172,43 @@
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
     };
     const editLine = (slug, dates, lineName) => {
-      let skipped = [];
-      if (roleMode() && lineName === "ЦО-С") {
-        const conflict = roleCalendar.roleConflict(bySlug.get(slug), lineName);
-        if (conflict) return setMsg(conflict);
-        skipped = dates.filter(day => !inNorthOffice(slug, day));
-        dates = dates.filter(day => inNorthOffice(slug, day));
-        if (!dates.length) return setMsg("ЦО-С доступна только при работе в ЦО Северодвинска. Проверьте смену и дистант.");
-      }
-      if (roleMode() && lineName === "RUK") {
-        return setMsg("RUK назначается автоматически. Если Яковлев отсутствует, его замещает Фролов.");
-      }
-      if (lineName === "С10") {
-        dates = dates.filter(lineDay);
-        if (!dates.length) return setMsg("С10 назначается только в рабочие будни.");
-      }
       if (!dates.length) return;
       const line = lineCatalog().find((item) => item.line === lineName);
       const e = bySlug.get(slug);
       if (!e && !(roleMode() && slug === roleAi && lineName === "SV")) return;
       const removing = line && dates.every((day) => assignments(day)[lineName].includes(slug));
-      if (roleMode() && line && !removing) {
-        for (const day of dates) {
-          const conflict = roleCalendar.roleConflict(e, lineName, assignments(day));
-          if (lineName === "ЦО-А" && mustRemote(slug, day)) {
-            return setMsg(`${day}-е: смена с 10:00 работает только дистанционно.`);
-          }
-          if (lineName === "ЦО-А" && (!lineDay(day) || !SCH_WORK_CODES.has(get(slug, day)))) {
-            return setMsg(`${day}-е: для ЦО-А нужна рабочая смена в будний день.`);
-          }
-          if (conflict) return setMsg(`${day}-е: ${conflict}`);
-        }
-      }
+      const replace = roleMode() && line?.max === 1 && !box.querySelector("#sch-add-role").checked;
       pushUndo();
       if (roleMode()) cell.__role_version = 1;
       cell.__assignments = cell.__assignments || {};
       for (const day of dates) {
         const next = assignments(day);
+        if (roleMode()) {
+          const changed = line ? [lineName] : Object.keys(next).filter(code => next[code].includes(slug));
+          cell.__manual_roles ||= {};
+          cell.__manual_roles[day] = [...new Set([...(cell.__manual_roles[day] || []), ...changed])];
+        }
         if (!line) {
           for (const key of Object.keys(next)) next[key] = next[key].filter((id) => id !== slug);
         } else {
           next[lineName] = next[lineName].filter((id) => id !== slug);
-          if (!removing && ["ЦО-А", "ЦО-С"].includes(lineName)) next[lineName] = [slug];
+          if (!removing && replace) next[lineName] = [slug];
           else if (!removing) next[lineName].push(slug);
         }
         cell.__assignments[day] = next;
       }
       render();
-      setMsg(`Роли для ${fio(slug)} изменены. ${skipped.length ? "Дни вне ЦО пропущены (" + skipped.join(", ") + "). " : ""}Не забудьте сохранить график.`);
+      const action = !line ? "Сняты все роли" : removing ? `Снята роль ${lineName}` : `Назначена роль ${lineName}`;
+      const period = dates.length === 1 ? dates[0] : dates[0] + "–" + dates[dates.length - 1];
+      const message = `${action}. ${fio(slug)} (${period}). Нажмите «Сохранить черновик».`;
+      setMsg(message);
+      box.querySelector("#sch-role-feedback").textContent = message;
     };
     function renderLineCalendar(head) {
       const days = schMonthDays(month);
       const tools = box.querySelector("#sch-line-tools");
+      box.querySelector("#sch-add-label").hidden = !roleMode();
+      box.querySelector("#sch-role-feedback").textContent = "";
       const catalog = lineCatalog();
       if (selectedLine !== "" && !catalog.some((item) => item.line === selectedLine)) selectedLine = catalog[0].line;
       tools.innerHTML = catalog.map(({ line, title }) =>
@@ -2282,10 +2276,23 @@
 
     function lineReview() {
       const issues = [];
-      for (const day of schMonthDays(month).filter((d) => lineDay(d.d))) {
+      for (const day of schMonthDays(month)) {
         const lines = assignments(day.d);
         const add = (line, slugs, text) => issues.push({ day: day.d, line, slugs, text: `${day.d}-е: ${text}` });
+        if (!lineDay(day.d)) {
+          if (roleMode()) for (const [code, members] of Object.entries(lines)) {
+            if (members.length) add(code, members, `${code} назначена в нерабочий день`);
+          }
+          continue;
+        }
         if (roleMode()) {
+          for (const slug of lines["ЦО-С"]) {
+            if (!inNorthOffice(slug, day.d)) add("ЦО-С", [slug], `${fio(slug)} на ЦО-С вне офиса Северодвинска`);
+          }
+          if (manualRole(day.d, "RUK")) {
+            const expected = roleCalendar.fixedRoleOwner(emps.filter(e => SCH_WORK_CODES.has(get(e.slug, day.d))), "RUK");
+            if (expected.join() !== lines.RUK.join()) add("RUK", lines.RUK, "RUK отличается от автоматического назначения");
+          }
           for (const role of lineCatalog()) {
             const members = lines[role.line];
             const valid = members.filter((slug) => roleEligible(role, slug, day.d, lines));
@@ -2352,9 +2359,7 @@
         const ids = assigned[line.line] || [];
         const on = ids.map((slug) => slug === roleAi ? { slug } : bySlug.get(slug)).filter(Boolean);
         const pool = roleMode() ? [
-          ...emps.filter((e) => ids.includes(e.slug) || (["ЦО-А", "ЦО-С"].includes(line.line)
-            ? !roleCalendar.roleConflict(e, line.line) : !["SV", "UPR", "RUK"].includes(line.line)
-            || (line.line === "RUK" ? roleCalendar.fixedRoleRank(e, "RUK") >= 0 : lead(e)))),
+          ...emps,
           ...(line.line === "SV" ? [{ slug: roleAi }] : []),
         ] : line.manual ? emps : line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
         const need = allMode
@@ -3174,35 +3179,8 @@
       return packed;
     };
     const publication = window.OTP_PUBLICATION?.mount(box.querySelector("#sch-publication"), A, () => month);
-    const checkRoleConflicts = () => {
-      if (!roleMode()) return true;
-      for (const { d } of schMonthDays(month)) {
-        const lines = assignments(d);
-        const office = lines["ЦО-А"] || [];
-        const places = currentPlaces?.[d];
-        if ([...(places?.north || []), ...(places?.arkhangelsk || []), ...office].some(id => mustRemote(id, d))) {
-          setMsg(`${d}-е: сотрудник со сменой с 10:00 не может работать в ЦО. Проверьте места работы.`);
-          return false;
-        }
-        if (office.length > 1 || office.some(id => !lineDay(d) || !SCH_WORK_CODES.has(get(id, d)))) {
-          setMsg(`${d}-е: проверьте ЦО-А. Допускается один сотрудник с рабочей сменой.`);
-          return false;
-        }
-        for (const [code, members] of Object.entries(lines)) {
-          for (const slug of members) {
-            const conflict = roleCalendar.roleConflict(bySlug.get(slug), code, lines);
-            if (conflict) {
-              setMsg(`${d}-е: ${conflict} Исправьте назначение перед сохранением.`);
-              return false;
-            }
-          }
-        }
-      }
-      return true;
-    };
     const btnSave = box.querySelector("#sch-save"); if (btnSave) btnSave.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
-      if (!checkRoleConflicts()) return;
       btnSave.disabled = true;
       monthInput.disabled = true;
       try {
@@ -3220,7 +3198,6 @@
     });
     const btnPub = box.querySelector("#sch-publish"); if (btnPub) btnPub.addEventListener("click", async () => {
       if ((box.querySelector("#sch-month").value || nextMonth) !== month) { setMsg("Сначала загрузите черновик выбранного месяца."); return; }
-      if (!checkRoleConflicts()) return;
       btnPub.disabled = true;
       monthInput.disabled = true;
       publication?.database("Сохранение графика в базе и постановка задач…");
