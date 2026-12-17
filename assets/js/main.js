@@ -1960,7 +1960,7 @@
       if (["ЦО-А", "ЦО-С"].includes(role.line) && mustRemote(slug, day)) return false;
       return SCH_WORK_CODES.has(shift) && (!role.shift || role.shift === shift)
         && (!["SV", "UPR"].includes(role.line) || lead(employee))
-        && (!roleCalendar.fixedRoleRosters[role.line] || roleCalendar.fixedRoleRank(employee || {}, role.line) >= 0)
+        && (role.line === "ЦО-С" || !roleCalendar.fixedRoleRosters[role.line] || roleCalendar.fixedRoleRank(employee || {}, role.line) >= 0)
         && (role.line !== "С10" || (lineDay(day) && roleCalendar.startsAtTen(month, day, shift)));
     };
 
@@ -1969,6 +1969,13 @@
     const get = (slug, d) => (cell[slug] || {})[String(d)] || "";
     let remoteAnswers = new Map();
     let loadedWorkplaceSnapshot = null;
+    // Назначение ЦО-С не меняет состав офиса.
+    const workplaceSnapshot = () => JSON.stringify({
+      month, flags, priority: cell.__wishPriority, carry: cell.__northCarry,
+      shifts: workplacePeople.map(({id}) => cell[id]),
+      arkhangelsk: Object.entries(cell.__assignments || {}).filter(([, row]) => row?.["ЦО-А"]?.length)
+        .map(([day, row]) => [day, row["ЦО-А"]]),
+    });
     const workplacePeople = emps.map((e) => ({ id: e.slug, name: e.fio || e.fullName || e.slug }));
     const isWorkplaceShift = (slug, day) => roleCalendar.hasWorkplace(get(slug, day));
     const mustRemote = (slug, day) => roleCalendar.remoteOnly(get(slug, day));
@@ -1990,7 +1997,7 @@
     };
 
     const render = () => {
-      const workplace = cell.__workplaces && loadedWorkplaceSnapshot === snap()
+      const workplace = cell.__workplaces && loadedWorkplaceSnapshot === workplaceSnapshot()
         ? { places: cell.__workplaces } : workplaces();
       currentPlaces = workplace?.places;
       box.querySelectorAll('.sch-sym[data-sym="Т"]').forEach((button) => { button.hidden = roleMode(); });
@@ -2078,6 +2085,7 @@
             const getShift = (employee) => get(employee.slug, day);
             const fixed = roleCalendar.fixedRoleAssignments(emps, month, day, getShift,
               (employee) => SCH_WORK_CODES.has(getShift(employee)), lineDay(day), previous.TN);
+            if (previous["ЦО-С"]?.length) delete fixed["ЦО-С"];
             Object.assign(previous, fixed);
             previous["ЦО-А"] = previous["ЦО-А"].filter(id => isWorkplaceShift(id, day) && !mustRemote(id, day));
           }
@@ -2130,6 +2138,8 @@
         && !result.L0.includes(e.slug)).map((e) => e.slug);
       return result;
     };
+    const inNorthOffice = (slug, day) => lineDay(day) && isWorkplaceShift(slug, day)
+      && !mustRemote(slug, day) && (month < "2027-01" || currentPlaces?.[day]?.north?.includes(slug));
     const assignments = (day) => {
       const saved = cell.__assignments?.[day];
       const lines = !saved ? computedAssignments(day) : Object.fromEntries(lineCatalog().map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
@@ -2138,10 +2148,10 @@
       })]));
       if (roleMode()) {
         if (month >= "2027-01") {
-          const north = currentPlaces?.[day]?.north || [];
-          lines["ЦО-С"] = lineDay(day) ? roleCalendar.fixedRoleOwner(
-            emps.filter(e => north.includes(e.slug) && isWorkplaceShift(e.slug, day)
-              && !mustRemote(e.slug, day)), "ЦО-С") : [];
+          const selected = lines["ЦО-С"].find(id => inNorthOffice(id, day)
+            && !roleCalendar.roleConflict(bySlug.get(id), "ЦО-С"));
+          lines["ЦО-С"] = selected ? [selected] : roleCalendar.fixedRoleOwner(
+            emps.filter(e => inNorthOffice(e.slug, day)), "ЦО-С");
         }
         lines.RUK = lineDay(day) ? roleCalendar.fixedRoleOwner(
           emps.filter(e => SCH_WORK_CODES.has(get(e.slug, day))), "RUK") : [];
@@ -2153,8 +2163,13 @@
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
     };
     const editLine = (slug, dates, lineName) => {
-      if (roleMode() && lineName === "ЦО-С" && month >= "2027-01") {
-        return setMsg("ЦО-С назначается автоматически только сотруднику в ЦО Северодвинска.");
+      let skipped = [];
+      if (roleMode() && lineName === "ЦО-С") {
+        const conflict = roleCalendar.roleConflict(bySlug.get(slug), lineName);
+        if (conflict) return setMsg(conflict);
+        skipped = dates.filter(day => !inNorthOffice(slug, day));
+        dates = dates.filter(day => inNorthOffice(slug, day));
+        if (!dates.length) return setMsg("ЦО-С доступна только при работе в ЦО Северодвинска. Проверьте смену и дистант.");
       }
       if (roleMode() && lineName === "RUK") {
         return setMsg("RUK назначается автоматически. Если Яковлев отсутствует, его замещает Фролов.");
@@ -2189,13 +2204,13 @@
           for (const key of Object.keys(next)) next[key] = next[key].filter((id) => id !== slug);
         } else {
           next[lineName] = next[lineName].filter((id) => id !== slug);
-          if (!removing && lineName === "ЦО-А") next[lineName] = [slug];
+          if (!removing && ["ЦО-А", "ЦО-С"].includes(lineName)) next[lineName] = [slug];
           else if (!removing) next[lineName].push(slug);
         }
         cell.__assignments[day] = next;
       }
       render();
-      setMsg(`Роли для ${fio(slug)} изменены. Не забудьте сохранить график.`);
+      setMsg(`Роли для ${fio(slug)} изменены. ${skipped.length ? "Дни вне ЦО пропущены (" + skipped.join(", ") + "). " : ""}Не забудьте сохранить график.`);
     };
     function renderLineCalendar(head) {
       const days = schMonthDays(month);
@@ -2337,7 +2352,7 @@
         const ids = assigned[line.line] || [];
         const on = ids.map((slug) => slug === roleAi ? { slug } : bySlug.get(slug)).filter(Boolean);
         const pool = roleMode() ? [
-          ...emps.filter((e) => ids.includes(e.slug) || (line.line === "ЦО-А"
+          ...emps.filter((e) => ids.includes(e.slug) || (["ЦО-А", "ЦО-С"].includes(line.line)
             ? !roleCalendar.roleConflict(e, line.line) : !["SV", "UPR", "RUK"].includes(line.line)
             || (line.line === "RUK" ? roleCalendar.fixedRoleRank(e, "RUK") >= 0 : lead(e)))),
           ...(line.line === "SV" ? [{ slug: roleAi }] : []),
@@ -3059,7 +3074,7 @@
         report = [];
         box.querySelector("#sch-weekend-report").hidden = true;
         box.querySelector("#sch-third-report").hidden = true;
-        loadedWorkplaceSnapshot = cell.__workplaces ? snap() : null;
+        loadedWorkplaceSnapshot = cell.__workplaces ? workplaceSnapshot() : null;
         render();
         savedSnapshot = snap();
         syncMonth();
@@ -3149,10 +3164,10 @@
       if (b) b.addEventListener("click", () => setFlag(kind));
     });
     const packLines = (payload) => {
-      const preservePlaces = cell.__workplaces && loadedWorkplaceSnapshot === snap();
+      const preservePlaces = cell.__workplaces && loadedWorkplaceSnapshot === workplaceSnapshot();
       materializeAssignments();
       const packed = Object.assign({}, payload, { __lines: SCH_LINE_NEED });
-      if (preservePlaces) loadedWorkplaceSnapshot = snap();
+      if (preservePlaces) loadedWorkplaceSnapshot = workplaceSnapshot();
       const workplace = preservePlaces ? { places: cell.__workplaces } : workplaces();
       if (workplace) packed.__workplaces = workplace.places;
       else delete packed.__workplaces;

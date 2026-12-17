@@ -30,7 +30,7 @@
     { line: "SV", need: 1, max: 1, title: "Супервайзинг. Ведущий или главный специалист либо AI" },
     { line: "OLD", need: 1, max: 1, title: "Небольшие тикеты пользователей, начиная с самых старых. При отсутствии задач — ALL" },
     { line: "ALL", need: 1, max: 9, title: "Все задачи, начиная с наивысшего приоритета" },
-    { line: "ЦО-С", need: 1, max: 1, title: "ЦО Северодвинска. При отсутствии задач — ALL" },
+    { line: "ЦО-С", need: 1, max: 1, title: "ЦО Северодвинска — Пестовский, Юрьев, Вторыгин или Агарков. При отсутствии задач — ALL" },
     { line: "ЦО-А", need: 1, max: 1, title: "ЦО Архангельска — Елисеев или Мельников. При отсутствии задач — ALL" },
     { line: "С10", need: 1, title: "Рабочие будни с 10:00. Сервисные задачи. При отсутствии задач — ALL" },
     { line: "КС", need: 1, max: 1, title: "Корпоративная связь, делопроизводство и взаимодействие с контрагентами" },
@@ -47,6 +47,9 @@
     if (!person) return "";
     const keys = [person.slug, person.alias, person.surname, (person.fio || person.fullName || "").trim().split(/\s+/)[0]]
       .map(key => String(key || "").toLowerCase());
+    if (code === "ЦО-С" && !keys.some(key => northRoster.includes(key)
+        || ["pestovsky", "yuryev", "vtorygin", "b778327bcb2f", "agarov"].includes(key)))
+      return "ЦО-С могут выполнять только Пестовский, Юрьев, Вторыгин или Агарков.";
     if (code === "ЦО-А" && !keys.some(key => ["eliseev", "елисеев", "melnikov", "мельников"].includes(key)))
       return "ЦО-А могут выполнять только Елисеев или Мельников.";
     if (keys.some(key => key === "frolov" || key === "фролов") && !["SV", "UPR", "RUK"].includes(code))

@@ -524,6 +524,45 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.deepEqual(Array.from(checkedNorth.__assignments[11]["ЦО-С"]), ["profile-yuryev"]);
   assert.deepEqual(Array.from(checkedNorth.__assignments[18]["ЦО-С"]), ["profile-pestovsky"]);
   assert.ok(!checkedNorth.__workplaces[18].north.includes("profile-yuryev"));
+  // Сохранённый состав офиса отличается от расчёта без пожеланий.
+  const manual = await setup({targetMonth: "2027-01", previousMonth: "2026-12",
+    displayNames: {agarov: "Агарков", pestovsky: "Пестовский", yuryev: "Юрьев", vtorygin: "Вторыгин"}});
+  const officeIds = staff.map(id => "profile-" + id);
+  const five = [11,12,13,14,15];
+  const manualCell = Object.fromEntries(officeIds.map(id => [id, Object.fromEntries(five.map(d => [d,"2"]))]));
+  manualCell.__workplaces = Object.fromEntries(five.map(d => [d, {
+    north: officeIds.filter(id => id !== (d === 15 ? "profile-pestovsky" : "profile-yuryev")), arkhangelsk: []
+  }]));
+  const originalPlaces = JSON.stringify(manualCell.__workplaces);
+  let loaded = manualCell;
+  manual.auth.scheduleGet = async () => ({ok:true, schedule:{cell:JSON.parse(JSON.stringify(loaded))}});
+  await manual.click("sch-load");
+  manual.select("#sch-line-tools").listeners.click({target:{closest:()=>({dataset:{line:"ЦО-С"}})}});
+  const assignNorth = async (id, day) => {
+    Object.assign(manual.testLineCell.dataset, {slug:"profile-" + id, day:String(day)});
+    manual.testLineCell.listeners.click();
+    await manual.click("sch-save");
+    loaded = manual.saved();
+    assert.equal(JSON.stringify(loaded.__workplaces), originalPlaces);
+  };
+  await assignNorth("vtorygin", 11);
+  await manual.click("sch-load");
+  await manual.click("sch-save");
+  assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]), ["profile-vtorygin"]);
+  await assignNorth("yuryev", 11);
+  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-vtorygin"]);
+  await assignNorth("pestovsky", 11);
+  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-pestovsky"]);
+  await assignNorth("vtorygin", 15);
+  await assignNorth("yuryev", 15);
+  assert.deepEqual(Array.from(loaded.__assignments[15]["ЦО-С"]), ["profile-yuryev"]);
+  manual.select("#sch-fill-period").listeners.change({target:{value:"11"}});
+  await assignNorth("agarov", 11);
+  for (const day of five) assert.deepEqual(Array.from(loaded.__assignments[day]["ЦО-С"]), ["profile-agarov"]);
+  await assignNorth("pestovsky", 11);
+  assert.deepEqual(Array.from(loaded.__assignments[15]["ЦО-С"]), ["profile-agarov"]);
+  assert.deepEqual(Array.from(loaded.__assignments[14]["ЦО-С"]), ["profile-pestovsky"]);
+  assert.ok(calendar.roleConflict({slug:"khasanov"}, "ЦО-С"));
   const existing = await setup({ targetMonth: "2027-01" });
   existing.auth.scheduleGet = async () => ({ ok: true, schedule: { cell: {
     "profile-agarov": {11: "2", 12: "2"}, __workplaces: rotation
