@@ -168,11 +168,27 @@
     };
     const row = (label, code) => '<tr><th scope="row">' + label + "</th>"
       + columns.map(week => cell(week, code)).join("") + "</tr>";
+    const controls = week => {
+      const period = date(week[0]) + "–" + date(week.at(-1));
+      const office = roster.filter(p => week.some(d => places[d].north?.includes(p.id)));
+      const remote = roster.filter(p => !office.includes(p) && week.some(d =>
+        isWorking(p.id, d) && workplaceOf(places, d, p.id) === "remote"));
+      const options = roster.map(p => '<option value="' + escape(p.id) + '"'
+        + (remote.length === 1 && remote[0] === p ? " selected" : "") + ">" + escape(p.name.split(" ")[0]) + "</option>");
+      const checks = roster.map(p => '<label style="display:block;margin:6px 0"><input type="checkbox" value="'
+        + escape(p.id) + '"' + (office.includes(p) ? " checked" : "") + "> " + escape(p.name.split(" ")[0]) + "</label>");
+      return '<td data-north-days="' + week.join(",") + '">'
+        + '<select aria-label="Дистант на неделю ' + period + '" style="width:100%;padding:6px" data-north-remote>'
+        + '<option value="">Выбрать сотрудника</option>' + options.join("") + '</select>'
+        + '<details style="margin-top:8px"><summary style="cursor:pointer">Состав ЦО</summary>'
+        + checks.join("") + '<button type="button" class="btn btn-ghost" data-north-apply>Применить</button></details></td>';
+    };
+    const tools = editor ? '<tr><th scope="row">Изменить дистант</th>' + columns.map(controls).join("") + '</tr>' : "";
     const classes = editor ? "sch-table sch-line-summary" : "gs-table";
     return '<table class="' + classes + ' gs-north">'
       + '<caption>Северодвинск по рабочим неделям</caption><thead><tr><th scope="col">Место работы</th>'
       + columns.map(week => '<th scope="col">' + date(week[0]) + "–" + date(week.at(-1)) + "</th>").join("")
-      + '</tr></thead><tbody>' + row("ЦО", "north") + row("Дистант", "remote") + '</tbody></table>';
+      + '</tr></thead><tbody>' + row("ЦО", "north") + row("Дистант", "remote") + tools + '</tbody></table>';
   }
   function workplaceTable(people, days, places, isWorking) {
     const marks = { north: "ЦО-С", arkhangelsk: "ЦО-А", remote: "Дист." };

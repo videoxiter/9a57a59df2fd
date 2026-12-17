@@ -526,6 +526,24 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.deepEqual(Array.from(checkedNorth.__assignments[18]["ЦО-С"]), ["profile-pestovsky"]);
   assert.ok(!checkedNorth.__workplaces[18].north.includes("profile-yuryev"));
   // Сохранённый состав офиса отличается от расчёта без пожеланий.
+  const beforeWeekEdit = JSON.parse(JSON.stringify(checkedNorth.__workplaces));
+  const pickWeek = (day, value) => northTest.select("#sch-north-summary").listeners.change({
+    target: {value, matches: () => true, closest: () => ({dataset:{northDays:String(day)}})}
+  });
+  pickWeek(11, "profile-agarov");
+  await northTest.click("sch-save");
+  const placesAfter = northTest.saved().__workplaces;
+  assert.ok(!placesAfter[11].north.includes("profile-agarov"));
+  assert.deepEqual(JSON.parse(JSON.stringify(placesAfter[18])), beforeWeekEdit[18]);
+  await northTest.click("sch-undo");
+  await northTest.click("sch-save");
+  assert.deepEqual(JSON.parse(JSON.stringify(northTest.saved().__workplaces)), beforeWeekEdit);
+  await northTest.click("sch-redo");
+  pickWeek(18, "profile-agarov");
+  await northTest.click("sch-save");
+  assert.ok(!northTest.saved().__workplaces[18].north.includes("profile-yuryev"));
+  assert.equal(northTest.saved().__workplaces[18].north.length, 2);
+  assert.doesNotMatch(weeklyOffice, /data-north-remote/);
   const manual = await setup({targetMonth: "2027-01", previousMonth: "2026-12",
     displayNames: {agarov: "Агарков", pestovsky: "Пестовский", yuryev: "Юрьев", vtorygin: "Вторыгин"}});
   const officeIds = staff.map(id => "profile-" + id);

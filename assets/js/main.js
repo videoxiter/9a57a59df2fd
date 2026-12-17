@@ -1882,6 +1882,7 @@
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
       <div class="sch-wrap" id="sch-north-summary" hidden></div>
+      <p class="staff-hint" id="sch-north-feedback" role="status"></p>
       <div class="sch-lines" id="sch-lines"></div>
       <details class="sch-report" id="sch-workplace" hidden>
         <summary>Место работы</summary>
@@ -1994,6 +1995,59 @@
         (slug, day) => (remoteAnswers.get(slug) || remoteAnswers.get(bySlug.get(slug)?.alias) || new Set()).has(day),
         cell.__wishPriority, cell.__northCarry, mustRemote);
     };
+    const northTeam = () => workplacePeople.filter(p => roleCalendar.northRank(p.name) >= 0);
+    const canAttend = (id, day, places) => isWorkplaceShift(id, day) && !mustRemote(id, day)
+      && !places[day]?.arkhangelsk?.includes(id);
+    const effectiveWorkplaces = () => {
+      const plan = cell.__workplaces && loadedWorkplaceSnapshot === workplaceSnapshot()
+        ? { places: cell.__workplaces } : workplaces();
+      if (!plan || !cell.__north_manual) return plan;
+      const places = { ...plan.places };
+      for (const [key, ids] of Object.entries(cell.__north_manual)) {
+        const day = Number(key);
+        if (!places[day] || !Array.isArray(ids)) continue;
+        const north = ids.filter(id => canAttend(id, day, places));
+        places[day] = { ...places[day], north };
+      }
+      return { ...plan, places };
+    };
+    const changeNorth = (host, remote) => {
+      const dates = host.dataset.northDays.split(",").map(Number);
+      const team = northTeam();
+      const ids = remote ? team.filter(p => p.id !== remote).map(p => p.id)
+        : Array.from(host.querySelectorAll("input:checked"), input => input.value);
+      const feedback = box.querySelector("#sch-north-feedback");
+      if (ids.length > 3) {
+        feedback.textContent = "В ЦО можно выбрать до трёх сотрудников.";
+        return;
+      }
+      if (remote && !dates.some(day => isWorkplaceShift(remote, day))) {
+        feedback.textContent = "У сотрудника нет смен на этой неделе.";
+        return;
+      }
+      pushUndo();
+      cell.__north_manual ||= {};
+      for (const day of dates) cell.__north_manual[day] = ids.slice();
+      render();
+      const short = dates.filter(day => currentPlaces[day].north.length < 3);
+      const forced = team.filter(p => ids.includes(p.id) && dates.some(day => mustRemote(p.id, day)));
+      feedback.textContent = [
+        "Состав изменён на " + dates[0] + "–" + dates.at(-1) + ".",
+        ...forced.map(p => p.name + " остаётся на дистанте в смены с 10:00."),
+        short.length ? "В ЦО меньше трёх сотрудников в эти дни — " + short.join(", ") + "." : "",
+        "Нажмите «Сохранить черновик»."
+      ].filter(Boolean).join(" ");
+    };
+    const northEditor = box.querySelector("#sch-north-summary");
+    northEditor.addEventListener("change", event => {
+      if (event.target.matches("[data-north-remote]") && event.target.value) {
+        changeNorth(event.target.closest("[data-north-days]"), event.target.value);
+      }
+    });
+    northEditor.addEventListener("click", event => {
+      const apply = event.target.closest("[data-north-apply]");
+      if (apply) changeNorth(apply.closest("[data-north-days]"));
+    });
     const pollRemoteAnswers = (rows) => new Map((rows || []).map(({ emp_slug, answers }) =>
       [emp_slug, new Set(Array.isArray(answers?.remote_dates) ? answers.remote_dates.map(Number) : [])]));
     const put = (slug, d, v) => {
@@ -2002,8 +2056,8 @@
     };
 
     const render = () => {
-      const workplace = cell.__workplaces && loadedWorkplaceSnapshot === workplaceSnapshot()
-        ? { places: cell.__workplaces } : workplaces();
+      const workplace = effectiveWorkplaces();
+      box.querySelector("#sch-north-feedback").textContent = "";
       currentPlaces = workplace?.places;
       box.querySelectorAll('.sch-sym[data-sym="Т"]').forEach((button) => { button.hidden = roleMode(); });
       if (roleMode() && symbol === "Т") symbol = "2";
@@ -2117,6 +2171,11 @@
       const workplaceArgs = [workplacePeople, days.map(({ d }) => d), workplace?.places, isWorkplaceShift];
       north.innerHTML = workplace ? roleCalendar.northWeekTable(...workplaceArgs, month, true) : "";
       north.hidden = !north.innerHTML;
+      if (workplace && cell.__north_manual) {
+        const short = Object.keys(cell.__north_manual).filter(d => workplace.places[d]?.north?.length < 3);
+        if (short.length) box.querySelector("#sch-north-feedback").textContent =
+          "В ЦО меньше трёх сотрудников в эти дни — " + short.join(", ") + ".";
+      }
       box.querySelector("#sch-workplace-table").innerHTML = workplace
         ? roleCalendar.workplaceTable(...workplaceArgs) : "";
       const review = lineReview();
@@ -3173,7 +3232,7 @@
       materializeAssignments();
       const packed = Object.assign({}, payload, { __lines: SCH_LINE_NEED });
       if (preservePlaces) loadedWorkplaceSnapshot = workplaceSnapshot();
-      const workplace = preservePlaces ? { places: cell.__workplaces } : workplaces();
+      const workplace = effectiveWorkplaces();
       if (workplace) packed.__workplaces = workplace.places;
       else delete packed.__workplaces;
       return packed;
@@ -3189,6 +3248,7 @@
         const res = await A.scheduleSave(month, payload, "draft", "черновик из админки");
         if (res?.ok) {
           savedSnapshot = submitted;
+          box.querySelector("#sch-north-feedback").textContent = box.querySelector("#sch-north-feedback").textContent.replace("Нажмите «Сохранить черновик».", "Сохранено.");
           box.querySelector("#sch-draft-status").textContent = `Черновик за ${month} сохранён. После обновления страницы выберите этот месяц — он загрузится автоматически.`;
         }
         setMsg(res && res.ok ? `Сохранено (версия ${res.version})` : res?.error === "stale_schedule"
