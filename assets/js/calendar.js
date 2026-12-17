@@ -71,14 +71,17 @@
   function startsAtTen(month, day, shift) {
     return shift === "3";
   }
-  function fixedRoleAssignments(people, month, day, shiftOf, available, regularDay, tania = []) {
+  const remoteOnly = shift => ["3", "3Р", "III", "2!"].includes(shift);
+  function fixedRoleAssignments(people, month, day, shiftOf, available, regularDay, tania = [], north) {
     const onDuty = people.filter((person) => available(person));
     const result = {
       "С10": regularDay ? onDuty.filter((person) => !roleConflict(person, "С10") && startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug) : [],
       TN: onDuty.filter(person => !roleConflict(person, "TN") && tania.includes(person.slug)).map(({ slug }) => slug),
     };
     for (const code of Object.keys(fixedRoleRosters)) {
-      result[code] = regularDay ? fixedRoleOwner(onDuty, code) : [];
+      const pool = code === "ЦО-С" ? onDuty.filter(e =>
+        !remoteOnly(shiftOf(e)) && (!north || north.includes(e.slug))) : onDuty;
+      result[code] = regularDay ? fixedRoleOwner(pool, code) : [];
     }
     return result;
   }
@@ -88,7 +91,7 @@
   const workplaceShifts = new Set(["1", "2", "3", "I", "II", "III", "1!", "2!", "2Р", "3Р", "Д", "Ср", "Т", "Я"]);
   const hasWorkplace = (shift) => workplaceShifts.has(shift);
   const northRank = (name) => northRoster.indexOf(String(name || "").trim().split(/\s+/)[0].toLowerCase());
-  function planWorkplaces(people, days, isWorking, arkhangelskOn, wantsRemote, priority, carry) {
+  function planWorkplaces(people, days, isWorking, arkhangelskOn, wantsRemote, priority, carry, mustRemote = () => false) {
     const roster = people.filter(({ name }) => northRank(name) >= 0)
       .sort((a, b) => northRank(a.name) - northRank(b.name));
     const remoteCount = new Map(), weeks = new Map();
@@ -97,7 +100,7 @@
       if (!office) continue;
       const start = day - (wd + 6) % 7;
       if (!weeks.has(start)) weeks.set(start, []);
-      const arkhangelsk = arkhangelskOn(day).filter((id) => isWorking(id, day)).slice(0, 1);
+      const arkhangelsk = arkhangelskOn(day).filter((id) => isWorking(id, day) && !mustRemote(id, day)).slice(0, 1);
       const available = roster.filter(({ id }) => isWorking(id, day) && !arkhangelsk.includes(id));
       weeks.get(start).push({ day, arkhangelsk, available });
     }
@@ -107,11 +110,13 @@
         .map(({ id }) => id));
       const candidates = roster.filter(({ id }) => !wants.size || wants.has(id));
       const continued = start <= 0 && roster.find(({ id }) => id === carry);
-      const chosen = continued || candidates.find(({ id }) => wants.has(id) && id === priority)
+      const forced = full.flatMap(({ day, available }) => available.filter(e => mustRemote(e.id, day)));
+      const chosen = forced[0] || continued || candidates.find(({ id }) => wants.has(id) && id === priority)
         || candidates.sort((a, b) => (remoteCount.get(a.id) || 0) - (remoteCount.get(b.id) || 0))[0];
       if (full.length) remoteCount.set(chosen.id, (remoteCount.get(chosen.id) || 0) + full.length);
       for (const { day, arkhangelsk, available } of week) {
-        const north = available.filter(person => available.length <= 3 || person !== chosen)
+        const eligible = available.filter(person => !mustRemote(person.id, day));
+        const north = eligible.filter(person => eligible.length <= 3 || person !== chosen)
           .slice(0, 3).map(({ id }) => id);
         if (north.length < 3) issues.push(`${day}-е: ЦО Северодвинск — ${north.length} из 3, остальные сотрудники состава недоступны.`);
         else if (available.length === 3) issues.push(`${day}-е: в Северодвинске доступны только трое, все работают в ЦО.`);
@@ -245,6 +250,6 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, fixedRoleOwner, startsAtTen, fixedRoleAssignments,
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, fixedRoleOwner, remoteOnly, startsAtTen, fixedRoleAssignments,
     northRank, planWorkplaces, workplaceOf, northWeekTable, workplaceTable, workplaceTitles, hasWorkplace };
 })();

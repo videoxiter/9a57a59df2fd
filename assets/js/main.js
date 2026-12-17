@@ -1957,6 +1957,7 @@
       if (slug === roleAi) return role.line === "SV";
       const employee = bySlug.get(slug);
       const shift = get(slug, day);
+      if (["ЦО-А", "ЦО-С"].includes(role.line) && mustRemote(slug, day)) return false;
       return SCH_WORK_CODES.has(shift) && (!role.shift || role.shift === shift)
         && (!["SV", "UPR"].includes(role.line) || lead(employee))
         && (!roleCalendar.fixedRoleRosters[role.line] || roleCalendar.fixedRoleRank(employee || {}, role.line) >= 0)
@@ -1970,14 +1971,16 @@
     let loadedWorkplaceSnapshot = null;
     const workplacePeople = emps.map((e) => ({ id: e.slug, name: e.fio || e.fullName || e.slug }));
     const isWorkplaceShift = (slug, day) => roleCalendar.hasWorkplace(get(slug, day));
+    const mustRemote = (slug, day) => roleCalendar.remoteOnly(get(slug, day));
+    let currentPlaces = null;
     const workplaces = () => {
       if (month < "2027-01") return null;
       const days = schMonthDays(month).map(({ d, wd }) => ({ day: d, wd, office: lineDay(d) }));
       if (!days.some(({ day }) => workplacePeople.some(({ id }) => isWorkplaceShift(id, day)))) return null;
       return roleCalendar.planWorkplaces(workplacePeople, days, isWorkplaceShift,
-        (day) => assignments(day)["ЦО-А"] || [],
+        (day) => cell.__assignments?.[day]?.["ЦО-А"] || [],
         (slug, day) => (remoteAnswers.get(slug) || remoteAnswers.get(bySlug.get(slug)?.alias) || new Set()).has(day),
-        cell.__wishPriority, cell.__northCarry);
+        cell.__wishPriority, cell.__northCarry, mustRemote);
     };
     const pollRemoteAnswers = (rows) => new Map((rows || []).map(({ emp_slug, answers }) =>
       [emp_slug, new Set(Array.isArray(answers?.remote_dates) ? answers.remote_dates.map(Number) : [])]));
@@ -1987,6 +1990,9 @@
     };
 
     const render = () => {
+      const workplace = cell.__workplaces && loadedWorkplaceSnapshot === snap()
+        ? { places: cell.__workplaces } : workplaces();
+      currentPlaces = workplace?.places;
       box.querySelectorAll('.sch-sym[data-sym="Т"]').forEach((button) => { button.hidden = roleMode(); });
       if (roleMode() && symbol === "Т") symbol = "2";
       box.querySelector("#sch-wish-priority").value = cell.__wishPriority || "";
@@ -2073,6 +2079,7 @@
             const fixed = roleCalendar.fixedRoleAssignments(emps, month, day, getShift,
               (employee) => SCH_WORK_CODES.has(getShift(employee)), lineDay(day), previous.TN);
             Object.assign(previous, fixed);
+            previous["ЦО-А"] = previous["ЦО-А"].filter(id => isWorkplaceShift(id, day) && !mustRemote(id, day));
           }
           cell.__assignments = cell.__assignments || {};
           cell.__assignments[day] = previous;
@@ -2089,8 +2096,6 @@
       renderLines();
       renderLineCalendar(head);
       renderVacs();
-      const workplace = cell.__workplaces && loadedWorkplaceSnapshot === snap()
-        ? { places: cell.__workplaces } : workplaces();
       box.querySelector("#sch-workplace").hidden = !workplace;
       const north = box.querySelector("#sch-north-summary");
       const workplaceArgs = [workplacePeople, days.map(({ d }) => d), workplace?.places, isWorkplaceShift];
@@ -2132,6 +2137,12 @@
         return bySlug.has(slug) || (slug === roleAi && line.line === "SV");
       })]));
       if (roleMode()) {
+        if (month >= "2027-01") {
+          const north = currentPlaces?.[day]?.north || [];
+          lines["ЦО-С"] = lineDay(day) ? roleCalendar.fixedRoleOwner(
+            emps.filter(e => north.includes(e.slug) && isWorkplaceShift(e.slug, day)
+              && !mustRemote(e.slug, day)), "ЦО-С") : [];
+        }
         lines.RUK = lineDay(day) ? roleCalendar.fixedRoleOwner(
           emps.filter(e => SCH_WORK_CODES.has(get(e.slug, day))), "RUK") : [];
       }
@@ -2142,6 +2153,9 @@
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
     };
     const editLine = (slug, dates, lineName) => {
+      if (roleMode() && lineName === "ЦО-С" && month >= "2027-01") {
+        return setMsg("ЦО-С назначается автоматически только сотруднику в ЦО Северодвинска.");
+      }
       if (roleMode() && lineName === "RUK") {
         return setMsg("RUK назначается автоматически. Если Яковлев отсутствует, его замещает Фролов.");
       }
@@ -2157,6 +2171,9 @@
       if (roleMode() && line && !removing) {
         for (const day of dates) {
           const conflict = roleCalendar.roleConflict(e, lineName, assignments(day));
+          if (lineName === "ЦО-А" && mustRemote(slug, day)) {
+            return setMsg(`${day}-е: смена с 10:00 работает только дистанционно.`);
+          }
           if (lineName === "ЦО-А" && (!lineDay(day) || !SCH_WORK_CODES.has(get(slug, day)))) {
             return setMsg(`${day}-е: для ЦО-А нужна рабочая смена в будний день.`);
           }
@@ -2564,7 +2581,7 @@
         for (const day of dates) {
           const shift = e => get(e.slug, day);
           const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day, shift,
-            e => SCH_WORK_CODES.has(shift(e)), true);
+            e => SCH_WORK_CODES.has(shift(e)), true, [], currentPlaces?.[day]?.north);
           result[day] = Object.assign(Object.fromEntries(roles.map(({ line }) => [line, []])), fixed);
           used.set(day, new Set(Object.values(fixed).flat()));
         }
@@ -2857,7 +2874,10 @@
           }
         }
       }
-      if (roleMode()) schWorkingWeeks(selected).forEach(planRoleWeek);
+      if (roleMode()) {
+        currentPlaces = workplaces()?.places;
+        schWorkingWeeks(selected).forEach(planRoleWeek);
+      }
       if (priority) {
         const a = answer(priority);
         for (const day of days) {
@@ -3144,6 +3164,11 @@
       for (const { d } of schMonthDays(month)) {
         const lines = assignments(d);
         const office = lines["ЦО-А"] || [];
+        const places = currentPlaces?.[d];
+        if ([...(places?.north || []), ...(places?.arkhangelsk || []), ...office].some(id => mustRemote(id, d))) {
+          setMsg(`${d}-е: сотрудник со сменой с 10:00 не может работать в ЦО. Проверьте места работы.`);
+          return false;
+        }
         if (office.length > 1 || office.some(id => !lineDay(d) || !SCH_WORK_CODES.has(get(id, d)))) {
           setMsg(`${d}-е: проверьте ЦО-А. Допускается один сотрудник с рабочей сменой.`);
           return false;

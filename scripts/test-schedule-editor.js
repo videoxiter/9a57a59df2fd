@@ -29,6 +29,22 @@ for (const {day} of januaryDays) {
   const away = day >= 18 && day <= 22 ? 2 : 1;
   assert.deepEqual(Array.from(weeklyPlan.places[day].north), [0,1,2,3].filter(id => id !== away));
 }
+const tenPlan = calendar.planWorkplaces(officeTeam, januaryDays, () => true, () => [4],
+  wishes, 2, null, (id, day) => id === 4 || (day >= 18 && id === (day < 25 ? 1 : 3)));
+for (const {day} of januaryDays) {
+  assert.deepEqual(Array.from(tenPlan.places[day].arkhangelsk), []);
+  if (day >= 18) assert.deepEqual(Array.from(tenPlan.places[day].north), day < 25 ? [0,2,3] : [0,1,2]);
+}
+const shortOffice = calendar.planWorkplaces(officeTeam, officeDays, id => id !== 2,
+  () => [], () => false, null, null, id => id === 1);
+assert.deepEqual(Array.from(shortOffice.places[11].north), [0,3]);
+assert.ok(shortOffice.issues.some(issue => issue.includes("2 из 3")));
+const northOwners = [{slug:"pestovsky"}, {slug:"yuryev"}];
+const northRole = (ids, shift) => Array.from(calendar.fixedRoleAssignments(northOwners, "2027-01", 11,
+  e => e.slug === "yuryev" ? shift : "2", () => true, true, [], ids)["ЦО-С"]);
+assert.deepEqual(northRole(["yuryev"], "2"), ["yuryev"]);
+assert.deepEqual(northRole(["yuryev"], "3"), []);
+assert.deepEqual(northRole([], "2"), []);
 const transitionPlan = calendar.planWorkplaces(officeTeam,
   [{ day: 1, wd: 4, office: true }, { day: 2, wd: 5, office: true }, { day: 5, wd: 1, office: true }],
   () => true, () => [], id => id === 1, undefined, 0);
@@ -495,6 +511,19 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   assert.match(january.select("#sch-north-summary").html, /sch-line-summary.*Северодвинск по рабочим неделям.*Дистант/);
   assert.doesNotMatch(january.select("#sch-workplace-table").html, /gs-north/);
   assert.match(january.select("#sch-weekend-report").html, /Что не учтено/);
+  const northTest = await setup({ targetMonth: "2027-01", previousMonth: "2026-12",
+    displayNames: { agarov: "Агарков", pestovsky: "Пестовский", yuryev: "Юрьев", vtorygin: "Вторыгин" },
+    answers: [answer("pestovsky", {remote_dates:[11]})] });
+  const staff = ["pestovsky","yuryev","agarov","vtorygin"];
+  const northCell = Object.fromEntries(staff.map(id => ["profile-" + id, {11:"2",18:id === "yuryev" ? "3" : "2"}]));
+  northCell.__assignments = {11: {"ЦО-С":["profile-pestovsky"]},18: {"ЦО-С":["profile-yuryev"]}};
+  northTest.auth.scheduleGet = async () => ({ok:true, schedule:{cell:northCell}});
+  await northTest.click("sch-load");
+  await northTest.click("sch-save");
+  const checkedNorth = northTest.saved();
+  assert.deepEqual(Array.from(checkedNorth.__assignments[11]["ЦО-С"]), ["profile-yuryev"]);
+  assert.deepEqual(Array.from(checkedNorth.__assignments[18]["ЦО-С"]), ["profile-pestovsky"]);
+  assert.ok(!checkedNorth.__workplaces[18].north.includes("profile-yuryev"));
   const existing = await setup({ targetMonth: "2027-01" });
   existing.auth.scheduleGet = async () => ({ ok: true, schedule: { cell: {
     "profile-agarov": {11: "2", 12: "2"}, __workplaces: rotation
