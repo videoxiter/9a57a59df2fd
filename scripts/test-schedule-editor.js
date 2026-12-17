@@ -429,6 +429,19 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
       assert.deepEqual(Array.from(pinnedPlan.__assignments[d]["С10"]), [id]);
     }
   }
+  for (const start of [11,18,25]) {
+    const week = Array.from({length: 5}, (_, i) => pinnedPlan.__assignments[start + i]);
+    for (const code of ["SV", "UPR", "OLD", "ЦО-А", "TN"]) {
+      assert.equal(week[0][code].length, 1, code);
+      for (const row of week) assert.deepEqual(row[code], week[0][code], code + " с " + start);
+    }
+    for (const [i, row] of week.entries()) {
+      assert.equal(at(pinnedPlan, row.TN[0].replace("profile-", ""), start+i), "2");
+      assert.ok(!row.ALL.includes(row.OLD[0]));
+      assert.deepEqual(row["ЦО-А"], pinnedPlan.__workplaces[start+i].arkhangelsk);
+    }
+  }
+  assert.ok(!pinnedPlan.__assignments[18].TN.includes("profile-melnikov"));
   for (const id of Object.keys(customPlan).filter(k => k.startsWith("profile-"))) {
     for (const d of [1,2,3,4,5,6,7,8,9,10,16,17,23,24,30,31]) {
       assert.equal(pinnedPlan[id][d], customPlan[id][d]);

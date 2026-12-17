@@ -2532,36 +2532,73 @@
       const hasRoom = (e) => (consec.get(e.slug) || 0) < 6;
       const l0Q = ["frolov", "bolgov"];
       const roleLoad = new Map();
-      const planRoles = (day, tania) => {
+      // Решаем задачу после заполнения всех смен, когда известна доступность на неделю.
+      const planRoleWeek = (week) => {
+        const dates = week.days.filter(lineDay);
+        if (!dates.length) return;
         const roles = lineCatalog();
-        const getShift = ({ slug }) => get(slug, day);
-        const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day, getShift,
-          (employee) => SCH_WORK_CODES.has(getShift(employee)), true, tania ? [tania.slug] : []);
-        const result = Object.assign(Object.fromEntries(roles.map(({ line }) => [line, []])), fixed);
-        const used = new Set(Object.values(fixed).flat());
-        for (const [code, people] of Object.entries(fixed)) {
-          const need = schNeedFor(code, selected, day, 1);
-          if (people.length < need) report.push(`${day}-е: ${code} — ${people.length} из ${need}`);
+        const previousRoles = week.monday <= 0 && previousDays.slice(-overlap).reverse()
+          .map(({ d }) => previousCell?.__assignments?.[d])
+          .find(row => row && Object.values(row).some(ids => ids.length));
+        const result = cell.__assignments ||= {};
+        const used = new Map();
+        for (const day of dates) {
+          const shift = e => get(e.slug, day);
+          const fixed = roleCalendar.fixedRoleAssignments(emps, selected, day, shift,
+            e => SCH_WORK_CODES.has(shift(e)), true);
+          result[day] = Object.assign(Object.fromEntries(roles.map(({ line }) => [line, []])), fixed);
+          used.set(day, new Set(Object.values(fixed).flat()));
         }
-        for (const code of ["SV", "UPR", "OLD", "ЦО-А", "ALL"]) {
-          const role = roles.find((item) => item.line === code);
-          const eligible = emps.filter((e) => roleEligible(role, e.slug, day)
-            && (["SV", "UPR"].includes(code) || !used.has(e.slug)));
-          const northMember = (employee) => roleCalendar.northRank(fio(employee.slug)) >= 0;
-          eligible.sort((a, b) => (code === "ЦО-А" && selected >= "2027-01" ? Number(northMember(a)) - Number(northMember(b)) : 0)
-            || (roleLoad.get(code + a.slug) || 0) - (roleLoad.get(code + b.slug) || 0)
-            || byLoad(a, b));
-          const need = schNeedFor(code, selected, day, role.need);
-          const target = code === "ALL" ? role.max : need;
-          for (const e of eligible.slice(0, target)) {
-            result[code].push(e.slug);
-            if (code !== "UPR") used.add(e.slug);
-            increment(roleLoad, code + e.slug);
+        const need = (role, day) => schNeedFor(role.line, selected, day, role.need);
+        for (const code of ["TN", "SV", "UPR", "ЦО-А", "OLD", "ALL"]) {
+          const role = roles.find(item => item.line === code);
+          const carried = previousRoles?.[code] || [];
+          const allowed = (e, day) => {
+            if (!roleEligible(role, e.slug, day)) return false;
+            if (code === "TN") return schInLine(["bolgov", "melnikov", "eliseev"], e)
+              && get(e.slug, day) === "2" && answer(e).tania !== false;
+            return code === "SV" || code === "UPR" || !used.get(day).has(e.slug);
+          };
+          const targets = new Map(dates.map(day => [day, code === "ALL" ? role.max
+            : Math.min(role.max || 1, need(role, day))]));
+          const candidates = emps.map(e => ({
+            e, days: dates.filter(day => targets.get(day) && allowed(e, day)),
+            carry: carried.includes(e.slug) || !!e.alias && carried.includes(e.alias),
+            north: code === "ЦО-А" && selected >= "2027-01" && roleCalendar.northRank(fio(e.slug)) >= 0,
+            load: roleLoad.get(code + e.slug) || 0,
+          })).filter(c => c.days.length);
+          candidates.sort((a, b) => Number(a.north) - Number(b.north)
+            || Number(b.carry) - Number(a.carry) || b.days.length - a.days.length
+            || a.load - b.load || byLoad(a.e, b.e));
+          // Один порядок на все дни. При отсутствии основного берём следующего только на его даты.
+          for (const day of dates) {
+            const count = targets.get(day);
+            const team = candidates.filter(c => c.days.includes(day)).slice(0, count);
+            for (const { e } of team) {
+              result[day][code].push(e.slug);
+              if (code !== "UPR") used.get(day).add(e.slug);
+              increment(roleLoad, code + e.slug);
+            }
+            if (code !== "ALL" && count && team.length) {
+              const primary = candidates.slice(0, count);
+              const missing = primary.filter(c => !c.days.includes(day));
+              const substitutes = team.filter(c => !primary.includes(c));
+              substitutes.forEach(({ e }, i) => {
+                const absent = missing[i].e.slug;
+                const reason = !SCH_WORK_CODES.has(get(absent, day)) || code === "TN"
+                  ? "смена " + (get(absent, day) || "не назначена") : "занят на другой роли";
+                report.push(`${day}-е: ${code} — ${fio(e.slug)} заменяет ${fio(absent)} (${reason}).`);
+              });
+            }
           }
-          if (result[code].length < need) report.push(`${day}-е: ${code} — ${result[code].length} из ${need}`);
         }
-        cell.__assignments ||= {};
-        cell.__assignments[day] = result;
+        for (const day of dates) {
+          for (const role of roles) {
+            const count = result[day][role.line].length;
+            const required = need(role, day);
+            if (count < required) report.push(`${day}-е: ${role.line} — ${count} из ${required}`);
+          }
+        }
       };
 
       const weekdays = new Set(days.filter(day => lineDay(day.d)).map(day => day.d));
@@ -2764,12 +2801,7 @@
             for (const e of emps.filter((e) => carried.get(e.slug) === "2" && eligibleDay(e))) assign(e, day, "2");
           }
           for (const e of emps.filter(eligibleDay)) assign(e, day, "2");
-          if (roleMode()) {
-            const tania = ["bolgov", "melnikov", "eliseev"]
-              .map((key) => emps.find((e) => schInLine([key], e) && get(e.slug, day.d) === "2" && answer(e).tania !== false))
-              .filter(Boolean);
-            planRoles(day.d, tania[(day.d - 1) % tania.length]);
-          } else {
+          if (!roleMode()) {
             const dayLines = schDayLines(emps, (e) => get(e.slug, day.d), needFor, whoFor, eligibleDay,
               (e) => assign(e, day, "2"), byLoad);
             for (const line of SCH_LINES.filter((x) => x.shift === "2")) {
@@ -2797,6 +2829,7 @@
           }
         }
       }
+      if (roleMode()) schWorkingWeeks(selected).forEach(planRoleWeek);
       if (priority) {
         const a = answer(priority);
         for (const day of days) {
