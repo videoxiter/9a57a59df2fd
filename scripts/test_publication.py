@@ -97,7 +97,8 @@ class PublicationTest(unittest.TestCase):
         self.assertIn("11.01–13.01", monthly)
         self.assertIn("Юрьев Тест (11, 13)<br/>Агарков Тест (12)", monthly)
         self.assertIn("Пестовский Тест<br/>Юрьев Тест (12)<br/>Агарков Тест (11, 13)<br/>Вторыгин Тест", monthly)
-        self.assertIn("<h3>Место работы</h3>", monthly)
+        self.assertNotIn("Место работы", monthly)
+        self.assertNotIn("Дист. — дистанционно", monthly)
         page = ('<h3><u><strong>ДЕКАБРЬ 2026</strong></u></h3>'
                 '<table><tr><td>ночная смена</td></tr></table><table><tr><td>1 смена</td></tr></table>'
                 '<h3>Контакты</h3><table><tr><td>Сохранить</td></tr></table>')

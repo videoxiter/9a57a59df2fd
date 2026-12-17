@@ -67,15 +67,15 @@ class AbsencesTest(unittest.TestCase):
         period = parse_vacations(client, body, 2026)["Первый Тест"][0]
         self.assertEqual(period["replacement"], "Второй Тест")
 
-    def test_workplace_table_uses_the_archangelsk_role_and_skips_vacations(self):
+    def test_month_omits_daily_workplaces_and_keeps_legend(self):
         body = self.build({
             "one": {"1": "О", "2": "2", "3": "2"}, "two": {"1": "2", "2": "2", "3": "В"},
             "__workplaces": {"1": {"north": ["one"]}, "2": {"north": ["one", "two"]}},
             "__assignments": {"2": {"ЦО-А": ["two"]}},
         }, month="2027-01")
-        places = body.split("<h3>Место работы</h3>", 1)[1]
-        self.assertIn("<th>Первый Тест</th><td>—</td><td>ЦО-С</td><td>Дист.</td>", places)
-        self.assertIn("<th>Второй Тест</th><td>Дист.</td><td>ЦО-А</td><td>—</td>", places)
+        self.assertNotIn("Место работы", body)
+        self.assertNotIn("<td>Дист.</td>", body)
+        self.assertIn("<h3>Условные обозначения</h3>", body)
 
     def test_adjacent_official_periods_keep_their_own_replacements(self):
         vacations = {"2026": {"Первый Тест": [
