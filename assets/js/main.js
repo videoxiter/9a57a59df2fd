@@ -2127,17 +2127,24 @@
     };
     const assignments = (day) => {
       const saved = cell.__assignments?.[day];
-      if (!saved) return computedAssignments(day);
-      return Object.fromEntries(lineCatalog().map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
+      const lines = !saved ? computedAssignments(day) : Object.fromEntries(lineCatalog().map((line) => [line.line, (saved[line.line] || []).filter((slug) => {
         if (line.line === "С10" && !lineDay(day)) return false;
         return bySlug.has(slug) || (slug === roleAi && line.line === "SV");
       })]));
+      if (roleMode()) {
+        lines.RUK = lineDay(day) ? roleCalendar.fixedRoleOwner(
+          emps.filter(e => SCH_WORK_CODES.has(get(e.slug, day))), "RUK") : [];
+      }
+      return lines;
     };
     const materializeAssignments = () => {
       if (roleMode()) cell.__role_version = 1;
       cell.__assignments = Object.fromEntries(schMonthDays(month).map((day) => [day.d, assignments(day.d)]));
     };
     const editLine = (slug, dates, lineName) => {
+      if (roleMode() && lineName === "RUK") {
+        return setMsg("RUK назначается автоматически. Если Яковлев отсутствует, его замещает Фролов.");
+      }
       if (lineName === "С10") {
         dates = dates.filter(lineDay);
         if (!dates.length) return setMsg("С10 назначается только в рабочие будни.");

@@ -39,7 +39,7 @@
     { line: "TN", need: 1, max: 1, title: "Тикеты ООО МКК «Тания»" },
   ];
   const fixedRoleRosters = {
-    RUK: [["yakovlev", "яковлев", "cb3d9562760a"]],
+    RUK: [["yakovlev", "яковлев", "cb3d9562760a"], ["frolov", "фролов"]],
     "ЦО-С": [["pestovsky", "пестовский"], ["yuryev", "юрьев"]],
     "КС": [["pospelova", "поспелова"], ["melnikov", "мельников"]],
   };
@@ -47,8 +47,8 @@
     if (!person) return "";
     const keys = [person.slug, person.alias, person.surname, (person.fio || person.fullName || "").trim().split(/\s+/)[0]]
       .map(key => String(key || "").toLowerCase());
-    if (keys.some(key => key === "frolov" || key === "фролов") && !["SV", "UPR"].includes(code))
-      return "Фролову доступны только SV и UPR.";
+    if (keys.some(key => key === "frolov" || key === "фролов") && !["SV", "UPR", "RUK"].includes(code))
+      return "Фролову доступны SV и UPR, а RUK — только в отсутствие Яковлева.";
     const other = code === "TN" ? "SV" : code === "SV" ? "TN" : null;
     if (other && keys.some(key => key === "bolgov" || key === "болгов")
         && lines[other]?.includes(person.slug)) return "Болгов не может совмещать SV и TN в один день.";
@@ -59,6 +59,13 @@
       .map((key) => String(key || "").toLowerCase());
     return (fixedRoleRosters[code] || []).findIndex((group) => group.some((key) => keys.includes(key)));
   }
+  function fixedRoleOwner(onDuty, code) {
+    for (const rank of fixedRoleRosters[code].keys()) {
+      const owner = onDuty.find(person => fixedRoleRank(person, code) === rank);
+      if (owner) return [owner.slug];
+    }
+    return [];
+  }
   function startsAtTen(month, day, shift) {
     return shift === "3";
   }
@@ -68,10 +75,8 @@
       "С10": regularDay ? onDuty.filter((person) => !roleConflict(person, "С10") && startsAtTen(month, day, shiftOf(person))).map(({ slug }) => slug) : [],
       TN: onDuty.filter(person => !roleConflict(person, "TN") && tania.includes(person.slug)).map(({ slug }) => slug),
     };
-    for (const [code, roster] of Object.entries(fixedRoleRosters)) {
-      const first = regularDay && roster
-        .map((_, rank) => onDuty.find((person) => fixedRoleRank(person, code) === rank)).find(Boolean);
-      result[code] = first ? [first.slug] : [];
+    for (const code of Object.keys(fixedRoleRosters)) {
+      result[code] = regularDay ? fixedRoleOwner(onDuty, code) : [];
     }
     return result;
   }
@@ -238,6 +243,6 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, startsAtTen, fixedRoleAssignments,
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, fixedRoleOwner, startsAtTen, fixedRoleAssignments,
     northRank, planWorkplaces, workplaceOf, northWeekTable, workplaceTable, workplaceTitles, hasWorkplace };
 })();

@@ -560,11 +560,21 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     answer("pospelova", { off_dates: [1] }),
   ] });
   const withReplacements = await replacements.auto();
-  assert.deepEqual(Array.from(withReplacements.__assignments[1].RUK), []);
+  assert.deepEqual(Array.from(withReplacements.__assignments[1].RUK), ["profile-frolov"]);
+  assert.deepEqual(Array.from(withReplacements.__assignments[2].RUK), ["profile-yakovlev"]);
+  const deputies = [{slug:"frolov"}, {slug:"yakovlev"}];
+  assert.deepEqual(Array.from(calendar.fixedRoleOwner(deputies, "RUK")), ["yakovlev"]);
+  assert.deepEqual(Array.from(calendar.fixedRoleOwner([], "RUK")), []);
+  assert.deepEqual(Array.from(calendar.fixedRoleAssignments(deputies, "2027-01", 7,
+    () => "2!", () => true, false).RUK), []);
   for (const sample of [plan, withReplacements, pinnedPlan, jan]) {
-    for (const row of Object.values(sample.__assignments)) {
+    for (const [day, row] of Object.entries(sample.__assignments)) {
+      if (row.RUK.includes("profile-frolov")) {
+        assert.ok(!calendar.hasWorkplace(sample["profile-yakovlev"][day]));
+        assert.ok(calendar.hasWorkplace(sample["profile-frolov"][day]));
+      }
       for (const [code, members] of Object.entries(row)) {
-        if (!["SV", "UPR"].includes(code)) assert.ok(!members.includes("profile-frolov"), code);
+        if (!["SV", "UPR", "RUK"].includes(code)) assert.ok(!members.includes("profile-frolov"), code);
       }
       assert.ok(!row.SV.includes("profile-bolgov") || !row.TN.includes("profile-bolgov"));
     }
