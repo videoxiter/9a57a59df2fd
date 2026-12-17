@@ -1,8 +1,80 @@
 (function () {
   "use strict";
+  function confirmStop(name, read) {
+    if (document.querySelector(".otp-stop[open]")) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "otp-stop";
+    const shade = document.createElement("style");
+    shade.textContent = ".otp-stop::backdrop{background:rgba(5,12,25,.70)}";
+      dialog.setAttribute("aria-labelledby", "otp-stop-title");
+      dialog.style.cssText = "margin:auto;width:min(490px,94vw);box-sizing:border-box;padding:24px;border:1px solid #6b8595;border-radius:20px;background:#102637;color:#fff;box-shadow:0 20px 70px #0007";
+      dialog.innerHTML = '<button type="button" aria-label="Закрыть" data-close style="float:right;padding:0 6px;font-size:24px;background:transparent;color:inherit;border:none">×</button>' +
+        '<small style="color:#91dcca">ОТП · УЧЁТ ВРЕМЕНИ</small>' +
+        '<h2 style="margin:12px 0;color:inherit;font-size:22px" id="otp-stop-title">Точно завершить смену на сегодня?</h2>' +
+        '<strong data-person></strong><p data-info style="white-space:pre-line;line-height:1.75"></p>' +
+        '<strong data-warning></strong><p>После подтверждения учёт рабочего времени остановится.</p>' +
+        '<label style="line-height:1.6"><input type="checkbox"> Подтверждаю досрочное завершение смены</label>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:18px">' +
+        '<button type="button" autofocus data-no style="flex:1;background:#80e6bc;color:#052f22;border:0;border-radius:12px;padding:14px;font-weight:bold">Нет, продолжить работу</button>' +
+        '<button type="button" data-yes style="flex:1;background:#ba3039;color:white;border:0;border-radius:12px;padding:14px;font-weight:bold">Да, завершить смену</button></div>';
+      dialog.appendChild(shade);
+      const node = selector => dialog.querySelector(selector);
+      node("[data-person]").textContent = name;
+      const check = node("input"), yes = node("[data-yes]"), warning = node("[data-warning]");
+      const opened = performance.now();
+      const msk = () => new Date(Date.now() + 10800000).toISOString();
+      const date = msk().slice(0, 10);
+      let previousPlan, timer;
+      function finish(ok = false) {
+        clearInterval(timer);
+        dialog.close();
+        dialog.remove();
+        resolve(ok);
+      }
+      function update() {
+        const stamp = msk(), data = read();
+        if (!data || date !== stamp.slice(0, 10)) { finish(); return false; }
+        const plan = data.plan || "";
+        if (previousPlan !== plan) check.checked = false;
+        previousPlan = plan;
+        const times = Array.from(plan.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g), m => +m[1]*60 + +m[2]);
+        const end = times.length === 2 ? times[1] + (times[0] >= times[1] ? 1440 : 0) : null;
+        const left = end === null ? null : end*60 - (+stamp.slice(11,13)*3600 + +stamp.slice(14,16)*60 + +stamp.slice(17,19));
+        const minutes = Math.ceil(left/60), early = left > 1800;
+        const seconds = Math.max(0, Math.floor(data.seconds));
+        const worked = data.seconds == null ? "нет данных" : [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60]
+          .map(n => String(n).padStart(2,"0")).join(":");
+        node("[data-info]").textContent = date.split("-").reverse().join(".") + "  ·  " + stamp.slice(11,19) +
+          " МСК\nПо графику: " + (plan || "нет данных") + "\nОтработано: " + worked;
+        warning.textContent = left === null ? "Время окончания неизвестно" : left > 0 ?
+          "До конца смены " + Math.floor(minutes/60) + " ч " + minutes%60 + " мин" : "Плановое время окончания наступило";
+        warning.style.color = early ? "#ff9696" : left > 0 ? "#ffc770" : "#91dcca";
+        node("label").hidden = !early;
+        yes.disabled = (early && !check.checked) || performance.now()-opened < 650;
+        yes.style.opacity = yes.disabled ? ".45" : "1";
+        return !yes.disabled;
+      }
+      check.onchange = update;
+      yes.onclick = () => { if (update()) finish(true); };
+      node("[data-no]").onclick = node("[data-close]").onclick = () => finish();
+      dialog.oncancel = e => { e.preventDefault(); finish(); };
+      dialog.onkeydown = e => {
+        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); finish(); }
+      };
+      dialog.onclick = e => {
+        const r = dialog.getBoundingClientRect();
+        if (e.detail < 2 && e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) finish();
+      };
+      document.body.appendChild(dialog);
+      dialog.showModal();
+      timer = setInterval(update, 500);
+      update();
+    });
+  }
   const slots = { tech1: "техперерыв №1", lunch: "обед", tech2: "техперерыв №2" };
   const labels = {
-    shift_start: "Начать смену", shift_stop: "Завершить смену",
+    shift_start: "Начать смену", shift_stop: "Завершить смену", shift_reopen: "Возобновить смену",
     "break_start:tech1": "Начать техперерыв №1", "break_start:lunch": "Начать обед",
     "break_start:tech2": "Начать техперерыв №2", absence_start: "Отметить временное отсутствие",
     absence_end: "Завершить временное отсутствие", leave_end: "Завершить увольнительную",
@@ -45,7 +117,7 @@
       const close = form.querySelector("[data-close]");
       const feedback = form.querySelector("[data-feedback]");
       const reason = form.querySelector("[data-reason]");
-      let revision = "";
+      let revision = "", status, received;
       const syncReason = () => {
         reason.hidden = picker.value !== "absence_start";
         const ticket = !reason.hidden && form.elements.reason.value === "По заявке";
@@ -79,6 +151,8 @@
         }
         form.querySelector("[data-employee]").textContent = data.name;
         revision = data.revision;
+        status = data;
+        received = Date.now();
         const options = data.actions.filter((action) => action === "break_end" || Object.hasOwn(labels, action));
         picker.replaceChildren(...options.map((action) => new Option(
           action === "break_end" ? "Завершить " + (slots[data.slot] || "перерыв") : labels[action], action)));
@@ -96,6 +170,16 @@
         const base = form.elements.reason.value, note = form.elements.note.value.trim();
         const text = base === "Иное" && note ? note : note ? base + " — " + note : base;
         send.disabled = picker.disabled = close.disabled = true;
+        if (action === "shift_stop" || action === "shift_reopen") {
+          const confirmed = action === "shift_stop"
+            ? await confirmStop(status.name, () => ({plan: status.time, seconds: status.seconds == null ? null :
+                status.seconds + (Date.now()-received)/1000}))
+            : window.confirm("Возобновить смену сотрудника " + status.name + "?");
+          if (!confirmed || !dialog.open) {
+            send.disabled = picker.disabled = close.disabled = false;
+            return;
+          }
+        }
         feedback.textContent = "Сохраняю статус…";
         const result = await request({ target, action, revision, id: "board-" + crypto.randomUUID(),
           reason: action === "absence_start" ? text : null }).catch(() => null);
@@ -114,5 +198,5 @@
       await load();
     });
   }
-  window.OTP_STATUS_DELEGATE = { mount, button };
+  window.OTP_STATUS_DELEGATE = { mount, button, confirmStop };
 })();

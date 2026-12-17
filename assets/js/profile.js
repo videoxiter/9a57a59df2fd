@@ -2607,7 +2607,6 @@ function robotMenuHtml() {
     const pendingLabel = (p) => {
       const open = p.dir === "open";
       if (p.act === "start") return "Смена начнётся";
-      if (p.act === "stop") return "Смена завершится";
       if (p.act === "leave-end") return "Увольнительная завершится";
       if (p.act === "absence" || p.act === "absence-ok") return open ? "Отсутствие начнётся" : "Отсутствие завершится";
       if (String(p.act).startsWith("slot-")) {
@@ -2622,7 +2621,7 @@ function robotMenuHtml() {
        отсутствия — без отсчёта: форма сама по себе шаг подтверждения, а сама
        отметка («Отметить») уже под защитой. */
     const isConfirmable = (act, st) => (
-      act === "start" || act === "stop" || act === "absence-ok" || act === "leave-end" ||
+      act === "start" || act === "absence-ok" || act === "leave-end" ||
       (act === "absence" && !!(st.active && st.active.type === "absence_start")) ||
       String(act).startsWith("slot-")
     );
@@ -2673,7 +2672,66 @@ function robotMenuHtml() {
         : sec >= ST_NORM_SEC
           ? `<i class="ph-bold ph-check-circle"></i> Норма ${Math.floor(ST_NORM_MIN / 60)} ч ${String(ST_NORM_MIN % 60).padStart(2, "0")} мин на сегодня отработана.`
           : `<i class="ph-bold ph-info"></i> До нормы осталось ${stHms(ST_NORM_SEC - sec)}.`;
+    let guarding = false;
+    function undoInfo() {
+      const row = events.reduce((last, item) => !last || Date.parse(item.at) >= Date.parse(last.at) ? item : last, null);
+      if (row?.type !== "shift_stop" || /^(auto|board)-/.test(row.id) || row.day !== today) return null;
+      const left = Math.ceil((Math.min(Date.parse(row.at), Date.parse(row.created || row.at)) + 180000 - Date.now())/1000);
+      if (!(left > 0 && left <= 180)) return null;
+      return {id:row.id, label:"Возобновить смену · " + Math.floor(left/60) + ":" + String(left%60).padStart(2,"0")};
+    }
+    async function guardShift(act) {
+      if (guarding || pending || !statusActionsAllowed()) return;
+      guarding = true;
+      const day = today, auth = window.OTP_AUTH, user = stSessionSlug(auth), token = auth.token(user);
+      try {
+        if (act === "undo-stop") {
+          const undo = undoInfo();
+          if (!undo) return;
+          const result = await auth.reopenShift(user, undo.id);
+          if (!result?.ok) {
+            window.alert("Отмена недоступна. Проверьте статус или обратитесь к руководителю.");
+            return;
+          }
+          events = events.filter(row => row.id !== undo.id);
+          stLocalSave(stLocal().filter(row => row.id !== undo.id));
+          render();
+          return;
+        }
+        const start = stCalc(events, Date.now(), winsNow()).started;
+        const read = () => {
+          const st = stCalc(events, Date.now(), winsNow());
+          if (today !== day || !start || st.started !== start || st.stopped || st.active) return null;
+          return {plan: shiftInfo?.sh?.time, seconds: st.sec};
+        };
+        if (!read()) return;
+        if (!window.OTP_STATUS_DELEGATE?.confirmStop) throw new Error("dialog");
+        if (!await window.OTP_STATUS_DELEGATE.confirmStop(emp.fullName, read)) return;
+        const at = new Date().toISOString();
+        const latest = await stEvents(day, true);
+        const live = stCalc(latest, Date.now(), winsNow());
+        if (!read() || live.started !== start || live.stopped || live.active || auth.token(user) !== token ||
+            pending || !statusActionsAllowed() || day !== window.OTP_SHIFT_REMINDERS.moscowDay(Date.now())) return;
+        const ev = {id:"t"+crypto.randomUUID(), empSlug:ME_SLUG, empName:emp.fullName, day,
+          type:"shift_stop", slot:null, at, _source:{kind:"web",userAgent:navigator.userAgent}};
+        await stApi("otp_time_events", {method:"POST",body:[ev]});
+        stNotifyEvent(ev);
+        events = latest.concat(ev);
+        render();
+      } catch {
+        window.alert("Действие не подтверждено. Проверьте связь и текущий статус смены.");
+      } finally {
+        guarding = false;
+        stSync();
+      }
+    }
     const tickLive = () => {
+      const resume = box.querySelector('[data-act="undo-stop"]');
+      if (resume) {
+        const undo = undoInfo();
+        if (undo) resume.querySelector("span").textContent = undo.label;
+        else resume.remove();
+      }
       const st = stCalc(events, Date.now(), winsNow());
       if (timerEl) timerEl.textContent = stHms(st.sec);
       if (barEl) barEl.style.width = (Math.min(1, st.sec / ST_NORM_SEC) * 100).toFixed(1) + "%";
@@ -2712,7 +2770,7 @@ function robotMenuHtml() {
       /* статус и иконка */
       let icon = "ph-hourglass", text = "", cls = "";
       const lwNow = winsNow().find((w) => Date.now() >= w.from && Date.now() < w.to);
-      if (!isWorkDay && !working) { icon = dayKind.icon; text = dayKind.title; cls = "off"; }
+      if (!isWorkDay && !working && !st.stopped) { icon = dayKind.icon; text = dayKind.title; cls = "off"; }
       else if (st.stopped) { icon = "ph-check-circle"; text = "Смена завершена"; cls = "done"; }
       else if (st.active) {
         const slot = ST_SLOTS.find((s) => s.slot === st.active.slot);
@@ -2783,6 +2841,8 @@ function robotMenuHtml() {
         act: "stop", icon: "ph-sign-out", label: "Завершить смену",
         disabled: !canAct || !working || inPause, used: stopApplied,
       }));
+      const undo = stopApplied && statusActionsAllowed() && undoInfo();
+      if (undo) buttons.push(btn({act:"undo-stop", icon:"ph-arrow-counter-clockwise", label:undo.label}));
       if (pending) {
         buttons.push(`<button class="st-btn st-pend-cancel" data-act="cancel-pending"><i class="ph-bold ph-x" aria-hidden="true"></i><span>Отмена</span></button>`);
       }
@@ -2829,12 +2889,6 @@ function robotMenuHtml() {
         if (st.started) return;
         push({ ...base, type: "shift_start", slot: null, at });
         stNotify("shift_start");
-        return;
-      }
-      if (act === "stop") {
-        if (!st.started || st.stopped) return;
-        push({ ...base, type: "shift_stop", slot: null, at });
-        stNotify("shift_stop");
         return;
       }
       if (act.startsWith("slot-")) {
@@ -2912,13 +2966,18 @@ function robotMenuHtml() {
       }
     };
 
-    /* P2.1: клик → любое действие учёта времени уходит в 10-секундный отсчёт
+    /* P2.1: кроме завершения и возобновления смены, действие уходит в 10-секундный отсчёт
        с «Отмена». Повторный клик по той же кнопке — применить сразу, не ждать.
        Анти-двойной-клик 3 с остаётся внутри execute(). */
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]");
       if (!b || b.disabled) return;
       const act = b.dataset.act;
+      if (guarding) return;
+      if (act === "stop" || act === "undo-stop") {
+        guardShift(act);
+        return;
+      }
       if (act === "cancel-pending") {
         // отмена отметки отсутствия — возвращаем форму с выбранной причиной
         if (pending && pending.act === "absence-ok") absenceOpen = true;

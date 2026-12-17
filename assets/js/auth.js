@@ -256,6 +256,9 @@
       }).catch(function () { return null; });
     },
     /* v25: подтверждение графика «ознакомлен» */
+    reopenShift: function (slug, id) {
+      return rpc("otp_shift_reopen", { p_token: tok(slug), p_id: id });
+    },
     scheduleMessages: function (slug) {
       return rpc("otp_schedule_notices", { p_token: tok(slug) });
     },

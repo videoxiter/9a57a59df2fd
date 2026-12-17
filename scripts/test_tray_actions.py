@@ -6,6 +6,7 @@
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -48,6 +49,7 @@ def exercise(window=False):
         app.state = tray.compute_state(events)
 
     app.refresh = refresh
+    app.api.events_today = lambda: list(events)
 
     def transport(url, method, body, headers):
         assert url == "https://example.invalid/functions/v1/api"
@@ -76,13 +78,18 @@ def exercise(window=False):
             return app.can_return()
         return app.can_slot(act.removeprefix("slot-"))
 
-    with patch.object(tray, "http_json", side_effect=transport), \
+    with patch("shift_guard.confirm", return_value=True), patch.object(tray, "http_json", side_effect=transport), \
             patch.object(tray.socket, "gethostname", return_value="QA-PC"), \
             patch.object(tray.sys, "platform", "win32"), patch.object(tray, "log"):
         if not window:
             for index, (act, _, _) in enumerate(ACTIONS):
                 assert available(act), (act, app.state)
                 app.apply(act)
+                if act == "stop":
+                    for _ in range(100):
+                        if not app._guard_busy:
+                            break
+                        time.sleep(0.01)
                 verify(index)
         else:
             import tkinter as tk

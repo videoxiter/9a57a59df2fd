@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.3.0"
+VERSION = "3.4.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -892,6 +892,7 @@ class App:
         self.pending = None            # {"act": str, "until": float, "label": str}
         self.icon = None
         self.lock = threading.RLock()
+        self._guard_busy = False
         self._publication_lock = threading.Lock()
         self._messages = None
         self._confirmed_messages = set()
@@ -1031,6 +1032,10 @@ class App:
                      lambda: self.act("return"), enabled=self.can_return),
             MenuItem("🚶  Временное отсутствие", lambda: self.act("absence"), enabled=lambda _: self.can_slot("absence")),
             MenuItem("■  Завершить смену", lambda: self.act("stop"), enabled=self.can_finish),
+            MenuItem("↩  Возобновить смену", lambda: self.guard_action("undo"),
+                     visible=lambda _: bool(self.undo_info()[0])),
+            MenuItem("Смена сотрудника…", lambda: self.guard_action("manage"),
+                     visible=lambda _: self.is_manager() or getattr(self, "_operator", False)),
             Menu.SEPARATOR,
             MenuItem("Моя страница на сайте", lambda: webbrowser.open(self.page_url())),
             MenuItem("Обмен и передача смен", lambda: webbrowser.open(self.shift_requests_url())),
@@ -1191,7 +1196,7 @@ class App:
 
         chip(grid, "▶", "Начать смену", "start", lambda: self.act("start")).grid(
             row=0, column=0, sticky="ew", padx=(0, 6), pady=(0, 8))
-        chip(grid, "■", "Завершить смену", "stop", lambda: self.act("stop")).grid(
+        chip(grid, "■", "Завершить смену", "stop", self.stop_button).grid(
             row=0, column=1, sticky="ew", padx=(6, 0), pady=(0, 8))
         chip(grid, "☕", "Техперерыв 1", "tech1", lambda: self.act("slot-tech1")).grid(
             row=1, column=0, sticky="ew", padx=(0, 6), pady=(0, 8))
@@ -1274,6 +1279,10 @@ class App:
                     except Exception:
                         pass
                 availability = {"start": self.can_start(), "stop": self.can_finish(), "return": self.can_return()}
+                undo_id, left = self.undo_info()
+                availability["stop"] = availability["stop"] or bool(undo_id)
+                buttons["stop"].configure(text=(f"↩ Возобновить смену · {left//60}:{left%60:02}"
+                                                if undo_id else "■  Завершить смену"))
                 availability.update({key: self.can_slot(key) for key in ("tech1", "tech2", "lunch", "absence")})
                 primary_order = ("return", "start", "tech1", "tech2", "lunch") if kind == "work" else ("return", "start")
                 primary_key = next((key for key in primary_order if availability[key]), None)
@@ -1453,8 +1462,83 @@ class App:
             pass
 
     # --- действия
+    def undo_info(self):
+        if self.is_manager() or self.state.get("kind") != "done":
+            return None, 0
+        from shift_guard import undo_event
+        return undo_event(getattr(self, "events", []), datetime.now(TZ))
+
+    def stop_button(self):
+        if self.undo_info()[0]:
+            self.guard_action("undo")
+        else:
+            self.act("stop")
+
+    def guard_action(self, action):
+        with self.lock:
+            if self.pending or getattr(self, "_guard_busy", False):
+                return
+            self._guard_busy = True
+            session = (self.api.slug, self.api.token)
+            event_id = self.undo_info()[0] if action == "undo" else None
+
+        def run():
+            from tkinter import messagebox
+            try:
+                import shift_guard
+                if action == "manage":
+                    shift_guard.manage(self.api, hms)
+                elif action == "undo":
+                    if not event_id or session != (self.api.slug, self.api.token):
+                        return
+                    res = self.api.rpc("otp_shift_reopen", {"p_token": session[1], "p_id": event_id})
+                    self.refresh()
+                    if not res or not res.get("ok"):
+                        messagebox.showwarning("ОТП", "Отмена недоступна. Проверьте статус или обратитесь к руководителю.")
+                    else:
+                        self.push_feed("Смена возобновлена. Исходное время начала сохранено.")
+                else:
+                    self.confirm_stop(session)
+            except Exception as exc:
+                log("Защита смены: %r" % (exc,))
+                self.refresh()
+                messagebox.showwarning("ОТП", "Действие не подтверждено. Проверьте связь и текущий статус.")
+            finally:
+                self._guard_busy = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def confirm_stop(self, session):
+        import shift_guard
+        day = datetime.now(TZ).date().isoformat()
+        started = self.state.get("started")
+
+        def details():
+            schedule = getattr(self, "schedule_today", None) or {}
+            plan = (schedule.get("shift") or {}).get("time") if schedule.get("date") == day else None
+            return plan, hms(self.state.get("sec", 0))
+
+        if not self.can_finish() or not shift_guard.confirm(self.cfg.get("name") or "Моя смена", details):
+            return
+        with self.lock:
+            if session != (self.api.slug, self.api.token) or day != datetime.now(TZ).date().isoformat():
+                return
+            rows = self.api.events_today()
+            fresh = compute_state(rows)
+            if (self.pending or not started or fresh["started"] != started or fresh["stopped"]
+                    or fresh["kind"] != self.state["kind"] or not self.can_finish()):
+                self.refresh()
+                raise RuntimeError("Статус изменился")
+            self._post("shift_stop", None)
+            self.refresh()
+
     def act(self, name):
         if self.is_manager():
+            return
+        if name == "stop":
+            if self.can_finish():
+                self.guard_action("stop")
+            return
+        if getattr(self, "_guard_busy", False):
             return
         # «Временное отсутствие» спрашивает причину сразу, без 10-секундного отсчёта:
         # ждать подтверждения, чтобы потом ответить на вопрос — слишком долго
@@ -1570,7 +1654,8 @@ class App:
                     return
                 self._post("shift_start", None)
             elif name == "stop":
-                self._post("shift_stop", None)
+                self.act("stop")
+                return
             elif name == "return":
                 act = self.state.get("active") or {}
                 if not act:
@@ -1703,6 +1788,8 @@ class App:
                 res = self.api.rpc("otp_profile_get", params)
             if res and res.get("ok") and res.get("payload") and self.api.slug == slug:
                 self.schedule_today = schedule_day(res["payload"], slug, day)
+                employee = res["payload"].get("employee") or {}
+                self._operator = employee.get("id") in ("frolov", "bolgov")
                 self._schedule_revision = res.get("revision")
                 self._schedule_identity = identity
         except Exception as error:

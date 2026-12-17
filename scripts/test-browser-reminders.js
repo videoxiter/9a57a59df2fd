@@ -13,7 +13,7 @@ const day = moscowDay(Date.now());
 const slug = fs.readdirSync(path.join(root, "team")).find(name => fs.existsSync(path.join(root, "team", name, "start/index.html")));
 const payload = { employee: { id: slug, fullName: "Тестовый Сотрудник", shortName: "Тестовый С.", history: [], lvl: 1 },
   schedule: { fio: "Тестовый Сотрудник", months: { [day.slice(0, 7)]: { shifts: { "Тестовый Сотрудник": {
-    [String(Number(day.slice(8)))]: { kind: "shift", title: "Тестовая смена", time: "09:00–18:00", breaks: ["10:45–11:00", "15:45–16:00"], lunch: "13:00–14:00" },
+    [String(Number(day.slice(8)))]: { kind: "shift", title: "Тестовая смена", time: "18:00–01:00", breaks: ["10:45–11:00", "15:45–16:00"], lunch: "13:00–14:00" },
   } } } } }, hrRules: { cloud: { url: "https://qa.invalid", key: "public-test" } }, rules: {} };
 
 async function main() {
@@ -61,6 +61,12 @@ async function main() {
         let body = {}; try { body = req.postDataJSON() || {}; } catch (_) { /* ресурс */ }
         let response = [];
         if (req.url().includes("otp_profile_get")) response = { ok: true, payload };
+        else if (req.url().includes("otp_shift_reopen")) {
+          assert.equal(body.p_id, events.at(-1).id);
+          assert.equal(events.at(-1).type, "shift_stop");
+          events.pop();
+          response = {ok:true};
+        }
         else if (req.url().includes("otp_check_session")) response = { ok: true, admin: false };
         else if (req.url().includes("/functions/v1/api")) {
           if (String(body.path).startsWith("otp_time_events")) {
@@ -117,6 +123,58 @@ async function main() {
       await page.waitForFunction(() => window.__notices.filter(note => note.title === "Время перерыва закончилось").every(note => note.closed));
       await page.waitForFunction(() => !document.querySelector("[data-act=slot-tech1]")?.classList.contains("is-run"));
       assert.equal(await page.locator("[data-act=stop]").isDisabled(), phone);
+      if (scenario === "windows") {
+        page.setDefaultTimeout(5000);
+        const stop = page.locator("[data-act=stop]");
+        const modal = page.locator(".otp-stop[open]");
+        await stop.dblclick();
+        await modal.waitFor();
+        await page.keyboard.press("Enter");
+        await modal.waitFor({state:"detached"});
+        await stop.click();
+        await page.keyboard.press("Escape");
+        await modal.waitFor({state:"detached"});
+        await stop.click();
+        await page.mouse.click(5,5);
+        await modal.waitFor({state:"detached"});
+        await stop.click();
+        await page.waitForTimeout(10500);
+        assert.equal(written.filter(e=>e.type === "shift_stop").length, 0);
+        const yes = modal.locator("[data-yes]");
+        assert.equal(await yes.isDisabled(), true);
+        await modal.locator("input").check();
+        await yes.click();
+        const undo = page.locator("[data-act=undo-stop]");
+        await undo.waitFor();
+        assert.equal(written.filter(e=>e.type === "shift_stop").length, 1);
+        await undo.click();
+        await page.waitForFunction(()=>!document.querySelector("[data-act=stop]").disabled);
+        assert.equal(events.at(-1).type, "break_end");
+        const action = await page.evaluate(async () => {
+          const btn = document.createElement("div");
+          const api = window.OTP_STATUS_DELEGATE;
+          btn.innerHTML = api.button("qa","Тест Сотрудник");
+          document.body.appendChild(btn);
+          window.qaSent = [];
+          api.mount(btn, async data => {
+            if (data.action) window.qaSent.push(data.action);
+            return {ok:true,actions:["shift_stop"],revision:"qa",name:"Тест Сотрудник",time:null};
+          },()=>{});
+          btn.firstChild.click();
+          return true;
+        });
+        assert.ok(action);
+        await page.locator(".otp-status-dialog [type=submit]").click();
+        await modal.getByText("Тест Сотрудник").waitFor();
+        await modal.getByText("Время окончания неизвестно").waitFor();
+        await modal.locator("[data-no]").click();
+        assert.deepEqual(await page.evaluate(()=>window.qaSent), []);
+        await page.locator(".otp-status-dialog [type=submit]").click();
+        await modal.locator("[data-yes]").click();
+        await page.waitForFunction(()=>window.qaSent.length === 1);
+        assert.deepEqual(await page.evaluate(()=>window.qaSent), ["shift_stop"]);
+        page.setDefaultTimeout(30000);
+      }
       assert.equal(await page.locator("[data-act=slot-tech2]").isDisabled(), phone);
       assert.equal(await page.locator("[data-act=slot-lunch]").isDisabled(), phone);
       assert.equal(await page.locator("[data-act=absence]").isDisabled(), false);
