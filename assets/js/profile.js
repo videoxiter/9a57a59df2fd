@@ -2849,7 +2849,7 @@ function robotMenuHtml() {
       if (absenceOpen) {
         buttons.push(`<div class="st-absence">
           <label><span>Причина отсутствия</span>
-            <select id="st-reason">${ST_ABSENCE.map((r) => `<option${r === absenceReason ? " selected" : ""}>${escHtml(r)}</option>`).join("")}</select></label>
+            <select id="st-reason" required><option value="" disabled${absenceReason ? "" : " selected"}>Выберите причину</option>${ST_ABSENCE.map((r) => `<option${r === absenceReason ? " selected" : ""}>${escHtml(r)}</option>`).join("")}</select></label>
           <label class="st-custom" id="st-custom-wrap"><span>${stReasonLabel(absenceReason)}</span>
             <input id="st-custom" type="text" maxlength="120" placeholder="${stReasonHint(absenceReason)}" value="${escHtml(customReason)}"></label>
           <div class="st-absence-a">
@@ -2923,7 +2923,7 @@ function robotMenuHtml() {
         }
         return;
       }
-      if (act === "absence-cancel") { absenceOpen = false; render(); return; }
+      if (act === "absence-cancel") { absenceReason = customReason = ""; absenceOpen = false; render(); return; }
       if (act === "leave-end") {
         const lw = winsNow().find((w) => Date.now() >= w.from && Date.now() < w.to);
         if (!lw) return;
@@ -2948,16 +2948,9 @@ function robotMenuHtml() {
         return;
       }
       if (act === "absence-ok") {
-        // причина зафиксирована в момент клика (extra.reason), иначе читаем форму
-        let reason = extra && extra.reason;
-        if (!reason) {
-          const sel = document.getElementById("st-reason");
-          const custom = document.getElementById("st-custom");
-          const baseReason = sel ? sel.value : "Без заявки";
-          const note = custom ? custom.value.trim() : "";
-          // «Иное» — только текст; иначе основа + уточнение из поля
-          reason = baseReason === "Иное" && note ? note : (note ? `${baseReason} — ${note}` : baseReason);
-        }
+        const reason = extra?.reason;
+        if (!reason || st.active) { render(); return; }
+        absenceReason = "";
         customReason = "";
         absenceOpen = false;
         push({ ...base, type: "absence_start", slot: "absence", at, reason });
@@ -3003,8 +2996,12 @@ function robotMenuHtml() {
       if (act === "absence-ok") {
         const sel = document.getElementById("st-reason");
         const custom = document.getElementById("st-custom");
-        const baseReason = sel ? sel.value : "Без заявки";
-        const note = custom ? custom.value.trim() : "";
+        if (!sel || !custom || !ST_ABSENCE.includes(sel.value)) {
+          sel?.reportValidity();
+          return;
+        }
+        const baseReason = sel.value;
+        const note = custom.value.trim();
         if (baseReason === ST_TICKET && !ST_TICKET_NUMBER.test(note)) {
           custom.setCustomValidity("Введите номер заявки, например HELP-123456.");
           custom.reportValidity();
@@ -3026,6 +3023,7 @@ function robotMenuHtml() {
         absenceReason = e.target.value;
         box.querySelector("#st-custom-wrap span").textContent = stReasonLabel(absenceReason);
         const field = box.querySelector("#st-custom");
+        field.value = customReason = "";
         field.placeholder = stReasonHint(absenceReason);
         field.setCustomValidity("");
       }

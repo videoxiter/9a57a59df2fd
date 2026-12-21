@@ -180,6 +180,31 @@ async function main() {
       assert.equal(await page.locator("[data-act=absence]").isDisabled(), false);
       await page.locator("[data-act=absence]").click();
       await page.locator("#st-reason").waitFor();
+      if (scenario === "windows") {
+        const reason = page.locator("#st-reason"), field = page.locator("#st-custom");
+        const confirm = page.locator("[data-act=absence-ok]");
+        await confirm.click();
+        await reason.selectOption("Собрание/созвон");
+        await field.fill("Тестовая встреча");
+        await reason.selectOption("По заявке");
+        assert.equal(await field.inputValue(), "");
+        await confirm.click();
+        await field.fill("HELP-");
+        await confirm.click();
+        assert.equal(written.some(row => row.type === "absence_start"), false);
+        await field.fill("HELP-123456");
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await page.waitForTimeout(300);
+        assert.equal(await reason.inputValue(), "По заявке");
+        await confirm.click();
+        await page.locator("[data-act=cancel-pending]").waitFor();
+        await page.waitForFunction(() => document.querySelector("[data-act=absence]")?.classList.contains("is-run"));
+        assert.deepEqual(written.filter(row => row.type === "absence_start").map(row => row.reason), ["По заявке — HELP-123456"]);
+        events.pop();
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await page.waitForFunction(() => !document.querySelector("[data-act=absence]")?.classList.contains("is-run"));
+        await page.locator("[data-act=absence]").click();
+      }
       await page.locator("[data-act=absence-cancel]").click();
       assert.equal(await page.locator("#st-reason").count(), 0);
       events.push({ id: "qa-absence", empSlug: slug, day, type: "absence_start", slot: "absence", at: new Date().toISOString(), reason: "Тест" });

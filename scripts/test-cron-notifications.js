@@ -184,8 +184,10 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
     const cron = fixture({ minutes: 1, delivered: false, state: shared });
     const notify = fixture({ minutes: 1, delivered: false, state: shared, functionName: "notify" });
     cron.events[0].type = notify.events[0].type = type;
+    if (type === "absence_start") cron.events[0].reason = notify.events[0].reason = "По заявке — HELP-123456";
     await Promise.all([cron.run(), notify.notify(notify.events[0]), notify.notify(notify.events[0])]);
     assert.equal(shared.messages.length, 1, "Параллельная отправка " + type);
+    if (type === "absence_start") assert.match(shared.messages[0].text, /временное отсутствие: По заявке — HELP-123456/);
     assert.equal(shared.messages[0].thread_id, 999, "Сохраняем тред для " + type);
   }
 

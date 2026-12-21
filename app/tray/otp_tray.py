@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.4.0"
+VERSION = "3.4.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -1123,7 +1123,7 @@ class App:
 
         poll_bg, poll_text = "#fff1d9", "#774211"
         poll_card = tk.Frame(root, bg=poll_bg, highlightbackground="#dab17c", highlightthickness=1)
-        poll_var = tk.StringVar(value="")
+        poll_var = tk.StringVar(master=root, value="")
         poll_row = tk.Frame(poll_card, bg=poll_bg)
         poll_row.pack(fill="x", padx=16, pady=10)
         tk.Label(poll_row, text="📝", bg=poll_bg, fg=poll_text,
@@ -1162,17 +1162,17 @@ class App:
         dot = tk.Canvas(top, width=10, height=10, bg=CARD, highlightthickness=0)
         dot_id = dot.create_oval(1, 1, 9, 9, fill=ACCENT, outline="")
         dot.pack(side="left", pady=(4, 0))
-        state_var = tk.StringVar(value="Загрузка…")
+        state_var = tk.StringVar(master=root, value="Загрузка…")
         tk.Label(top, textvariable=state_var, bg=CARD, fg=TEXT,
                  font=("Segoe UI", 12, "bold")).pack(side="left", padx=(8, 0))
-        hint_var = tk.StringVar(value="")
+        hint_var = tk.StringVar(master=root, value="")
         tk.Label(top, textvariable=hint_var, bg=CARD, fg=MUTED,
                  font=("Segoe UI", 9)).pack(side="right")
 
-        timer_var = tk.StringVar(value="00:00:00")
+        timer_var = tk.StringVar(master=root, value="00:00:00")
         tk.Label(card, textvariable=timer_var, bg=CARD, fg=TEXT,
                  font=("Consolas", 42, "bold")).pack(anchor="w", padx=18, pady=(4, 0))
-        meta_var = tk.StringVar(value="")
+        meta_var = tk.StringVar(master=root, value="")
         tk.Label(card, textvariable=meta_var, bg=CARD, fg=MUTED,
                  font=("Segoe UI", 9)).pack(anchor="w", padx=20, pady=(0, 10))
         bar = tk.Canvas(card, height=6, bg=CARD2, highlightthickness=0, bd=0)
@@ -1356,7 +1356,7 @@ class App:
 
         tk.Label(win, text="Мои награды", bg=bg, fg=text,
                  font=("Segoe UI", 20, "bold")).pack(anchor="w", padx=20, pady=(16, 2))
-        status = tk.StringVar(value="Загружаем из личного профиля…")
+        status = tk.StringVar(master=win, value="Загружаем из личного профиля…")
         tk.Label(win, textvariable=status, bg=bg, fg=muted, wraplength=380,
                  justify="left", font=("Segoe UI", 10)).pack(anchor="w", padx=20, pady=(0, 10))
         if not slug or not token:
@@ -1542,8 +1542,18 @@ class App:
             return
         # «Временное отсутствие» спрашивает причину сразу, без 10-секундного отсчёта:
         # ждать подтверждения, чтобы потом ответить на вопрос — слишком долго
-        if name == "absence" and not (self.state.get("active") or {}).get("slot") == "absence":
-            threading.Thread(target=self.apply, args=("absence",), daemon=True).start()
+        if name == "absence" and (self.state.get("active") or {}).get("slot") != "absence":
+            if self.pending or getattr(self, "_absence_open", False):
+                return
+            self._absence_open = True
+
+            def ask_absence():
+                try:
+                    self.apply("absence")
+                finally:
+                    self._absence_open = False
+
+            threading.Thread(target=ask_absence, daemon=True).start()
             return
         with self.lock:
             if self.pending and self.pending["act"] == name:
@@ -1584,7 +1594,8 @@ class App:
                  font=("Segoe UI", 12, "bold")).pack(pady=(14, 8))
         tk.Label(root, text="Причина попадёт в журнал и в сообщение руководителю.",
                  fg="#6b7280").pack(pady=(0, 10))
-        var = tk.StringVar(value=self.cfg.get("absenceReason") or ABSENCE_REASONS[0])
+        # Другие окна приложения могут иметь собственный интерпретатор Tcl.
+        var = tk.StringVar(master=root, value="")
         for r in ABSENCE_REASONS[:-1]:
             tk.Radiobutton(root, text=r, value=r, variable=var, anchor="w").pack(fill="x", padx=18)
         row = tk.Frame(root)
@@ -1598,29 +1609,36 @@ class App:
         meeting_details = tk.Entry(root)
         meeting_details.pack(fill="x", padx=18)
 
-        def update_meeting_field(*_):
+        def update_fields(*_):
             value = var.get()
-            meeting_label.configure(text="Номер заявки" if value == ABSENCE_TICKET else "Название собрания или с кем")
-            meeting_details.configure(state="normal" if value in (ABSENCE_MEETING, ABSENCE_TICKET) else "disabled")
-
-        var.trace_add("write", update_meeting_field)
-        update_meeting_field()
+            ticket = value == ABSENCE_TICKET
+            meeting_label.configure(text="Номер заявки" if ticket else
+                                    "Название собрания или с кем" if value == ABSENCE_MEETING else "")
+            meeting_details.configure(state="normal")
+            meeting_details.delete(0, "end")
+            other.configure(state="normal" if value == "__other__" else "disabled")
+            if ticket or value == ABSENCE_MEETING:
+                meeting_details.focus_set()
+            else:
+                meeting_details.configure(state="disabled")
+            if value == "__other__":
+                other.focus_set()
+            submit.configure(state="normal" if value else "disabled")
 
         def ok():
             value = var.get()
             if value == "__other__":
-                value = other.get().strip() or "Иное"
-            note = meeting_details.get().strip()[:120] if value in (ABSENCE_MEETING, ABSENCE_TICKET) else ""
-            if value == ABSENCE_TICKET and not re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9_]*-)?[0-9]+", note):
-                messagebox.showwarning("ОТП", "Введите номер заявки, например HELP-123456.", parent=root)
-                meeting_details.focus_set()
+                value = other.get().strip()[:120] or "Иное"
+                note = ""
+            elif value in ABSENCE_REASONS[:-1]:
+                note = meeting_details.get().strip() if value in (ABSENCE_MEETING, ABSENCE_TICKET) else ""
+                if value == ABSENCE_TICKET and (len(note) > 120 or not re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9_]*-)?[0-9]+", note)):
+                    messagebox.showwarning("ОТП", "Введите номер заявки, например HELP-123456.", parent=root)
+                    meeting_details.focus_set()
+                    return
+            else:
                 return
-            res["value"] = f"{value} — {note}" if note else value
-            try:
-                self.cfg["absenceReason"] = value
-                save_config(self.cfg)
-            except Exception:
-                pass
+            res["value"] = f"{value} — {note[:120]}" if note else value
             root.destroy()
 
         def cancel():
@@ -1629,7 +1647,10 @@ class App:
 
         btns = tk.Frame(root)
         btns.pack(pady=16)
-        tk.Button(btns, text="Начать отсутствие", command=ok, width=20).pack(side="left", padx=6)
+        submit = tk.Button(btns, text="Начать отсутствие", command=ok, width=20)
+        submit.pack(side="left", padx=6)
+        var.trace_add("write", update_fields)
+        update_fields()
         tk.Button(btns, text="Отмена", command=cancel, width=12).pack(side="left", padx=6)
         root.protocol("WM_DELETE_WINDOW", cancel)
         root.mainloop()
@@ -2602,7 +2623,7 @@ class App:
                       "Или впишите вручную: ctrl+alt+s, shift+f5, ctrl+alt+1.\n"
                       "Пустое поле — действие без горячей клавиши.").pack(fill="x", padx=12, pady=(10, 6))
 
-        off_var = tk.BooleanVar(value=bool(self.cfg.get("hotkeysOff")))
+        off_var = tk.BooleanVar(master=root, value=bool(self.cfg.get("hotkeysOff")))
         entries = {}
 
         def key_name(sym: str):
@@ -2907,7 +2928,7 @@ class App:
         pwd = tk.Entry(root, show="*")
         pwd.pack(fill="x", padx=12)
         # «показать пароль» — чтобы видеть опечатки при вводе
-        show_var = tk.BooleanVar(value=False)
+        show_var = tk.BooleanVar(master=root, value=False)
 
         def toggle_pwd():
             pwd.config(show="" if show_var.get() else "*")

@@ -65,6 +65,9 @@ async function pageFor(role, url, width, fixedTime) {
       if (rpc === "otp_schedule_get") response = { ok: true, schedule: { status: "draft", version: 18, cell: {
         [a.id]: { 1: "О", 2: "Б", 3: "В", 4: "2" }, __assignments: { 1: { SV: [a.id] } },
       } } };
+      if (rpc === "otp_schedule_notices") response = {ok:true, messages: role === "author" && fixedTime === "2026-12-11T12:00:00+03:00"
+        ? [{id:"poll:qa", kind:"poll", month:"2027-01", acked:[]}] : []};
+      if (rpc === "otp_message_ack") response = {ok:true};
       if (rpc === "otp_poll_my") response = { ok: true, answers: {}, poll: { id: "p-2027-01", month: "2027-01", status: "open", params: { notice_revision: "qa-open" } } };
       if (rpc === "otp_poll_save") { januaryPollAnswer = body.p_answers; response = { ok: true }; }
       if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
@@ -126,7 +129,7 @@ async function runDelegation() {
     try {
       if (role === "author") {
         await page.locator("#st-actions [data-act=start]").waitFor();
-        await page.waitForFunction(() => window.qaNotifications.some((n) => n.title === "ОТП: открыт опрос по графику"));
+        await page.waitForFunction(() => window.qaNotifications.some((n) => n.title === "Открыт опрос по графику"));
         assert.equal(await page.locator("[data-status-for]").count(), 0);
         continue;
       }
@@ -145,6 +148,7 @@ async function runDelegation() {
       }
       if (role === "bolgov") {
         await dialog.getByLabel("Действие").selectOption("absence_start");
+        assert.equal(await dialog.getByLabel("Причина").inputValue(), "");
         await dialog.getByLabel("Причина").selectOption("По заявке");
         const ticket = dialog.getByLabel("Номер заявки");
         assert.equal(await ticket.evaluate((field) => field.checkValidity()), false);

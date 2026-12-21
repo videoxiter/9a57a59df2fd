@@ -101,7 +101,7 @@
         <p data-employee></p>
         <label data-action-wrap hidden>Действие <select name="action"></select></label>
         <div data-reason hidden>
-          <label>Причина <select name="reason">${reasonOptions.map((item) => `<option>${esc(item)}</option>`).join("")}</select></label>
+          <label>Причина <select name="reason"><option value="" disabled selected>Выберите причину</option>${reasonOptions.map((item) => `<option>${esc(item)}</option>`).join("")}</select></label>
           <label><span data-note-label>Пояснение</span> <input name="note" maxlength="120"></label>
         </div>
         <p role="status" data-feedback>Загружаю текущий статус…</p>
@@ -120,6 +120,7 @@
       let revision = "", status, received;
       const syncReason = () => {
         reason.hidden = picker.value !== "absence_start";
+        form.elements.reason.required = !reason.hidden;
         const ticket = !reason.hidden && form.elements.reason.value === "По заявке";
         reason.querySelector("[data-note-label]").textContent = ticket ? "Номер заявки" : "Пояснение";
         const note = form.elements.note;
@@ -127,7 +128,10 @@
         note.pattern = ticket ? "(?:[A-Za-z][A-Za-z0-9_]*-)?[0-9]+" : ".*";
         note.placeholder = ticket ? "Например, HELP-123456" : "";
       };
-      form.elements.reason.addEventListener("change", syncReason);
+      form.elements.reason.addEventListener("change", () => {
+        form.elements.note.value = "";
+        syncReason();
+      });
       picker.addEventListener("change", syncReason);
       close.addEventListener("click", () => dialog.close());
       dialog.addEventListener("cancel", (e) => { if (close.disabled) e.preventDefault(); });
