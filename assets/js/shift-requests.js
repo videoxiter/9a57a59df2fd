@@ -126,8 +126,7 @@
       const canAct = recipientAction || managerAction;
       return `<article class="sr-card" data-id="${esc(row.id)}">
         <h3>${row.kind === "gift" ? "Передача выходной смены" : "Обмен сменами"}</h3>
-        <p>${esc(row.author_name)} → ${esc(row.recipient_name)}</p>
-        <p>${dateText(row.own_date)}${row.own_shift ? " · " + esc(row.own_shift) : ""}${row.kind === "swap" ? " ↔ " + dateText(row.target_date) + (row.target_shift ? " · " + esc(row.target_shift) : "") : ""}</p>
+        ${window.OTP_SHIFT_DETAILS.movements(row).map(line => "<p>" + esc(line) + "</p>").join("")}
         ${recipientAnswer(row)}
         <p class="sr-status" data-state="${esc(row.status)}">${esc(status(row))}</p>
         ${row.note ? `<p>Комментарий: ${esc(row.note)}</p>` : ""}
@@ -212,16 +211,13 @@
           target_shift: gift ? null : otherShift || null, self_at_target: gift ? null : selfOnTarget?.days?.[targetDay] ?? null,
           own_lines: lines(me, ownDay), other_own_lines: lines(recipientOnOwn, ownDay),
           target_lines: gift ? [] : lines(person, targetDay), self_target_lines: gift ? [] : lines(selfOnTarget, targetDay) };
-        const label = (sym, data, iso) => {
-          const special = iso === "2027-01-07" ? { "1!": "05:00–11:00", "2!": "10:00–16:00" }[sym]
-            : iso.endsWith("-12-31") ? { I: "05:00–10:00", II: "08:00–13:00", III: "10:00–15:00" }[sym] : null;
-          return sym ? sym + " · " + (special || data.legend?.[sym]?.time || data.legend?.[sym]?.title || "по графику") : "нет смены";
-        };
-        previewBox.textContent = (admin ? "Смена сотрудника " : "Ваша смена ") + dateText(date) + ": " + label(shift, own, date) + ". "
-          + (person?.name || "Другой сотрудник") + " " + dateText(targetDate) + ": " + label(otherShift, other, targetDate) + ". "
-          + (previewSnapshot.own_lines.length ? "Ваши роли: " + previewSnapshot.own_lines.join(", ") + ". " : "")
-          + (!gift && previewSnapshot.target_lines.length ? "Роли второй смены: " + previewSnapshot.target_lines.join(", ") + ". " : "")
-          + (gift ? "Вы отдаёте смену без встречного обмена." : "Смены и назначенные на них роли будут переданы друг другу после согласования.");
+        const details = window.OTP_SHIFT_DETAILS;
+        const from = me?.name || "Вы", to = person?.name || "Другой сотрудник";
+        const first = details.describe(date, shift, previewSnapshot.own_lines, own.legend?.[shift]?.time);
+        const second = details.describe(targetDate, otherShift, previewSnapshot.target_lines, other.legend?.[otherShift]?.time);
+        previewBox.textContent = from + " → " + to + " · " + first
+          + (gift ? ". Передача без встречного обмена." : ". " + to + " → " + from + " · " + second)
+          + ". Изменения вступят в силу после согласования.";
         submit.disabled = admin || !shift || !person || (!gift && !otherShift);
       } catch (error) { if (current === revision) previewBox.textContent = errText(error.message); }
     }

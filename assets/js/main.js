@@ -131,7 +131,7 @@
           <td>${r.type === "adjust" ? '<span class="hj-boss">руководитель</span>' : '<span class="hj-emp-src">заявка</span>'}</td>
           <td>${escJ(TYPE[r.type] || r.type || "")}</td>
           <td class="num ${hh < 0 ? "neg" : "pos"}"${note ? ` title="${escJ(note)}"` : ""}>${hh === 0 ? "0" : (hh > 0 ? "+" : "") + hh}${note ? '<sup class="hj-zero">·</sup>' : ""}</td>
-          <td class="hj-why">${escJ(String(r.reason || ""))}</td>
+          <td class="hj-why">${escJ(String(r.reason || ""))}${r.type === "adjust" ? "" : "<br>" + escJ(window.OTP_SHIFT_DETAILS.request(r, window.OTP_DATA?.schedule, r.empName))}</td>
           <td><span class="hj-st hj-${r.status || "pending"}">${ST[r.status] || r.status || ""}</span>${(() => { const d = otp.reqDecision(r); return d ? `<span class="hj-dec">${escJ(d)}</span>` : ""; })()}</td>
           <td class="num hj-left">${r.status === "approved" ? balMap.get(r.id) : "—"}</td></tr>`;
       }).join("");

@@ -35,6 +35,16 @@ class ShiftRequestNoticesTest(unittest.TestCase):
     def response(self, rows, actor="recipient", admin=False):
         return {"ok": True, "actor": actor, "admin": admin, "list": rows}
 
+    def test_notice_uses_roles_from_offer(self):
+        app = self.app()
+        row = self.row(own_shift="I", target_shift="II", snapshot=[
+            {"date": "2026-12-05", "a_lines": ["OLD", "SV"]},
+            {"date": "2026-12-06", "b_lines": ["КС"]}])
+        app.accept_shift_requests(self.response([row]))
+        message = app.push_feed.call_args.args[0]
+        self.assertIn("05:00–14:00 · OLD, SV", message)
+        self.assertIn("08:00–17:00 · КС", message)
+
     def test_incoming_notifies_once_and_survives_restart_before_icon(self):
         app = self.app()
         response = self.response([self.row()])

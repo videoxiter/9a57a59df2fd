@@ -72,7 +72,7 @@ async function pageFor(role, url, width, fixedTime) {
       if (rpc === "otp_poll_save") { januaryPollAnswer = body.p_answers; response = { ok: true }; }
       if (rpc === "otp_check_session") response = { ok: true, slug: tokenSlug, admin: role === "admin" };
       if (rpc === "otp_shift_options") response = { ok: true, actor: account.id, admin: false, employees: [
-        { slug: a.id, name: a.fullName, days: { 6: "I", 12: "В" } },
+        { slug: a.id, name: a.fullName, days: { 6: "I", 12: "В" }, lines: {6: ["OLD","SV"]} },
         { slug: b.id, name: b.fullName, days: { 6: "В", 12: "II" } },
       ], legend: { I: { time: "05:00–14:00" }, II: { time: "08:00–17:00" }, В: { title: "Выходной" } } };
       if (rpc === "otp_shift_requests_list") response = { ok: true, actor: role === "admin" ? "admin" : account.id, admin: role === "admin", list: rows };
@@ -80,7 +80,7 @@ async function pageFor(role, url, width, fixedTime) {
         createBody = body;
         rows = [{ id: "qa-request", kind: body.p_kind, author_slug: a.id, recipient_slug: b.id, author_name: a.fullName,
           recipient_name: b.fullName, own_date: body.p_date, target_date: body.p_target_date, own_shift: "I", target_shift: "II",
-          status: "recipient_pending", note: "<тест>" }];
+          snapshot: [{date: body.p_date, a_lines: ["OLD","SV"]}, {date: body.p_target_date, b_lines: ["TN"]}], status: "recipient_pending", note: "<тест>" }];
         response = { ok: true, id: "qa-request", status: "recipient_pending" };
       }
       if (rpc === "otp_shift_request_respond") {
@@ -207,6 +207,8 @@ async function run(width) {
   assert.equal(createBody.p_target_date, "2098-12-12");
   assert.equal(createBody.p_kind, "swap");
   assert.equal(await author.page.locator(".sr-card script").count(), 0);
+  assert.match(await author.page.locator(".sr-card").first().innerText(), /05:00–14:00 · OLD, SV/);
+  assert.match(await author.page.locator(".sr-card").first().innerText(), /08:00–17:00 · TN/);
   const recipient = await pageFor("recipient", `team/${b.slug}/graph/index.html`, width);
   assert.equal(await recipient.page.locator('[data-action="accept"]').textContent(), "Согласен");
   assert.equal(await recipient.page.locator('[data-action="decline"]').textContent(), "Отказ");

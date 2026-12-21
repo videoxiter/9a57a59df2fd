@@ -61,7 +61,13 @@
   function loadShiftReminders() {
     var reminders = document.createElement("script");
     reminders.src = PREFIX + "assets/js/shift-reminders.js?v=20261221-absence";
-    reminders.onload = loadProfileWithReminders;
+    reminders.onload = function () {
+      var details = document.createElement("script");
+      details.src = PREFIX + "assets/js/shift-details.js?v=20261221-roles";
+      details.onload = loadProfileWithReminders;
+      details.onerror = function () { fail("Не удалось загрузить сведения о сменах.", true); };
+      document.body.appendChild(details);
+    };
     reminders.onerror = function () { fail("Не удалось загрузить напоминания.", true); };
     document.body.appendChild(reminders);
   }
@@ -71,10 +77,10 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261216-north-visible";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261221-absence";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261221-roles";
       profile.onload = function () {
         var shifts = document.createElement("script");
-        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261210-roles";
+        shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261221-roles";
         document.body.appendChild(shifts);
       };
       document.body.appendChild(profile);

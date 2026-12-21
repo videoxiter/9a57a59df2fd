@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.4.1"
+VERSION = "3.5.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -1919,7 +1919,7 @@ class App:
                 involved = actor in (row.get("author_slug"), row.get("recipient_slug"))
                 incoming = ((status == "recipient_pending" and actor == row.get("recipient_slug"))
                             or (status == "manager_pending" and admin))
-                result = status in ("approved", "rejected", "stale") and involved
+                result = (status in ("approved", "rejected", "stale", "cancelled") and involved) or (status == "manager_pending" and actor == row.get("author_slug"))
                 if not incoming and not result:
                     continue
                 if incoming:
@@ -1939,6 +1939,10 @@ class App:
                     day = "дату из заявки"
                 if status == "recipient_pending":
                     text = f"{author} предлагает {action} на {day}. Откройте личный график для ответа."
+                elif status == "manager_pending" and not admin:
+                    text = "Сотрудник согласился. Заявка у руководителя."
+                elif status == "cancelled":
+                    text = "Заявка отменена. Смены не изменены."
                 elif status == "manager_pending":
                     text = f"Заявка на {action} ({day}) ждёт вашего согласования. Откройте график отдела."
                 elif status == "approved":
@@ -1946,10 +1950,12 @@ class App:
                 elif status == "stale":
                     text = f"График изменился: заявка на {action} ({day}) требует нового оформления."
                 else:
-                    text = f"Отказ по заявке на {action} ({day})."
+                    text = f"Отказ по заявке на {action}. Смены не изменены."
                     reason = row.get("decision_reason") or row.get("manager_note") or row.get("recipient_note")
                     if reason:
                         text += " " + " ".join(str(reason).split())[:160]
+                from shift_details import movements
+                text += "\n" + movements(row, compact=True)
                 self.cfg.setdefault("shift_request_toasts", {})[key] = text
                 messages.append(text)
             if first:

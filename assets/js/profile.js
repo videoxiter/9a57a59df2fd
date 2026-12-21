@@ -1366,6 +1366,7 @@ function robotMenuHtml() {
             <span class="req-main">
               <b>${t.label}</b>
               <i>${r.type === "dayoff" ? `отгул ${r.date} · за смену ${r.date2 || "—"}` : `${r.date} · ${r.from}–${r.to} (${fmtH(hoursOf(r))})`}</i>
+              <i>${escHtml(window.OTP_SHIFT_DETAILS.request(r, SCHED, ME_FIO))}</i>
               ${r.reason ? `<em>${r.reason}</em>` : ""}
               ${r.status === "rejected" && r.reject ? `<em class="rej">Причина отказа: ${r.reject}</em>` : ""}
               ${r.status === "cancelled" ? `<em class="rej">Отменена${r.cancelledBy === "boss" ? " руководителем" : ""}${r.cancelReason ? ": " + r.cancelReason : ""}</em>` : ""}
@@ -1405,7 +1406,7 @@ function robotMenuHtml() {
           const text = `Заявка ОТП — ${t.label}\nСотрудник: ${r.empName || ME_FIO}\n`
             + (r.type === "dayoff" ? `Дата отгула: ${r.date}\nВыходная смена: ${r.date2}`
                                    : `Дата: ${r.date}, время ${r.from}–${r.to} (${fmtH(hoursOf(r))})`)
-            + `\nОснование: ${r.reason}`;
+            + `\n${window.OTP_SHIFT_DETAILS.request(r, SCHED, ME_FIO)}\nОснование: ${r.reason}`;
           if (navigator.clipboard) navigator.clipboard.writeText(text);
           b2.innerHTML = '<i class="ph-bold ph-check"></i>';
           setTimeout(() => { b2.innerHTML = '<i class="ph-bold ph-copy"></i>'; }, 1500);
@@ -4540,6 +4541,7 @@ function robotMenuHtml() {
               <div class="hj-req-h"><b>${escHtml(String(r.empName || r.empSlug || ""))}</b>
                 <span class="hj-req-type">${escHtml(typeLbl(r))}</span>
                 <span class="hj-req-hours">${reqHoursSigned(r) > 0 ? "+" : ""}${otp.fmt(reqHoursSigned(r))} ч</span></div>
+              <div class="hj-req-d">${escHtml(window.OTP_SHIFT_DETAILS.request(r, SCHED, r.empName))}</div>
               <div class="hj-req-d">${escHtml(String(r.date || ""))}${r.date2 ? " — " + escHtml(String(r.date2)) : ""}${r.from ? " · " + escHtml(String(r.from)) + "–" + escHtml(String(r.to || "")) : ""}</div>
               <div class="hj-req-r">${escHtml(String(r.reason || ""))}</div>
               <div class="hj-req-a">
@@ -4711,7 +4713,7 @@ function robotMenuHtml() {
           <td>${src}</td>
           <td>${escHtml(TYPE_LABEL[r.type] || r.type || "—")}</td>
           <td class="num ${h < 0 ? "neg" : "pos"}"${zeroNote ? ` title="${escHtml(zeroNote)}"` : ""}>${h === 0 ? "0" : (h > 0 ? "+" : "") + otp.fmt(h)}${zeroNote ? '<sup class="hj-zero">·</sup>' : ""}</td>
-          <td class="hj-why">${escHtml(String(r.reason || r.reject || ""))}</td>
+          <td class="hj-why">${escHtml(String(r.reason || r.reject || ""))}${r.type === "adjust" ? "" : "<br>" + escHtml(window.OTP_SHIFT_DETAILS.request(r, SCHED, r.empName))}</td>
           <td>${st}</td>
           <td class="num hj-left">${r.status === "approved" ? otp.fmt(balanceAfter.get(r.id)) : "—"}</td>
         </tr>`;

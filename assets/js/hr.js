@@ -94,6 +94,8 @@
   const isGone = (r) => r.empSlug === "deleted" || /^\[(удалено|тест)\]/.test(String(r.reason || "")) || /^DIAG TEST/i.test(String(r.reason || ""));
   function row(r, decided) {
     const t = TYPES[r.type] || { label: r.type, icon: "ph-note" };
+    const employee = window.OTP_DATA?.employees?.find(e => e.slug === r.empSlug || e.id === r.empSlug);
+    const shift = window.OTP_SHIFT_DETAILS.request(r, window.OTP_DATA?.schedule, employee?.fullName || r.empName);
     return `<div class="hr-row st-${r.status}" data-id="${r.id}">
       <span class="hr-ic"><i class="ph-bold ${t.icon}"></i></span>
       <span class="hr-main">
@@ -101,6 +103,7 @@
         <i>${r.type === "dayoff"
               ? `отгул ${dmy(r.date)} · за выходную смену ${dmy(r.date2)}`
               : `${dmy(r.date)} · ${r.from}–${r.to} · ${fmtH(hoursOf(r))}`}</i>
+        <i>${shift.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</i>
         ${r.reason ? `<em>${r.reason}</em>` : ""}
         <span class="hr-hours-line">${hoursChip(r.empSlug)}</span>
         ${r.forceDeduct ? '<span class="hr-forced"><i class="ph-bold ph-scissors"></i> списано по решению руководителя</span>' : ""}
