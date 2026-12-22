@@ -12,6 +12,12 @@ import otp_tray as tray
 
 
 class RemindersTest(unittest.TestCase):
+    def setUp(self):
+        for name in ("save_config", "log"):
+            active = patch.object(tray, name)
+            active.start()
+            self.addCleanup(active.stop)
+
     def app(self):
         app = object.__new__(tray.App)
         app.state = tray.compute_state([])
@@ -62,6 +68,22 @@ class RemindersTest(unittest.TestCase):
         app.tick_state()
         self.assertFalse(app._state_online)
 
+    def test_return_after_timeout_keeps_timestamp(self):
+        for saved in (True, False):
+            app = self.app()
+            app.api.add_event.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                app._post("break_end", "tech1")
+            original = app.cfg["pending_event"].copy()
+            app.api.api.return_value = [original] if saved else []
+            app.api.add_event.side_effect = lambda row: [row]
+            app._retry_event()
+            app._retry_event()
+            self.assertNotIn("pending_event", app.cfg)
+            self.assertEqual(app.api.add_event.call_count, 1 if saved else 2)
+            self.assertEqual(app.api.add_event.call_args.args[0], original)
+            self.assertEqual(app._notify.call_count, 0 if saved else 1)
+
     def test_submit_changes_status_immediately_once(self):
         app = self.app()
         reminder = app.required_reminder()
@@ -99,7 +121,9 @@ class RemindersTest(unittest.TestCase):
             app.api.add_event.return_value = response
             with patch.object(tray, "log"):
                 self.assertIn("не подтвердил", app.submit_reminder(app.required_reminder()))
-            self.assertEqual(app.state["kind"], "idle")
+            self.assertEqual(app.state["kind"], "offline")
+            self.assertIn("pending_event", app.cfg)
+            app = self.app()
 
     def test_action_from_other_device_prevents_duplicate_post(self):
         app = self.app()

@@ -116,7 +116,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261216-north-visible";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261222-login";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261222-delivery";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261221-roles";
@@ -196,7 +196,7 @@
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261222-login");
+      await script("profile", "20261222-delivery");
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {
         if (window.OTP_START_READY || document.querySelector(".auth-gate")) return;

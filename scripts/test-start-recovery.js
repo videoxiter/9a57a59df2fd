@@ -20,8 +20,9 @@ async function scenario(browser, data, mode) {
   const context = await browser.newContext({ timezoneId: "Europe/Moscow", serviceWorkers: "block" });
   try {
     const page = await context.newPage();
+    const returning = mode === "delayed" || mode === "lostReply";
     const replay = mode === "queue" || mode === "mixed";
-    await page.clock.install({time:new Date(day + (replay ? "T09:50:04+03:00" : "T08:55:00+03:00"))});
+    await page.clock.install({time:new Date(day + (returning ? "T10:59:35+03:00" : replay ? "T09:50:04+03:00" : "T08:55:00+03:00"))});
     if (replay) {
       const queued = [{id:"early",type:"shift_start",day,empSlug:slug,at:day+"T06:03:13.205Z"}];
       if (mode === "mixed") queued.push({id:"pause",type:"break_start",slot:"tech1",day,empSlug:slug,at:day+"T06:35:00Z"});
@@ -35,6 +36,9 @@ async function scenario(browser, data, mode) {
     }, slug);
     const errors = [], writes = [], issues = [];
     let reads = 0, events = [], scripts = 0, notices = 0;
+    if (returning) events.push(
+      {id:"board",type:"shift_start",day,empSlug:slug,at:day+"T06:03:58.367Z"},
+      {id:"break",type:"break_start",slot:"tech1",day,empSlug:slug,at:day+"T07:45:10.378Z"});
     if (replay) events.push({id:"manager",type:"shift_start",day,empSlug:slug,at:day+"T06:03:58.367Z"});
     page.on("pageerror", e => errors.push(e.message));
     const { history, starLog, awards, ...employee } = data.employee;
@@ -84,18 +88,38 @@ async function scenario(browser, data, mode) {
             day, type:"shift_start", at:day + "T05:54:00Z" }];
           if (body.method === "POST") {
             writes.push(...body.body);
+            if (returning && writes.length === 1) {
+              if (mode === "lostReply") events.push(...body.body);
+              return; // запрос завис до записи либо ответ потерялся после записи
+            }
             if (mode === "race") {
               events = [{id:"manager",day,empSlug:slug,type:"shift_start",at:day+"T05:55:01Z"}];
               return route.fulfill({json:[]});
             }
             events.push(...body.body);
           }
-          json = body.path.includes("select=id&id=in.") ? [] : events;
+          json = body.path.includes("select=id,created&id=in.") && !returning ? [] : events;
         }
       }
       return route.fulfill({json});
     });
     await page.goto(base + "team/" + slug + "/start/", { waitUntil:"domcontentloaded" });
+    if (returning) {
+      const button = page.locator("[data-act=slot-tech1].is-run");
+      await button.click({timeout:18000});
+      if (await page.locator(".st-pend-cancel").count()) await page.locator("[data-act=slot-tech1]").click();
+      await page.locator("#st-status").filter({hasText:/сохраняем отметку/i}).waitFor();
+      await page.waitForFunction(() => localStorage.getItem("otp_time_events_v1") === "[]",null,{timeout:22000});
+      await page.locator("#st-status").filter({hasText:"Работа"}).waitFor();
+      assert.equal(writes.length,mode === "delayed" ? 2 : 1);
+      assert.equal(new Set(writes.map(e => e.id)).size,1);
+      assert.equal(new Set(writes.map(e => e.at)).size,1);
+      assert.equal(events.filter(e => e.type === "break_end").length,1);
+      assert.ok(Date.parse(writes[0].at) <= Date.parse(day+"T08:00:10.378Z"));
+      assert.deepEqual(errors,[]);
+      console.log(data.employee.id,mode,"один возврат с исходным временем");
+      return;
+    }
     if (replay) {
       await page.waitForFunction(() => localStorage.getItem("otp_time_events_v1") === "[]",null,{timeout:10000});
       await page.waitForFunction(() => document.querySelector("#st-actions [data-act=start]")?.disabled);
@@ -144,6 +168,8 @@ async function scenario(browser, data, mode) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"});
   try {
+    await Promise.all(["delayed","lostReply"].map(mode => scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode)));
+    if (process.env.OTP_ONLY_BREAK) return;
     for (const mode of ["queue","mixed","race"]) await scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode);
     for (const mode of (live ? ["normal"] : ["normal","retry","slow","duplicate"])) {
       await Promise.all(profiles.map(data => scenario(browser,data,mode)));

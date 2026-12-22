@@ -275,8 +275,54 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
     assert.equal((await f.run()).errors.length, 2);
     assert.equal([...f.notices.values()].filter(n => n.kind).length, 0);
     failing = false; await f.run();
-    assert.equal([...f.notices.values()].filter(n => n.kind).length, 2);
+    assert.equal([...f.notices.values()].filter(n => ["break_over","back_tech1"].includes(n.kind)).length, 2);
   }
+  for (const slot of ["tech1","tech2","lunch"]) {
+    const limit = slot === "lunch" ? 60 : 15;
+    const exact = fixture({slot,minutes:limit});
+    await exact.run();
+    assert.equal(exact.messages.length,0);
+    const late = fixture({slot,minutes:limit + 52/60});
+    await late.run();
+    assert.match(late.messages[0].text,/превышение 0 мин 52 сек/);
+    const end = {...late.events[0],id:"back",type:"break_end",at:new Date(now-53000).toISOString()};
+    late.events.push(end);
+    late.notices.set(`2026-12-02:ev:back:break_end:${fio}`,{id:`2026-12-02:ev:back:break_end:${fio}`});
+    await late.run(); await late.run();
+    const corrections = late.messages.filter(row => row.text.includes("Превышения нет"));
+    assert.equal(corrections.length,2);
+    assert.equal(corrections[0].thread_id,1);
+    assert.equal(corrections[1].login,"test-login");
+    const real = fixture({slot,minutes:limit+1});
+    await real.run();
+    real.events.push({...end,at:new Date(now-1000).toISOString()});
+    await real.run();
+    assert.equal(real.messages.some(row => row.text.includes("Превышения нет")),false);
+  }
+  // 22.12.2026. Сохраняем реальные интервалы относительно тестовых часов.
+  const alertAt = Date.parse("2026-12-22T11:01:02.694+03:00");
+  const relative = time => now + Date.parse("2026-12-22T" + time + "+03:00") - alertAt;
+  const delayed = fixture();
+  delayed.events[0].at = new Date(relative("10:45:10.378")).toISOString();
+  await delayed.run();
+  assert.equal(delayed.messages.length, 2);
+  delayed.events.push({...delayed.events[0],id:"late-receipt",type:"break_end",
+    at:new Date(relative("10:59:24.587")).toISOString(),created:new Date(relative("11:06:04.375")).toISOString()});
+  delayed.notices.set(`2026-12-02:ev:late-receipt:break_end:${fio}`,{id:`2026-12-02:ev:late-receipt:break_end:${fio}`});
+  await delayed.run(); await delayed.run();
+  assert.equal(delayed.messages.length, 4);
+  assert.match(delayed.messages[2].text,/14 мин 14 сек/);
+  assert.equal(delayed.messages[2].thread_id,1);
+  assert.equal(delayed.messages[3].login,"test-login");
+
+  const simultaneous = fixture();
+  await Promise.all([simultaneous.run(),simultaneous.run()]);
+  assert.equal(simultaneous.messages.length,2);
+  const during = fixture({beforeNoticeRead: () => {
+    if (during.events.length === 1) during.events.push({...during.events[0],type:"break_end",id:"on-time",at:new Date(now-61000).toISOString()});
+  }});
+  await during.run();
+  assert.equal(during.messages.length,0);
   console.log("cron: канал без треда + личное, лимиты 15/60, отдельные перерывы, повторы/ошибки и идентификация проверены.");
   const webhook = "https://n8n.invalid/webhook/otp-status";
   let unavailable = true;

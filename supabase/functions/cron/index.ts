@@ -89,7 +89,7 @@ Deno.serve(async (req?: Request) => {
     const staff: any[] = await sb("otp_staff?select=slug,fio&active=eq.true");
     const missing = staff.filter(person => person.slug !== "admin" && person.fio !== "Яковлев Евгений Евгеньевич"
       && !String(LOGINS[String(person.fio).trim()] || "").trim()).map(person => person.fio);
-    return json({ ok: true, handler: "otp-cron", release: "otp-status-webhook",
+    return json({ ok: true, handler: "otp-cron", release: "otp-break-confirmation-360",
       statusWebhookConfigured: statusWebhookEnabled,
       personalRecipients: Object.keys(LOGINS).length, missingPersonalRecipients: missing,
       extraLoginsConfigured: Boolean(Deno.env.get("TEAM_LOGINS_EXTRA")),
@@ -178,15 +178,28 @@ Deno.serve(async (req?: Request) => {
       // в TEAM_LOGINS можно писать логин ("a.melnikov") или UUID ("id:xxxxxxxx-...").
       const userId = raw && raw.startsWith("id:") ? raw.slice(3) : undefined;
       const login = raw && !raw.startsWith("id:") ? raw : undefined;
+      // У двух одновременных запусков cron только один получает право на отправку.
+      const claim = occurrence ? id + ":claim" : "";
+      if (claim) {
+        const saved = await sb("otp_time_notices?on_conflict=id", {
+          method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
+          body: JSON.stringify([{id:claim, day:today, kind:"break_claim", emp}])
+        });
+        if (!saved?.length) return;
+      }
       const res: any = await send(text, login, userId, threadId);
       if (res && res.ok !== false) {
         sent.add(id);
+        const marks = [{ id, day: today, kind, emp }];
+        if (occurrence && (kind === "break_over" || kind === "lunch_over") && res.message_id) {
+          marks.push({id: `${today}:break-thread:${occurrence}:${res.message_id}`, day:today, kind:"break_thread", emp});
+        }
         await sb("otp_time_notices", {
-          method: "POST", headers: { Prefer: "return=minimal" },
-          body: JSON.stringify([{ id, day: today, kind, emp }]),
-        }).catch(() => {});
+          method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(marks),
+        }).catch(() => errors.push("Не удалось сохранить подтверждение доставки"));
         out.push(`${kind}: ${emp}${personal ? " (личное)" : " (канал)"}`);
       } else {
+        if (claim) await sb("otp_time_notices?id=eq." + encodeURIComponent(claim), {method:"DELETE"});
         // не молчим: видно, почему Яндекс отклонил (например, неверный логин)
         errors.push(`${kind}: ${emp}${personal ? " [личное]" : " [канал]"}: ${JSON.stringify(res).slice(0, 160)}`);
       }
@@ -288,28 +301,56 @@ Deno.serve(async (req?: Request) => {
       }
     }
 
-    // 2. затянувшийся перерыв/обед + напоминание за 2 минуты до конца
+    // Сравниваем миллисекунды без округления. Проверяем журнал ещё раз перед отправкой.
+    const duration = (ms: number) => {
+      const seconds = Math.floor(ms / 1000);
+      return `${Math.floor(seconds / 60)} мин ${seconds % 60} сек`;
+    };
+    const clock = (ms: number) => new Date(ms + TZ_OFFSET).toISOString().slice(11, 19);
     for (const [emp, list] of byEmp.entries()) {
-      const last = list[list.length - 1];
-      if (!last || last.type !== "break_start") continue;
-      if (emp === "Яковлев Евгений Евгеньевич" || ["admin", "cb3d9562760a"].includes(String(last.empSlug))) continue;
-      const limit = BREAK_MIN[last.slot as keyof typeof BREAK_MIN];
-      if (!limit || !Number.isFinite(Date.parse(last.at))) continue;
-      const endMs = Date.parse(last.at) + limit * 60000;
-      /* Сообщение — сразу как истекло время перерыва (раньше ждали ещё 5 минут,
-         и уведомление приходило уже сильно позже; на «Стартовой» при этом
-         висела плашка «пауза больше 15 минут», а в канале было тихо). */
-      const overMs = nowMs - endMs;
-      if (overMs >= 0) {
-        const kind = last.slot === "lunch" ? "lunch_over" : "break_over";
-        const elapsed = Math.floor((nowMs - Date.parse(last.at)) / 60000);
-        const occurrence = String(last.id || `${last.slot}:${last.at}`);
-        const name = last.slot === "lunch" ? "Обед" : "Перерыв";
-        const text = `⚠️ ${name} затянулся! — ${emp}. Длительность ${elapsed} мин при норме ${limit} мин.`;
-        // Превышение — отдельное сообщение в канале, без thread_id.
-        await notifyOnce(kind, emp, text, false, undefined, occurrence);
-        await notifyOnce(`back_${last.slot}`, emp,
-          `⏳ ${name} идёт уже ${elapsed} мин при норме ${limit} мин — пора возвращаться к работе.`, true, undefined, occurrence);
+      if (emp === "Яковлев Евгений Евгеньевич") continue;
+      for (const [i, start] of list.entries()) {
+        if (start.type !== "break_start" || !start.id ||
+            ["admin", "cb3d9562760a"].includes(String(start.empSlug))) continue;
+        const limit = BREAK_MIN[start.slot as keyof typeof BREAK_MIN];
+        const at = Date.parse(start.at);
+        if (!limit || !Number.isFinite(at)) continue;
+        const end = at + limit * 60000;
+        const occurrence = String(start.id);
+        const kind = start.slot === "lunch" ? "lunch_over" : "break_over";
+        const name = start.slot === "lunch" ? "Обед" : "Технологический перерыв №" + (start.slot === "tech2" ? "2" : "1");
+        const prefix = `${today}:break-thread:${occurrence}:`;
+        const marker = [...sent].find(value => String(value).startsWith(prefix));
+        const thread = marker ? Number(String(marker).slice(prefix.length)) : 0;
+        const channelKey = `${today}:${kind}:${emp}:${occurrence}`;
+        const personalKey = `${today}:back_${start.slot}:${emp}:${occurrence}`;
+        const returned = list[i + 1];
+        if (returned) {
+          // Уточнять только предупреждения, для которых сохранён адрес обсуждения.
+          const dm = sent.has(personalKey) && sent.has(personalKey + ":claim");
+          if ((!thread && !dm) || returned.type !== "break_end" || returned.slot !== start.slot) continue;
+          const back = Date.parse(returned.at);
+          if (!(back >= at && back <= end)) continue;
+          const correction = `✅ Уточнение по перерыву — ${emp}. Возврат в ${clock(back)} МСК. Длительность ${duration(back-at)} при норме ${limit} мин. Отметка поступила с задержкой. Превышения нет.`;
+          if (thread) await notifyOnce("break_correction", emp, correction, false, thread, occurrence);
+          if (dm) await notifyOnce("break_correction_dm", emp, correction, true, undefined, occurrence);
+          continue;
+        }
+        if (nowMs <= end || (sent.has(channelKey) && sent.has(personalKey))) continue;
+        const stillOpen = async () => {
+          const latest = await sb(`otp_time_events?select=id,at,type,slot&day=eq.${today}&empSlug=eq.${encodeURIComponent(start.empSlug)}&order=at.desc&limit=1`);
+          const row = latest?.[0];
+          return row?.id === start.id && row.type === start.type && row.slot === start.slot && Date.parse(row.at) === at;
+        };
+        try {
+          for (const personal of [false, true]) {
+            if (sent.has(personal ? personalKey : channelKey)) continue;
+            if (!await stillOpen()) break;
+            const now = Date.now();
+            const text = `${personal ? "⏳" : "⚠️"} ${name} — ${emp}\nНачало ${clock(at)} МСК · норматив ${limit} мин\nДлительность ${duration(now-at)} · превышение ${now-end < 1000 ? "менее секунды" : duration(now-end)}\nОтметка о возвращении пока не получена.`;
+            await notifyOnce(personal ? `back_${start.slot}` : kind, emp, text, personal, undefined, occurrence);
+          }
+        } catch { errors.push("Не удалось перепроверить перерыв перед отправкой"); }
       }
     }
 
