@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.5.0"
+VERSION = "3.5.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -1709,6 +1709,12 @@ class App:
             return self._post_locked(typ, slot, reason)
 
     def _post_locked(self, typ, slot, reason=None):
+        if typ == "shift_start":
+            day = datetime.now(TZ).date()
+            rows = self.api.events_today()
+            if day != datetime.now(TZ).date() or any(
+                    row.get("type") in ("shift_start", "shift_stop") for row in rows):
+                return None
         now = datetime.now(TZ)
         ev = {
             "id": "app-" + str(int(time.time())) + "-" + os.urandom(2).hex(),
@@ -1721,6 +1727,10 @@ class App:
         result = self.api.add_event(ev)
         if not isinstance(result, list) and not (isinstance(result, dict) and result.get("ok") is True):
             raise RuntimeError("Сервер не подтвердил сохранение статуса. Повторите попытку.")
+        # При одновременном старте сервер возвращает только вставленные строки.
+        if typ == "shift_start" and isinstance(result, list) and not any(
+                row.get("id") == ev["id"] for row in result):
+            return None
         self._notify(ev)
         return ev
 
@@ -2141,6 +2151,10 @@ class App:
                     return ""
                 self.pending = None
                 ev = self._post(reminder["type"], reminder["slot"])
+                if ev is None:
+                    self.refresh()
+                    self.update_icon()
+                    return ""
                 # POST уже подтверждён; последующий сбой GET не отменяет запись.
                 self.events = self.events + [ev]
                 self.state = self.planned_state(compute_state(self.events))

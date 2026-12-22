@@ -19,7 +19,8 @@ class RemindersTest(unittest.TestCase):
         app.cfg = {}
         app.api = Mock(slug="test-person")
         app.api.slug = "test-person"
-        app.api.add_event.return_value = []
+        app.api.events_today.return_value = []
+        app.api.add_event.side_effect = lambda ev: [ev]
         app._events_day = datetime.now(tray.TZ).date().isoformat()
         app._state_online = True
         app._alive = True
@@ -71,6 +72,18 @@ class RemindersTest(unittest.TestCase):
         self.assertEqual(app.submit_reminder(reminder), "")
         app.api.add_event.assert_called_once()
 
+    def test_manager_start_before_send_and_during_insert(self):
+        for before in (True, False):
+            app = self.app()
+            if before:
+                app.api.events_today.return_value = [{"type": "shift_start", "at": "2026-12-22T09:03:58+03:00"}]
+            app.api.add_event.side_effect = None
+            app.api.add_event.return_value = []
+            self.assertEqual(app.submit_reminder(app.required_reminder()), "")
+            self.assertEqual(app.api.add_event.call_count, int(not before))
+            app._notify.assert_not_called()
+            self.assertEqual(app.events, [])
+
     def test_failure_leaves_requirement_for_retry(self):
         app = self.app()
         reminder = app.required_reminder()
@@ -82,6 +95,7 @@ class RemindersTest(unittest.TestCase):
     def test_not_confirmed_post_is_not_success(self):
         app = self.app()
         for response in (None, {"ok": False}, {"error": "denied"}):
+            app.api.add_event.side_effect = None
             app.api.add_event.return_value = response
             with patch.object(tray, "log"):
                 self.assertIn("не подтвердил", app.submit_reminder(app.required_reminder()))
