@@ -37,6 +37,7 @@ const LOGINS: Record<string, string> = (() => {
 const YANDEX = "https://botapi.messenger.yandex.net/bot/v1/messages/sendText/";
 const TZ_OFFSET = 3 * 60 * 60 * 1000;              // Москва, UTC+3 (без перехода на летнее время)
 const WORK_KINDS = new Set(["shift", "weekend", "duty", "extra"]);
+const BREAK_GRACE_SEC = 40;
 const BREAK_MIN = { tech1: 15, tech2: 15, lunch: 60 };
 
 const headers = { apikey: KEY, Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
@@ -199,7 +200,7 @@ Deno.serve(async (req?: Request) => {
         }).catch(() => errors.push("Не удалось сохранить подтверждение доставки"));
         out.push(`${kind}: ${emp}${personal ? " (личное)" : " (канал)"}`);
       } else {
-        if (claim) await sb("otp_time_notices?id=eq." + encodeURIComponent(claim), {method:"DELETE"});
+        if (claim && (!kind.startsWith("break_correction") || res?.rejected)) await sb("otp_time_notices?id=eq." + encodeURIComponent(claim), {method:"DELETE"});
         // не молчим: видно, почему Яндекс отклонил (например, неверный логин)
         errors.push(`${kind}: ${emp}${personal ? " [личное]" : " [канал]"}: ${JSON.stringify(res).slice(0, 160)}`);
       }
@@ -302,9 +303,10 @@ Deno.serve(async (req?: Request) => {
     }
 
     // Сравниваем миллисекунды без округления. Проверяем журнал ещё раз перед отправкой.
-    const duration = (ms: number) => {
+    const duration = (ms: number, precise = false) => {
       const seconds = Math.floor(ms / 1000);
-      return `${Math.floor(seconds / 60)} мин ${seconds % 60} сек`;
+      const fraction = precise && ms % 1000 ? "," + String(ms % 1000).padStart(3, "0") : "";
+      return `${Math.floor(seconds / 60)} мин ${seconds % 60}${fraction} сек`;
     };
     const clock = (ms: number) => new Date(ms + TZ_OFFSET).toISOString().slice(11, 19);
     for (const [emp, list] of byEmp.entries()) {
@@ -315,7 +317,8 @@ Deno.serve(async (req?: Request) => {
         const limit = BREAK_MIN[start.slot as keyof typeof BREAK_MIN];
         const at = Date.parse(start.at);
         if (!limit || !Number.isFinite(at)) continue;
-        const end = at + limit * 60000;
+        const end = at + limit * 60000 + BREAK_GRACE_SEC * 1000;
+        const rule = `${limit} мин + допуск ${BREAK_GRACE_SEC} сек`;
         const occurrence = String(start.id);
         const kind = start.slot === "lunch" ? "lunch_over" : "break_over";
         const name = start.slot === "lunch" ? "Обед" : "Технологический перерыв №" + (start.slot === "tech2" ? "2" : "1");
@@ -330,8 +333,11 @@ Deno.serve(async (req?: Request) => {
           const dm = sent.has(personalKey) && sent.has(personalKey + ":claim");
           if ((!thread && !dm) || returned.type !== "break_end" || returned.slot !== start.slot) continue;
           const back = Date.parse(returned.at);
-          if (!(back >= at && back <= end)) continue;
-          const correction = `✅ Уточнение по перерыву — ${emp}. Возврат в ${clock(back)} МСК. Длительность ${duration(back-at)} при норме ${limit} мин. Отметка поступила с задержкой. Превышения нет.`;
+          if (!(back >= at && back <= nowMs)) continue;
+          const result = back <= end
+            ? "✅ Возврат вовремя. Превышения нет. Предупреждение ошибочно."
+            : `⚠️ Превышение подтверждено. Сверх допуска ${duration(back-end, true)}.`;
+          const correction = `${result} ${emp}. ${name}. Возврат в ${clock(back)} МСК. Длительность ${duration(back-at, true)} при норме ${rule}.`;
           if (thread) await notifyOnce("break_correction", emp, correction, false, thread, occurrence);
           if (dm) await notifyOnce("break_correction_dm", emp, correction, true, undefined, occurrence);
           continue;
@@ -347,7 +353,7 @@ Deno.serve(async (req?: Request) => {
             if (sent.has(personal ? personalKey : channelKey)) continue;
             if (!await stillOpen()) break;
             const now = Date.now();
-            const text = `${personal ? "⏳" : "⚠️"} ${name} — ${emp}\nНачало ${clock(at)} МСК · норматив ${limit} мин\nДлительность ${duration(now-at)} · превышение ${now-end < 1000 ? "менее секунды" : duration(now-end)}\nОтметка о возвращении пока не получена.`;
+            const text = `${personal ? "⏳" : "⚠️"} ${name} — ${emp}\nНачало ${clock(at)} МСК · норматив ${rule}\nДлительность ${duration(now-at)} · сверх допуска ${now-end < 1000 ? "менее секунды" : duration(now-end)}\nОтметка о возвращении пока не получена.`;
             await notifyOnce(personal ? `back_${start.slot}` : kind, emp, text, personal, undefined, occurrence);
           }
         } catch { errors.push("Не удалось перепроверить перерыв перед отправкой"); }
