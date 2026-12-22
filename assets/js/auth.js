@@ -27,13 +27,13 @@
   function setTok(slug, t) { try { localStorage.setItem(KEY(slug), t); } catch (e) {} }
   function clearTok(slug) { try { localStorage.removeItem(KEY(slug)); } catch (e) {} }
 
-  function rpc(name, body) {
+  function rpc(name, body, signal) {
     var c = CLOUD();
     if (!c) return Promise.reject(new Error("offline"));
     return fetch(c.url.replace(/\/$/, "") + "/rest/v1/rpc/" + name, {
       method: "POST",
       headers: { apikey: c.key, Authorization: "Bearer " + c.key, "Content-Type": "application/json" },
-      body: JSON.stringify(body || {}),
+      body: JSON.stringify(body || {}), signal: signal,
     }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); });
   }
 
@@ -45,7 +45,7 @@
     isAdmin: function () {
       var t = tok("admin");
       if (!t) return Promise.resolve(false);
-      return rpc("otp_check_session", { p_token: t }).then(function (res) {
+      return rpc("otp_check_session", { p_token: t }, window.OTP_SECTION === "start" ? AbortSignal.timeout(6000) : undefined).then(function (res) {
         return !!(res && res.ok && res.admin);
       }).catch(function () { return false; });
     },
@@ -58,7 +58,7 @@
     session: function (slug) {
       var t = tok(slug);
       if (!t) return Promise.resolve(null);
-      return rpc("otp_check_session", { p_token: t }).then(function (res) {
+      return rpc("otp_check_session", { p_token: t }, window.OTP_SECTION === "start" ? AbortSignal.timeout(6000) : undefined).then(function (res) {
         if (!res || !res.ok) { clearTok(slug); return null; }
         return res;
       }).catch(function () { return null; });
@@ -81,7 +81,7 @@
       }).catch(function () { return null; });
     },
     /* запрос через прокси (Edge Function api) с токеном сессии */
-    api: function (slug, path, method, body) {
+    api: function (slug, path, method, body, signal) {
       var c = CLOUD();
       if (!c) return Promise.reject(new Error("offline"));
       var eventSources = {};
@@ -100,7 +100,7 @@
           apikey: c.key,
           Authorization: "Bearer " + c.key,
         },
-        body: JSON.stringify({ token: tok(slug), path: path, method: method || "GET", body: body, event_sources: eventSources }),
+        signal: signal, body: JSON.stringify({ token: tok(slug), path: path, method: method || "GET", body: body, event_sources: eventSources }),
       }).then(async function (r) {
         if (r.ok) return r.json();
         var error = new Error("HTTP " + r.status);
@@ -313,13 +313,21 @@
     },
     /* v28: данные страниц отдаются сервером только после входа.
        Руководителю разрешена любая страница — берём админский токен. */
-    scheduleDelta: function (slug, revision) {
+    scheduleDelta: function (slug, revision, signal) {
       var t = slug === "__data" ? tok("admin") : tok(slug) || tok("admin");
-      return rpc("otp_schedule_delta", { p_token: t, p_slug: slug, p_revision: revision })
+      return rpc("otp_schedule_delta", { p_token: t, p_slug: slug, p_revision: revision }, signal)
         .catch(function (error) {
           if (error.message !== "HTTP 404") throw error;
-          return rpc("otp_profile_get", { p_token: t, p_slug: slug });
+          return rpc("otp_profile_get", { p_token: t, p_slug: slug }, signal);
         });
+    },
+    startProfile: function (slug) {
+      return rpc("otp_profile_get_start", { p_token: tok(slug) || tok("admin"), p_slug: slug },
+        AbortSignal.timeout(6000));
+    },
+    startIssue: function (slug, stage) {
+      return rpc("otp_start_issue", { p_token: tok(slug) || tok("admin"), p_stage: stage },
+        AbortSignal.timeout(3000));
     },
     profileGet: function (slug) {
       var t = tok(slug) || tok("admin");

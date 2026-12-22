@@ -61,7 +61,7 @@ async function pageFor(role, url, width, fixedTime) {
       const rpc = parsed.pathname.split("/").at(-1);
       const body = request.postDataJSON() || {};
       let response = { ok: true, list: [] };
-      if (rpc === "otp_profile_get") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
+      if (rpc === "otp_profile_get" || rpc === "otp_profile_get_start") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
       if (rpc === "otp_schedule_get") response = { ok: true, schedule: { status: "draft", version: 18, cell: {
         [a.id]: { 1: "О", 2: "Б", 3: "В", 4: "2" }, __assignments: { 1: { SV: [a.id] } },
       } } };

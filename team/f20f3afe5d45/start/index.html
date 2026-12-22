@@ -28,7 +28,21 @@
     </div>
   </header>
   <main class="wrap op-profile-content" id="workspace-content" tabindex="-1">
-    <div id="root"></div>
+    <div id="root">
+      <div role="status" style="padding:48px 0">
+        <p id="otp-start-info">Загружаем стартовую страницу…</p>
+        <button type="button" class="btn btn-primary" onclick="location.reload()">Повторить сейчас</button>
+      </div>
+    </div>
+    <script>
+      setTimeout(function () {
+        var info = document.getElementById("otp-start-info");
+        if (info && !window.OTP_START_BOOT && !document.querySelector(".auth-gate")) {
+          info.textContent = "Не удалось запустить страницу. Проверьте соединение и повторите загрузку.";
+          try { localStorage.setItem("otp_start_boot_error", String(Date.now())); } catch (_) {}
+        }
+      }, 10000);
+    </script>
   </main>
   <footer class="footer">
     <div class="wrap footer-inner">
@@ -48,15 +62,11 @@
     window.OTP_NAV = {"start": "../start/", "poll": "../poll/", "bonus": "../", "lvl": "../lvl/", "awards": "../awards/", "growth": "../growth/", "graph": "../graph/", "stats": "../stats/", "income": "../income/", "rules": "../rules/", "hours": "../hours/", "links": "../links/", "settings": "../settings/"};
     window.OTP_BOOT = {"slug": "f20f3afe5d45", "prefix": "../../../", "v": "b87c91e0f"};
   </script>
-  <script src="../../../assets/vendor/gsap.min.js?v=b87c91e0f"></script>
-  <script src="../../../assets/vendor/ScrollTrigger.min.js?v=b87c91e0f"></script>
-  <script src="../../../assets/vendor/lenis.min.js?v=b87c91e0f"></script>
-  <script src="../../../assets/vendor/chart.umd.min.js?v=b87c91e0f"></script>
   <script src="../../../assets/js/cloud-config.js?v=b87c91e0f"></script>
   <script src="../../../assets/js/common.js?v=b87c91e0f"></script>
-  <script src="../../../assets/js/auth.js?v=b87c91e0f&events=20261130&shifts=20261201&messages=20261217-guard&status=20261211"></script>
+  <script src="../../../assets/js/auth.js?v=b87c91e0f&events=20261130&shifts=20261201&messages=20261217-guard&start=20261222&status=20261211"></script>
   <script src="../../../assets/js/cloud.js?v=b87c91e0f"></script>
   <script src="../../../assets/js/themes.js?v=b87c91e0f"></script>
-  <script src="../../../assets/js/boot-profile.js?v=20261210-c10&calendar=20261216-north-visible&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261221-roles&actions=20261207b&notices=20261221-absence&status=20261211&delegate=20261211-center&outbox=20261211&poll=20261216-load"></script>
+  <script src="../../../assets/js/boot-profile.js?v=20261222-start&calendar=20261216-north-visible&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261221-roles&actions=20261207b&notices=20261221-absence&status=20261211&delegate=20261211-center&outbox=20261211&poll=20261216-load"></script>
 </body>
 </html>

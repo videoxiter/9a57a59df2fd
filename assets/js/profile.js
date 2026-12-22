@@ -2125,7 +2125,7 @@ function robotMenuHtml() {
     const queueRequest = path === "otp_time_events" && method === "POST"
       || path.startsWith("otp_time_events?select=id&id=in.(");
     if (n) stPendingInc();
-    return A.api(slug, path, method, body)
+    return A.api(slug, path, method, body, opts?.signal)
       .then((r) => {
         // успех: счётчик «в пути» снимаем ровно на то число, что приросло,
         // иначе «события в пути» висит навсегда (был баг: dec только в catch).
@@ -2212,10 +2212,10 @@ function robotMenuHtml() {
       })
       .catch(() => {});
   }
-  function stEvents(day, strict = false) {
+  function stEvents(day, strict = false, signal) {
     const mine = (l) => l.filter((e) => e.empSlug === ME_SLUG && e.day === day);
     stFlush();   // догоняем очередь (в т.ч. прошлых дней), не ждём её
-    return stApi(`otp_time_events?select=*&day=eq.${day}&empSlug=eq.${ME_SLUG}`)
+    return stApi(`otp_time_events?select=*&day=eq.${day}&empSlug=eq.${ME_SLUG}`, { signal })
       .then((rows) => {
         if (strict && !Array.isArray(rows)) throw new Error("Не подтверждено состояние смены");
         const list = Array.isArray(rows) ? rows : [];
@@ -2243,6 +2243,7 @@ function robotMenuHtml() {
       stNotifyEvent(ev);            // и сразу отправляем уведомление в канал
       return r;
     }).catch((e) => {
+      if (ev.type === "shift_start") window.OTP_START_ISSUE?.("send");
       if (e?.code === "linux_action_unavailable") {
         stLocalSave(stLocal().filter((x) => x.id !== ev.id));
         renderStOutbox();
@@ -2674,6 +2675,11 @@ function robotMenuHtml() {
           ? `<i class="ph-bold ph-check-circle"></i> Норма ${Math.floor(ST_NORM_MIN / 60)} ч ${String(ST_NORM_MIN % 60).padStart(2, "0")} мин на сегодня отработана.`
           : `<i class="ph-bold ph-info"></i> До нормы осталось ${stHms(ST_NORM_SEC - sec)}.`;
     let guarding = false;
+    let checkingStart = false;
+    const startMessage = document.createElement("p");
+    startMessage.setAttribute("role", "status");
+    startMessage.id = "st-start-check";
+    box.before(startMessage);
     function undoInfo() {
       const row = events.reduce((last, item) => !last || Date.parse(item.at) >= Date.parse(last.at) ? item : last, null);
       if (row?.type !== "shift_stop" || /^(auto|board)-/.test(row.id) || row.day !== today) return null;
@@ -2800,7 +2806,7 @@ function robotMenuHtml() {
       /* кнопки */
       const btn = (opts) => {
         const isPend = !!pending && opts.act === pending.act;
-        const dis = opts.disabled || !actionAllowed(opts.act, st) || (pending && !isPend);
+        const dis = checkingStart || opts.disabled || !actionAllowed(opts.act, st) || (pending && !isPend);
         const label = isPend ? `${pendingLabel(pending)} · ${pendLeft(pending)} с` : opts.label;
         const icon = isPend ? "ph-hourglass" : opts.icon;
         return `<button class="st-btn${opts.run ? " is-run" : ""}${opts.used && !isPend ? " is-used" : ""}${isPend ? " is-pending" : ""}" data-act="${opts.act}" ${dis ? "disabled" : ""}${isPend ? ' title="Повторный клик — применить сразу"' : ""}>
@@ -2871,8 +2877,49 @@ function robotMenuHtml() {
     const execute = async (act, extra) => {
       if (!actionAllowed(act, stCalc(events, Date.now(), winsNow()))) return;
       if (act === "start") {
-        await window.OTP_LIVE_SCHEDULE?.refresh(true);
-        if (!isWorkDay) { render(); return; }
+        if (checkingStart) return;
+        const requestedDay = today;
+        checkingStart = true;
+        startMessage.textContent = "Проверяем график и текущие отметки…";
+        render();
+        let stage = "schedule";
+        const dayChanged = () => requestedDay !== today || requestedDay !== window.OTP_SHIFT_REMINDERS.moscowDay(Date.now());
+        try {
+          if (!await window.OTP_LIVE_SCHEDULE?.refresh(true, true)) {
+            throw new Error("schedule");
+          }
+          if (dayChanged()) {
+            startMessage.textContent = "Наступил новый день. Обновите страницу.";
+            return;
+          }
+          if (!isWorkDay) {
+            startMessage.textContent = "График обновился. На сегодня нет доступной смены.";
+            return;
+          }
+          stage = "events";
+          const latest = await stEvents(requestedDay, true, AbortSignal.timeout(6000));
+          if (dayChanged()) {
+            startMessage.textContent = "Наступил новый день. Обновите страницу.";
+            return;
+          }
+          ++syncGeneration;
+          events = latest;
+          const state = stCalc(events, Date.now(), winsNow());
+          if (state.started || state.stopped) {
+            startMessage.textContent = "Начало смены уже отмечено. Повторная отметка не нужна.";
+            return;
+          }
+          startMessage.textContent = "";
+        } catch (_) {
+          window.OTP_START_ISSUE?.(stage);
+          startMessage.textContent = stage === "schedule"
+            ? "Не удалось проверить график. Смена не начата. Нажмите «Начало смены» ещё раз."
+            : "Не удалось проверить отметки. Начало смены не отправлено. Проверьте соединение и повторите.";
+          return;
+        } finally {
+          checkingStart = false;
+          render();
+        }
       }
       const st = stCalc(events, Date.now(), winsNow());
       const at = new Date().toISOString();
@@ -2967,7 +3014,7 @@ function robotMenuHtml() {
       const b = e.target.closest("[data-act]");
       if (!b || b.disabled) return;
       const act = b.dataset.act;
-      if (guarding) return;
+      if (guarding || checkingStart) return;
       if (act === "stop" || act === "undo-stop") {
         guardShift(act);
         return;
@@ -3011,6 +3058,7 @@ function robotMenuHtml() {
         extra = { reason: baseReason === "Иное" && note ? note : (note ? `${baseReason} — ${note}` : baseReason) };
         absenceOpen = false;
       }
+      startMessage.textContent = "";
       if (isConfirmable(act, st)) {
         pending = { act, dir: pendDir(act, st), until: Date.now() + ST_CONFIRM_MS, extra };
         render();
@@ -4904,7 +4952,7 @@ function robotMenuHtml() {
     setTimeout(refreshSectionIcons, 60);
     setTimeout(refreshSectionIcons, 600);
     if (emp.canManage) { initPendingHours(); syncReqs().then(() => initPendingHours()).catch(() => {}); }
-    if (SECTION === "start") initStart();
+    if (SECTION === "start") { initStart(); window.OTP_START_READY = true; }
     if (SECTION === "poll") initPollPage();
     if (SECTION === "hours") { initHoursJournal(); if (window.OTP_CLOUD && CLOUD) syncReqs().then(() => initHoursJournal()).catch(() => {}); }
     if (SECTION === "bonus") initTips();
