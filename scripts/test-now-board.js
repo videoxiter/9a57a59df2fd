@@ -27,7 +27,7 @@ const apiContext = {
   window: { OTP_AUTH: { token: (slug) => (slug === "admin" ? "session" : null), api: (slug) => Promise.resolve(slug) } },
   ST_CLOUD: () => ({ url: "https://example.invalid" }),
   emp: { id: "bolgov" },
-  String, Promise, Array, JSON,
+  String, Promise, Array, JSON, AbortSignal,
   // зависимости stApi, которых нет в изоляции (очередь отправки, localStorage)
   renderStOutbox: () => {},
   localStorage: { setItem: () => {} },
