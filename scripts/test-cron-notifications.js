@@ -282,10 +282,16 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
     const exact = fixture({slot,minutes:limit});
     await exact.run();
     assert.equal(exact.messages.length,0);
+    for (const delta of [11630,39999,40000,40001]) {
+      const boundary = fixture({slot});
+      boundary.events[0].at = new Date(now - limit*60000 - delta).toISOString();
+      await boundary.run();
+      assert.equal(boundary.messages.length, delta > 40000 ? 2 : 0, slot + " " + delta);
+    }
     const late = fixture({slot,minutes:limit + 52/60});
     await late.run();
-    assert.match(late.messages[0].text,/превышение 0 мин 52 сек/);
-    const end = {...late.events[0],id:"back",type:"break_end",at:new Date(now-53000).toISOString()};
+    assert.match(late.messages[0].text,/сверх допуска 0 мин 12 сек/);
+    const end = {...late.events[0],id:"back",type:"break_end",at:new Date(now-12000).toISOString()};
     late.events.push(end);
     late.notices.set(`2026-12-02:ev:back:break_end:${fio}`,{id:`2026-12-02:ev:back:break_end:${fio}`});
     await late.run(); await late.run();
@@ -297,7 +303,13 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
     await real.run();
     real.events.push({...end,at:new Date(now-1000).toISOString()});
     await real.run();
+    await real.run();
     assert.equal(real.messages.some(row => row.text.includes("Превышения нет")),false);
+    const finals = real.messages.filter(row => row.text.includes("Превышение подтверждено"));
+    assert.equal(finals.length,2);
+    assert.equal(finals[0].thread_id,1);
+    assert.equal(finals[1].login,"test-login");
+    assert.match(finals[0].text,/0 мин 19 сек/);
   }
   // 22.12.2026. Сохраняем реальные интервалы относительно тестовых часов.
   const alertAt = Date.parse("2026-12-22T11:01:02.694+03:00");
@@ -311,10 +323,29 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
   delayed.notices.set(`2026-12-02:ev:late-receipt:break_end:${fio}`,{id:`2026-12-02:ev:late-receipt:break_end:${fio}`});
   await delayed.run(); await delayed.run();
   assert.equal(delayed.messages.length, 4);
-  assert.match(delayed.messages[2].text,/14 мин 14 сек/);
+  assert.match(delayed.messages[2].text,/14 мин 14,209 сек/);
   assert.equal(delayed.messages[2].thread_id,1);
   assert.equal(delayed.messages[3].login,"test-login");
 
+  const actual = fixture();
+  actual.events[0].at = new Date(now - 960291).toISOString();
+  await actual.run();
+  actual.events.push({...actual.events[0],id:"later",type:"break_end",at:new Date(now-48661).toISOString(),
+    created:new Date(now+627405).toISOString()});
+  actual.notices.set(`2026-12-02:ev:later:break_end:${fio}`,{id:`2026-12-02:ev:later:break_end:${fio}`});
+  await Promise.all([actual.run(),actual.run()]);
+  await actual.run();
+  assert.equal(actual.messages.length,4);
+  assert.match(actual.messages[2].text,/15 мин 11,630 сек/);
+  assert.match(actual.messages[3].text,/Превышения нет/);
+  const lostFinal = fixture({minutes:16,fail: body => body.text.includes("Превышения нет")});
+  await lostFinal.run();
+  lostFinal.events.push({...lostFinal.events[0],id:"back",type:"break_end",at:new Date(now-60000).toISOString()});
+  lostFinal.notices.set(`2026-12-02:ev:back:break_end:${fio}`,{id:`2026-12-02:ev:back:break_end:${fio}`});
+  await lostFinal.run();
+  await lostFinal.run();
+  assert.equal(lostFinal.messages.filter(m => m.text.includes("Превышения нет")).length,2,
+    "Ровно 15 минут, потеря ответа после приёма обоих итогов не вызывает повтор");
   const simultaneous = fixture();
   await Promise.all([simultaneous.run(),simultaneous.run()]);
   assert.equal(simultaneous.messages.length,2);
