@@ -2085,9 +2085,9 @@ function robotMenuHtml() {
     }
     return "Не удалось отправить отметки. Нажмите «Повторить». Если сообщение появится снова, сообщите руководителю.";
   };
-  const stSessionSlug = (auth) => auth.token(String(emp.id)) ? String(emp.id)
-    : (emp.slug && auth.token(String(emp.slug)) ? String(emp.slug)
-      : (auth.token("admin") ? "admin" : String(emp.id)));
+  // Сначала тот же ключ, по которому сервер только что выдал профиль.
+  const stSessionSlug = auth => emp.slug && auth.token(String(emp.slug)) ? String(emp.slug)
+    : (auth.token("admin") ? "admin" : String(emp.id));
   const renderStOutbox = () => {
     const el = document.getElementById("st-outbox");
     if (!el) return;
@@ -4896,36 +4896,6 @@ function robotMenuHtml() {
       btn.addEventListener("click", () => { selected = i; renderMonth(i); });
     });
   }
-  /* вход по паролю, если он задан сотруднику (иначе страница открывается как раньше).
-     Пробуем обе формы идентификатора: внутренний id и код страницы (hash) —
-     записи в otp_staff могли заводиться и так, и так. */
-  function authGate(next) {
-    const A = window.OTP_AUTH;
-    if (!A) return next();
-    const ids = [String(emp.id)];
-    if (emp.slug && emp.slug !== emp.id) ids.push(String(emp.slug));
-    const tryIds = (i) => {
-      if (i >= ids.length) return Promise.resolve(false);
-      return A.session(ids[i]).then((s) => (s ? true : tryIds(i + 1)));
-    };
-    tryIds(0).then((ok) => {
-      if (ok) return next();
-      /* Руководитель (администратор) уже авторизован — страницы сотрудников открываются сразу */
-      const tryAdmin = A.isAdmin ? A.isAdmin() : Promise.resolve(false);
-      tryAdmin.then((adm) => {
-        if (adm) return next();
-        A.staffList().then((list) => {
-          /* staffList отдаётся только с админ-токеном. У сотрудника его нет —
-             значит строки нет не потому, что «пароль не выдан», а потому что
-             список недоступен. В этом случае просто предлагаем вход. */
-          const hasList = Array.isArray(list) && list.length > 0;
-          const row = (list || []).find((x) => ids.includes(String(x.slug)));
-          if (hasList && (!row || !row.has_pass)) return showNoAccess();
-          showGate(next);
-        }).catch(() => next());
-      }).catch(() => next());
-    }).catch(() => next());
-  }
   function applyAvatar() {
     const A = window.OTP_AUTH;
     if (!A) return;
@@ -4936,70 +4906,9 @@ function robotMenuHtml() {
       if (el) el.innerHTML = `<img src="${escHtml(row.avatar)}" alt="">`;
     }).catch(() => {});
   }
-  function showNoAccess() {
-    const ov = document.createElement("div");
-    ov.className = "auth-gate";
-    ov.innerHTML = `<div class="auth-box">
-      <h3><i class="ph-bold ph-lock-key"></i> Доступ закрыт</h3>
-      <p>${escHtml(emp.fullName)}</p>
-      <p class="auth-hint">Пароль ещё не выдан. Обратитесь к руководителю отдела.</p></div>`;
-    document.body.appendChild(ov);
-  }
-  function showGate(next) {
-    const ov = document.createElement("div");
-    ov.className = "auth-gate";
-    ov.innerHTML = `<div class="auth-box">
-      <h3><i class="ph-bold ph-lock-key"></i> Вход</h3>
-      <p>${escHtml(emp.fullName)}</p>
-      <div class="auth-pass">
-        <input id="ag-pass" type="password" placeholder="пароль" autocomplete="current-password">
-        <button class="auth-eye" id="ag-eye" type="button" title="Показать пароль" aria-label="Показать пароль"><i class="ph-bold ph-eye"></i></button>
-      </div>
-      <button class="btn btn-primary" id="ag-go" type="button">Войти</button>
-      <span class="auth-err" id="ag-err"></span></div>`;
-    document.body.appendChild(ov);
-    /* «глазик»: показать/скрыть введённый пароль — чтобы не вводить вслепую */
-    const eye = ov.querySelector("#ag-eye");
-    if (eye) eye.addEventListener("click", () => {
-      const inp = document.getElementById("ag-pass");
-      if (!inp) return;
-      const show = inp.type === "password";
-      inp.type = show ? "text" : "password";
-      eye.innerHTML = `<i class="ph-bold ${show ? "ph-eye-slash" : "ph-eye"}"></i>`;
-      eye.title = show ? "Скрыть пароль" : "Показать пароль";
-      inp.focus();
-    });
-    const go = () => {
-      const pass = (document.getElementById("ag-pass") || {}).value || "";
-      let blockMsg = "";
-      const err = (msg) => { const e = document.getElementById("ag-err"); if (e) e.textContent = msg || blockMsg || "Неверный пароль или для профиля ещё не задан пароль"; };
-      const ids = [String(emp.id)];
-      if (emp.slug && emp.slug !== emp.id) ids.push(String(emp.slug));
-      const attempt = (i) => {
-        if (i >= ids.length) { err(); return; }
-        window.OTP_AUTH.login(ids[i], pass).then((res) => {
-          if (res && res.ok) { ov.remove(); next(); return; }
-          /* держим последний ответ, чтобы показать точную причину, а не «неверный пароль» на всё */
-          if (res && res.error === "bad_password") blockMsg = "Неверный пароль (код bad_password)";
-          else if (res && res.error) blockMsg = "Ошибка входа: " + res.error;
-          if (res && res.error === "too_many_attempts") blockMsg = "Слишком много попыток. Подождите 15 минут — или попросите руководителя сбросить блокировку.";
-          attempt(i + 1);
-        }).catch((e) => {
-          const m = String((e && e.message) || "");
-          blockMsg = /^HTTP/.test(m)
-            ? "Ошибка сервера входа (" + m + ") — сообщите руководителю"
-            : "Нет связи с сервером входа (проверьте интернет/VPN)";
-          try { console.warn("login error:", e); } catch (x) {}
-          attempt(i + 1);
-        });
-      };
-      attempt(0);
-    };
-    ov.querySelector("#ag-go").addEventListener("click", go);
-    ov.querySelector("#ag-pass").addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); });
-  }
-
-  authGate(() => {
+  // boot-profile.js загружает этот модуль только после подтверждения доступа
+  // сервером и получения личного профиля. Проверки отдельных прав остаются в API.
+  function initPersonalPage() {
     initMonthTabs();
     setTimeout(refreshSectionIcons, 60);
     setTimeout(refreshSectionIcons, 600);
@@ -5010,5 +4919,6 @@ function robotMenuHtml() {
     if (SECTION === "bonus") initTips();
     setTimeout(() => { fitStarSum(); if (SECTION === "bonus") initTips(); }, 150);
     otp.reveal(document);
-  });
+  }
+  initPersonalPage();
 })();

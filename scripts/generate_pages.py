@@ -128,10 +128,10 @@ __SECNAV__
   <script src="__PREFIX__assets/vendor/chart.umd.min.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/cloud-config.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/common.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/auth.js?v=__V__&events=20261130&shifts=20261201&messages=20261217-guard__STATUS_QUERY__"></script>
+  <script src="__PREFIX__assets/js/auth.js?v=__V__&login=20261222&events=20261130&shifts=20261201&messages=20261217-guard__STATUS_QUERY__"></script>
   <script src="__PREFIX__assets/js/cloud.js?v=__V__"></script>
   <script src="__PREFIX__assets/js/themes.js?v=__V__"></script>
-  <script src="__PREFIX__assets/js/boot-profile.js?v=20261210-c10&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261221-roles&actions=20261207b&notices=20261221-absence__STATUS_QUERY____DELEGATE_QUERY____OUTBOX_QUERY__"></script>
+  <script src="__PREFIX__assets/js/boot-profile.js?v=20261222-login&calendar=__CALENDAR_V__&events=20261130&live=20261130&monthly=1&shifts=20261201&bonus=20261201&reminders=20261203&exchange=20261221-roles&actions=20261207b&notices=20261221-absence__STATUS_QUERY____DELEGATE_QUERY____OUTBOX_QUERY__"></script>
 </body>
 </html>
 """
@@ -156,7 +156,6 @@ START_PLACEHOLDER = """<div id="root">
 def start_markup(html):
     """Только стартовая. Не ждать библиотеки диаграмм и анимации до входа."""
     html = html.replace('<div id="root"></div>', START_PLACEHOLDER)
-    html = html.replace('boot-profile.js?v=20261210-c10', 'boot-profile.js?v=20261222-queue')
     html = html.replace('&messages=20261217-guard', '&messages=20261217-guard&start=20261222')
     return ''.join(line for line in html.splitlines(keepends=True)
                    if not ('<script src=' in line and 'assets/vendor/' in line))

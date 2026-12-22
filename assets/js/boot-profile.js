@@ -9,34 +9,73 @@
   var PREFIX = B.prefix || "";
   var V = B.v || "";
 
+  // Записываем только этап и причину. Не сохраняем введённые данные или ответы RPC.
+  function diagnostic(stage, reason) {
+    try {
+      localStorage.setItem("otp_auth_issue", JSON.stringify({stage, reason, at: Date.now()}));
+    } catch (_) {}
+  }
+
   function showGate(message) {
     if (document.querySelector(".auth-gate")) return;
-    var ov = document.createElement("div");
+    const ov = document.createElement("div");
     ov.className = "auth-gate";
     ov.innerHTML = '<div class="auth-box"><h3>Вход</h3>'
-      + '<p>' + (message || "Это ваша личная страница. Введите пароль — данные загрузятся после входа.") + '</p>'
-      + '<input id="bp-pass" type="password" placeholder="пароль" autocomplete="current-password">'
+      + '<p id="bp-info"></p>'
+      + '<div class="auth-pass"><input id="bp-pass" type="password" placeholder="Пароль" aria-label="Пароль" autocomplete="current-password">'
+      + '<button class="auth-eye" id="bp-eye" type="button" aria-label="Показать пароль"><i class="ph-bold ph-eye"></i></button></div>'
+      + '<label style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" style="width:auto;margin:0" id="bp-admin">Войти как руководитель</label>'
       + '<button class="btn btn-primary" id="bp-go" type="button">Войти</button>'
-      + '<span class="auth-err" id="bp-err"></span>'
-      + '<p class="staff-hint" style="margin-top:10px">Руководитель может войти паролем администратора.</p></div>';
+      + '<span role="alert" class="auth-err" id="bp-err"></span></div>';
     document.body.appendChild(ov);
-    var err = function (t) { var e = document.getElementById("bp-err"); if (e) e.textContent = t; };
-    var go = function () {
-      var pass = (document.getElementById("bp-pass") || {}).value || "";
-      A.login(B.slug, pass).then(function (res) {
-        if (res && res.ok) { location.reload(); return false; }
-        /* пароль руководителя: с ним страницы сотрудников открываются без их пароля */
-        return A.login("admin", pass).then(function (r2) {
-          if (r2 && r2.ok) { location.reload(); return true; }
-          err(res && res.error === "bad_password" ? "Неверный пароль" : "Не удалось войти");
-          return false;
-        });
-      }).catch(function () { err("Нет связи с сервером входа"); });
+    ov.querySelector("#bp-info").textContent = message || "Введите пароль для доступа к личной странице.";
+    const err = ov.querySelector("#bp-err");
+    const submit = ov.querySelector("#bp-go");
+    const inp = ov.querySelector("#bp-pass");
+    const admin = ov.querySelector("#bp-admin");
+    const eye = ov.querySelector("#bp-eye");
+    eye.addEventListener("click", () => {
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      eye.setAttribute("aria-label", show ? "Скрыть пароль" : "Показать пароль");
+      eye.firstElementChild.className = show ? "ph-bold ph-eye-slash" : "ph-bold ph-eye";
+    });
+    const go = async () => {
+      if (submit.disabled) return;
+      if (!inp.value) { err.textContent = "Введите пароль."; return; }
+      const account = admin.checked ? "admin" : B.slug;
+      submit.disabled = inp.disabled = admin.disabled = true;
+      submit.textContent = "Выполняется вход…";
+      err.textContent = "";
+      try {
+        const res = await A.login(account, inp.value);
+        if (res?.ok && res.token && A.token(account) === res.token) {
+          location.reload();
+          return;
+        }
+        if (res?.error === "bad_password") err.textContent = "Неверный пароль. Проверьте раскладку и режим входа.";
+        else if (res?.error === "too_many_attempts") err.textContent = "Слишком много попыток. Попробуйте позже.";
+        else if (res?.ok && res.token) err.textContent = "Браузер не сохранил вход. Разрешите хранение данных сайта.";
+        else err.textContent = "Вход не подтверждён сервером. Повторите попытку позже.";
+        diagnostic("login", res?.ok ? "storage" : "denied");
+      } catch (error) {
+        const reason = error.name === "TimeoutError" ? "timeout" : error.name === "SyntaxError" ? "response"
+          : /^HTTP /.test(error.message) ? "server" : "network";
+        diagnostic("login", reason);
+        err.textContent = {
+          timeout: "Сервер не ответил вовремя. Повторите вход позже.",
+          response: "Не удалось прочитать ответ сервера. Обновите страницу.",
+          server: "Ошибка сервера входа. Повторите попытку позже.",
+          network: "Связь прервалась. Проверьте подключение и обновите страницу."
+        }[reason];
+      }
+      submit.disabled = inp.disabled = admin.disabled = false;
+      submit.textContent = "Войти";
+      inp.focus();
     };
-    ov.querySelector("#bp-go").addEventListener("click", go);
-    ov.querySelector("#bp-pass").addEventListener("keydown", function (ev) { if (ev.key === "Enter") go(); });
-    var inp = document.getElementById("bp-pass");
-    if (inp) inp.focus();
+    submit.addEventListener("click", go);
+    inp.addEventListener("keydown", ev => { if (ev.key === "Enter" && !ev.repeat) go(); });
+    inp.focus();
   }
 
   function fail(text, allowRetry) {
@@ -77,7 +116,7 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261216-north-visible";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261221-roles";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261222-login";
       profile.onload = function () {
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261221-roles";
@@ -131,13 +170,14 @@
       try {
         data = await A.startProfile(slug);
         if (!data?.ok) {
-          if (data?.error === "auth") { root.replaceChildren(); showGate(); return; }
+          if (data?.error === "auth") { root.replaceChildren(); showGate("Срок входа истёк. Войдите снова."); return; }
           if (data?.error === "forbidden") { fail("Нет доступа к этой странице.", false); return; }
           throw new Error("profile");
         }
         if (!data.payload?.employee || !data.payload.schedule?.months) throw new Error("profile");
         break;
-      } catch (_) {
+      } catch (error) {
+        diagnostic("profile", error.name === "TimeoutError" ? "timeout" : error.name === "SyntaxError" ? "response" : "network");
         issue("profile");
         if (attempt === 3) { fail("Не удалось получить профиль. Проверьте соединение и повторите загрузку.", true); return; }
         await new Promise(resolve => setTimeout(resolve, 400 * attempt));
@@ -156,7 +196,7 @@
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261222-queue");
+      await script("profile", "20261222-login");
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {
         if (window.OTP_START_READY || document.querySelector(".auth-gate")) return;
@@ -174,23 +214,14 @@
 
   function boot() {
     if (!A || !A.token || !window.OTP_CLOUD_CFG) { fail("Не удалось загрузить модуль входа.", true); return; }
-    var own = A.token(B.slug);
-    if (document.body.dataset.section === "start" && (own || A.token("admin"))) { loadFor(B.slug); return; }
-    if (own) { loadFor(B.slug); return; }
-    // руководитель: админ-сессия даёт доступ к страницам сотрудников без их пароля
-    if (A.token("admin") && A.isAdmin) {
-      A.isAdmin().then(function (adm) {
-        if (adm) { loadFor(B.slug); } else { showGate(); }
-      }).catch(function () { showGate(); });
-      return;
-    }
-    showGate();
+    if (A.token(B.slug) || A.token("admin")) loadFor(B.slug);
+    else showGate();
   }
 
   function loadFor(slug) {
     if (document.body.dataset.section === "start") return startPage(slug).catch(() => fail("Не удалось загрузить стартовую страницу.", true));
     A.profileGet(slug).then(function (res) {
-      if (res && res.ok && res.payload) {
+      if (res && res.ok && res.payload?.employee) {
         window.OTP_EMP = res.payload;
         if (A.token(B.slug) && !document.getElementById("otp-message-script")) {
           var messages = document.createElement("script");
@@ -205,10 +236,11 @@
         document.body.appendChild(live);
         return;
       }
-      if (res && res.error === "auth") { showGate(); return; }
+      if (res && res.error === "auth") { showGate("Срок входа истёк. Войдите снова."); return; }
       if (res && res.error === "forbidden") { fail("Нет доступа к этой странице.", false); return; }
       if (res && res.error === "empty") { fail("Данные страницы ещё не загружены. Обратитесь к руководителю.", true); return; }
-      fail("Не удалось загрузить данные страницы.", true);
+      diagnostic("profile", res?.error === "net" ? "network" : "response");
+      fail("Не удалось получить профиль. Проверьте соединение и повторите загрузку.", true);
     }).catch(function () {
       fail("Нет связи с сервером. Проверьте интернет и повторите.", true);
     });
