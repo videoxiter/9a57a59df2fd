@@ -306,6 +306,10 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   testLineCell.listeners.click();
   await click("sch-save");
   for (const day of [7,8,9,10,11]) assert.equal(saved().__assignments[day].OLD.includes("profile-agarov"), !hadOld);
+  for (const day of [7,8,9,10,11]) {
+    const others = ids => Array.from(ids).filter(id => id !== "profile-agarov");
+    assert.deepEqual(others(saved().__assignments[day].OLD), others(plan.__assignments[day].OLD));
+  }
   await click("sch-undo");
   await click("sch-save");
   assert.equal(JSON.stringify(saved()), JSON.stringify(plan));
@@ -564,6 +568,40 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     loaded = manual.saved();
     assert.equal(JSON.stringify(loaded.__workplaces), originalPlaces);
   };
+  // Ручные назначения не ограничены нормами автоматического распределения.
+  const codes = Array.from(calendar.roles, role => role.line);
+  assert.equal(codes.length, 10);
+  const owners = ["profile-pestovsky","profile-yuryev","profile-vtorygin"];
+  const multi = await setup({targetMonth:"2026-12"});
+  let multiDraft = {
+    __role_version:1, __manual_roles:{28:codes},
+    __assignments:{28:Object.fromEntries(codes.map(code => [code, owners.slice(0,2)]))},
+  };
+  multi.auth.scheduleGet = async () => ({ok:true,schedule:{cell:JSON.parse(JSON.stringify(multiDraft))}});
+  await multi.click("sch-load");
+  const togglePerson = (line, slug) => {
+    multi.select("#sch-line-tools").listeners.click({target:{closest:()=>({dataset:{line}})}});
+    Object.assign(multi.testLineCell.dataset,{slug,day:"28"});
+    multi.testLineCell.listeners.click();
+  };
+  for (const code of codes) togglePerson(code,owners[2]);
+  await multi.click("sch-save");
+  multiDraft = multi.saved();
+  for (const code of codes) assert.deepEqual(Array.from(multiDraft.__assignments[28][code]),owners,code);
+  await multi.click("sch-load");
+  togglePerson("SV",owners[1]);
+  await multi.click("sch-save");
+  for (const code of codes) assert.deepEqual(Array.from(multi.saved().__assignments[28][code]),
+    code === "SV" ? [owners[0],owners[2]] : owners,code);
+  togglePerson("",owners[2]);
+  await multi.click("sch-save");
+  for (const code of codes) assert.deepEqual(Array.from(multi.saved().__assignments[28][code]),
+    code === "SV" ? [owners[0]] : owners.slice(0,2),code);
+  const extraOwners = ["agarov","frolov","bolgov","zavyalov","yakovlev","melnikov","eliseev","khasanov","pospelova","another"];
+  for (const id of extraOwners) togglePerson("ALL","profile-"+id);
+  await multi.click("sch-save");
+  assert.deepEqual(Array.from(multi.saved().__assignments[28].ALL),
+    [...owners.slice(0,2), ...extraOwners.map(id=>"profile-"+id)]);
   const dec = await setup({targetMonth:"2026-12"});
   let draft = {__role_version:1, __assignments:{28:{"ЦО-С":["profile-pestovsky"],OLD:["profile-yuryev"]}}};
   dec.auth.scheduleGet = async () => ({ok:true,schedule:{cell:JSON.parse(JSON.stringify(draft))}});

@@ -1877,9 +1877,8 @@
       <h4>Роли сотрудников</h4>
       <div class="sch-toolbar" id="sch-line-tools"></div>
       <p class="staff-hint">Выберите роль и нажмите на ячейку сотрудника. Поле «Заполнение» действует и здесь.
-        Повторное нажатие снимает выбранную роль. Ручной выбор сохраняется и при отклонении от правил.</p>
-      <label id="sch-add-label"><input type="checkbox" id="sch-add-role"> Добавлять без замены ответственного</label>
-      <span class="staff-hint">ЦО-С всегда добавляется без замены других сотрудников.</span>
+        Роль можно назначить нескольким сотрудникам. Повторное нажатие снимает её только у выбранного сотрудника.
+        Если роль уже есть в части периода, заполняются только пропущенные дни.</p>
       <p class="staff-hint" id="sch-role-feedback" role="status"></p>
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
@@ -2238,7 +2237,6 @@
       const e = bySlug.get(slug);
       if (!e && !(roleMode() && slug === roleAi && lineName === "SV")) return;
       const removing = line && dates.every((day) => assignments(day)[lineName].includes(slug));
-      const replace = roleMode() && lineName !== "ЦО-С" && line?.max === 1 && !box.querySelector("#sch-add-role").checked;
       pushUndo();
       if (roleMode()) cell.__role_version = 1;
       cell.__assignments = cell.__assignments || {};
@@ -2251,10 +2249,10 @@
         }
         if (!line) {
           for (const key of Object.keys(next)) next[key] = next[key].filter((id) => id !== slug);
-        } else {
-          next[lineName] = next[lineName].filter((id) => id !== slug);
-          if (!removing && replace) next[lineName] = [slug];
-          else if (!removing) next[lineName].push(slug);
+        } else if (removing) {
+          next[lineName] = next[lineName].filter(id => id !== slug);
+        } else if (!next[lineName].includes(slug)) {
+          next[lineName].push(slug);
         }
         cell.__assignments[day] = next;
       }
@@ -2268,7 +2266,6 @@
     function renderLineCalendar(head) {
       const days = schMonthDays(month);
       const tools = box.querySelector("#sch-line-tools");
-      box.querySelector("#sch-add-label").hidden = !roleMode();
       box.querySelector("#sch-role-feedback").textContent = "";
       const catalog = lineCatalog();
       if (selectedLine !== "" && !catalog.some((item) => item.line === selectedLine)) selectedLine = catalog[0].line;

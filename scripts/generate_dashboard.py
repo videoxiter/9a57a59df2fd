@@ -200,7 +200,7 @@ def build_pages():
         if path == "schedule":
             body.append(f'  <script src="{prefix}assets/js/calendar.js?v=20261222-north"></script>')
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
-        boot_version = "20261222-manual" if path == "schedule" else "20261221-absence"
+        boot_version = "20261222-all-roles" if path == "schedule" else "20261221-absence"
         body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={boot_version}&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261221-roles"></script>')
         body.append("</body>\n</html>\n")
 
