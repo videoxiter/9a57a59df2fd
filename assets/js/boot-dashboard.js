@@ -11,7 +11,7 @@
     if (!names.length) { if (done) done(); return; }
     var name = names.shift();
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/" + name + "?v=" + (["shift-details.js", "hr.js", "shift-requests.js"].includes(name) ? "20261221-roles" : name === "main.js" ? "20261221-roles" : name === "status-delegate.js" ? "20261221-absence" : name === "monthly-results.js" ? "20261210-roles" : name === "publication.js" ? "20261210-msk" : ["live-schedule.js", "publication.js"].includes(name) ? "20261130-publication" : V);
+    s.src = PREFIX + "assets/js/" + name + "?v=" + (["shift-details.js", "hr.js", "shift-requests.js"].includes(name) ? "20261221-roles" : name === "main.js" ? "20261222-north" : name === "status-delegate.js" ? "20261221-absence" : name === "monthly-results.js" ? "20261210-roles" : name === "publication.js" ? "20261210-msk" : ["live-schedule.js", "publication.js"].includes(name) ? "20261130-publication" : V);
     s.onload = function () { loadScripts(names, done); };
     s.onerror = function () { showError("Не удалось загрузить модуль " + name); };
     document.body.appendChild(s);

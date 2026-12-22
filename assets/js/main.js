@@ -1763,6 +1763,7 @@
     return {};
   }
   function schNeedFor(line, month, day, base, weekOverride) {
+    if (line === "ЦО-С") return month >= "2027-01" ? 3 : 1;
     const r = schRuleOf(line, month, day, weekOverride);
     return (r && r.need != null) ? Number(r.need) : Number(base);
   }
@@ -1915,7 +1916,9 @@
     roleGrid.addEventListener("pointerleave", () => { roleHover = null; highlightRoleCell(null); });
     let selectedLine = null;
     const roleMode = () => month >= "2026-12";
-    const lineCatalog = () => roleMode() ? window.OTP_CALENDAR.roles : SCH_LINES;
+    const northAutomatic = () => month >= "2027-01";
+    const lineCatalog = () => !roleMode() ? SCH_LINES : northAutomatic() ? window.OTP_CALENDAR.roles
+      : window.OTP_CALENDAR.roles.map(r => r.line === "ЦО-С" ? {...r, need:1, min:1, max:1, title:"ЦО Северодвинска"} : r);
     const thirdLineName = () => roleMode() ? "С10" : "L1.2 (3-я смена)";
     let linesWeek = "day";      // «этот день» | «все недели» | 1..6
     let report = [];
@@ -2215,11 +2218,9 @@
         return bySlug.has(slug) || (slug === roleAi && line.line === "SV");
       })]));
       if (roleMode()) {
-        if (month >= "2027-01" && !manualRole(day, "ЦО-С")) {
-          const selected = lines["ЦО-С"].find(id => inNorthOffice(id, day)
-            && !roleCalendar.roleConflict(bySlug.get(id), "ЦО-С"));
-          lines["ЦО-С"] = selected ? [selected] : roleCalendar.fixedRoleOwner(
-            emps.filter(e => inNorthOffice(e.slug, day)), "ЦО-С");
+        if (northAutomatic()) {
+          lines["ЦО-С"] = lineDay(day) ? roleCalendar.northOwners(currentPlaces?.[day]?.north,
+            emps.filter(e => !lines["ЦО-А"].includes(e.slug)), e => get(e.slug, day)) : [];
         }
         if (!manualRole(day, "RUK")) lines.RUK = lineDay(day) ? roleCalendar.fixedRoleOwner(
           emps.filter(e => SCH_WORK_CODES.has(get(e.slug, day))), "RUK") : [];
@@ -2232,6 +2233,10 @@
     };
     const editLine = (slug, dates, lineName) => {
       if (!dates.length) return;
+      if (northAutomatic() && lineName === "ЦО-С") {
+        box.querySelector("#sch-role-feedback").textContent = "ЦО-С назначается всему составу ЦО. Измените состав в таблице «Северодвинск по рабочим неделям».";
+        return;
+      }
       const line = lineCatalog().find((item) => item.line === lineName);
       const e = bySlug.get(slug);
       if (!e && !(roleMode() && slug === roleAi && lineName === "SV")) return;
@@ -2359,7 +2364,9 @@
               add(role.line, [slug], roleCalendar.roleConflict(bySlug.get(slug), role.line, lines) || `${fio(slug)} на ${role.line}: проверьте смену`);
             }
             const need = schNeedFor(role.line, month, day.d, role.need);
-            if (valid.length < need) add(role.line, [], `${role.line} — ${valid.length} из ${need}`);
+            if (role.line === "ЦО-С" && northAutomatic() && valid.length < 2)
+              add(role.line, [], "ЦО-С — ниже минимума 2, в офисе " + valid.length);
+            else if (valid.length < need && !(role.line === "ЦО-С" && northAutomatic())) add(role.line, [], `${role.line} — ${valid.length} из ${need}`);
             if (role.max && members.length > role.max) add(role.line, members, `${role.line} — больше ${role.max} сотрудников`);
           }
           continue;
@@ -2421,25 +2428,27 @@
           ...emps,
           ...(line.line === "SV" ? [{ slug: roleAi }] : []),
         ] : line.manual ? emps : line.who ? emps.filter((e) => schInLine(line.who, e) || on.includes(e)) : emps.filter(schCanThird);
-        const need = allMode
+        const autoNorth = northAutomatic() && line.line === "ЦО-С";
+        const need = autoNorth ? 3 : allMode
           ? (allObj.need != null ? Number(allObj.need) : Number(line.need))
           : schNeedFor(line.line, month, day, line.need, linesWeek);
-        const ok = on.length >= need && (!line.max || on.length <= line.max);
+        const ok = on.length >= (autoNorth ? 2 : need) && (!line.max || on.length <= line.max);
         const chips = pool.map((e) => {
           const active = ids.includes(e.slug);
+          if (autoNorth && !active) return "";
           const assigned = active;
           return `<button type="button" class="sch-who${active ? " is-on" : ""}${assigned ? " is-assigned" : ""}"
-                    data-line="${escNow(line.line)}" data-slug="${escNow(e.slug)}"
+                    ${autoNorth ? "disabled" : ""} data-line="${escNow(line.line)}" data-slug="${escNow(e.slug)}"
                     title="${escNow(fio(e.slug))}${assigned ? " · назначен на роль" : ""}">${assigned ? '<span aria-hidden="true">✓ </span>' : ""}${escNow(fio(e.slug))}</button>`;
         }).join("");
         return `<div class="staff-dev-row sch-line-row">
           <b>${escNow(line.line)}</b>
-          <span class="${ok ? "sch-ok" : "sch-bad"}">${on.length} из ${need}</span>
-          <label class="sch-need-wrap" title="Сколько человек нужно на роли в этот день">
+          <span class="${ok ? "sch-ok" : "sch-bad"}">${on.length} из ${need}${autoNorth ? (on.length === 2 ? " · минимум" : on.length < 2 ? " · ниже минимума" : "") : ""}</span>
+          ${autoNorth ? '<span class="staff-hint">По составу ЦО · минимум 2</span>' : `<label class="sch-need-wrap" title="Сколько человек нужно на роли в этот день">
             <input class="sch-need" type="number" min="0" max="${line.max || 9}" step="1"
                    data-line="${escNow(line.line)}" data-scope="${linesWeek === "all" ? "all" : linesWeek === "day" ? dayKey : "week:" + linesWeek}"
                    value="${need}" aria-label="Норма ${escNow(line.line)}">
-          </label>
+          </label>`}
           <span class="sch-who-list">${chips || '<span class="staff-hint">нет списка</span>'}</span>
         </div>`;
       }).join("");
@@ -2523,7 +2532,7 @@
         for (const line of SCH_LINES) {
           const have = dayLines[line.line].length;
           const need = needFor(line);
-          if (have < need) bad.push(`${day.d}-е: ${line.line} — ${have} из ${need}`);
+          if (have < (northAutomatic() && line.line === "ЦО-С" ? 2 : need)) bad.push(`${day.d}-е: ${line.line} — ${have} из ${need}`);
         }
       }
       report = bad;
@@ -3229,6 +3238,12 @@
     });
     const packLines = (payload) => {
       const preservePlaces = cell.__workplaces && loadedWorkplaceSnapshot === workplaceSnapshot();
+      if (northAutomatic()) {
+        currentPlaces = effectiveWorkplaces()?.places;
+        for (const [day, roles] of Object.entries(cell.__manual_roles || {})) {
+          cell.__manual_roles[day] = roles.filter(code => code !== "ЦО-С");
+        }
+      }
       materializeAssignments();
       const packed = Object.assign({}, payload, { __lines: SCH_LINE_NEED });
       if (preservePlaces) loadedWorkplaceSnapshot = workplaceSnapshot();

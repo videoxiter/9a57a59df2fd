@@ -14,6 +14,19 @@ from schedule_lines import add_role_names, published_lines, weekly_lines, line_c
 
 
 class ScheduleLinesTest(unittest.TestCase):
+    def test_north_office_minimum_and_combined_roles(self):
+        people = [{"id":str(i),"fullName":f"Сотрудник {i}"} for i in range(4)]
+        ids = [e["id"] for e in people]
+        for count in range(5):
+            cell = {key:{"11":"2"} for key in ids}
+            cell.update(__role_version=1, __assignments={"11":{"ЦО-С":ids[:count],"SV":["0"]}})
+            issues = line_coverage_issues("2027-01",cell,people)
+            self.assertEqual(any(i["line"]=="ЦО-С" for i in issues),count not in (2,3))
+            if count:
+                lines = published_lines("2027-01",cell,people)
+                self.assertEqual(len(lines["ЦО-С"]["weeks"][0]),count)
+                self.assertEqual(lines["SV"]["weeks"][0],["Сотрудник 0"])
+
     def setUp(self):
         self.employees = [
             {"id": "one", "slug": "one-page", "fullName": "Первый <тест>"},

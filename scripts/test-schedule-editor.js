@@ -522,8 +522,8 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
   await northTest.click("sch-load");
   await northTest.click("sch-save");
   const checkedNorth = northTest.saved();
-  assert.deepEqual(Array.from(checkedNorth.__assignments[11]["ЦО-С"]), ["profile-yuryev"]);
-  assert.deepEqual(Array.from(checkedNorth.__assignments[18]["ЦО-С"]), ["profile-pestovsky"]);
+  assert.deepEqual(Array.from(checkedNorth.__assignments[11]["ЦО-С"]), ["profile-yuryev","profile-agarov","profile-vtorygin"]);
+  assert.deepEqual(Array.from(checkedNorth.__assignments[18]["ЦО-С"]), Array.from(checkedNorth.__workplaces[18].north));
   assert.ok(!checkedNorth.__workplaces[18].north.includes("profile-yuryev"));
   // Сохранённый состав офиса отличается от расчёта без пожеланий.
   const beforeWeekEdit = JSON.parse(JSON.stringify(checkedNorth.__workplaces));
@@ -564,31 +564,22 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     loaded = manual.saved();
     assert.equal(JSON.stringify(loaded.__workplaces), originalPlaces);
   };
+  // Роль следует за местом работы, в том числе при старом ручном выборе.
+  manualCell.__manual_roles = {11:["ЦО-С","ALL"]};
+  manualCell.__assignments = {11:{"ЦО-С":["profile-yuryev"]}};
+  await manual.click("sch-load");
   await assignNorth("pestovsky", 11);
-  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), []);
   await manual.click("sch-load");
-  await manual.click("sch-save");
-  assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]), []);
-  await assignNorth("vtorygin", 11);
-  await manual.click("sch-load");
-  await manual.click("sch-save");
-  assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]), ["profile-vtorygin"]);
   manual.select("#sch-add-role").checked = true;
   await assignNorth("yuryev", 11);
-  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-vtorygin","profile-yuryev"]);
-  assert.match(manual.select("#sch-line-review-list").html, /вне офиса/);
-  manual.select("#sch-add-role").checked = false;
-  await assignNorth("pestovsky", 11);
-  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]), ["profile-pestovsky"]);
-  await assignNorth("vtorygin", 15);
-  await assignNorth("yuryev", 15);
-  assert.deepEqual(Array.from(loaded.__assignments[15]["ЦО-С"]), ["profile-yuryev"]);
   manual.select("#sch-fill-period").listeners.change({target:{value:"11"}});
   await assignNorth("agarov", 11);
-  for (const day of five) assert.deepEqual(Array.from(loaded.__assignments[day]["ЦО-С"]), ["profile-agarov"]);
-  await assignNorth("pestovsky", 11);
-  assert.deepEqual(Array.from(loaded.__assignments[15]["ЦО-С"]), ["profile-pestovsky"]);
-  assert.deepEqual(Array.from(loaded.__assignments[14]["ЦО-С"]), ["profile-pestovsky"]);
+  for (const day of five) {
+    assert.deepEqual(Array.from(loaded.__assignments[day]["ЦО-С"]), Array.from(loaded.__workplaces[day].north));
+    assert.equal(loaded.__assignments[day]["ЦО-С"].length, 3);
+  }
+  assert.deepEqual(Array.from(loaded.__manual_roles[11]), ["ALL"]);
+  assert.deepEqual(Array.from(northTest.saved().__assignments[18]["ЦО-С"]), Array.from(northTest.saved().__workplaces[18].north));
   assert.ok(calendar.roleConflict({slug:"khasanov"}, "ЦО-С"));
   const existing = await setup({ targetMonth: "2027-01" });
   existing.auth.scheduleGet = async () => ({ ok: true, schedule: { cell: {

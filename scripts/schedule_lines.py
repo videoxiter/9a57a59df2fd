@@ -99,6 +99,8 @@ def line_coverage_issues(month, cell, employees):
                     if row.get(str(day)) == "3" and key not in people:
                         missing.add(employee.get("fullName") or employee.get("fio") or key)
             limit = ROLE_LIMITS.get(line) if roles else None
+            if roles and month >= "2027-01" and line == "ЦО-С":
+                need, limit = (0 if skip_need else 2), 3
             maximum = limit if limit is not None and len(people) > limit else None
             if len(people) < need or unknown or unavailable or mismatch or missing or maximum:
                 issues.append(dict(day=day, line=line, have=len(people), need=need,

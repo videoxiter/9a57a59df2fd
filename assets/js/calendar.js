@@ -30,7 +30,7 @@
     { line: "SV", need: 1, max: 1, title: "Супервайзинг. Ведущий или главный специалист либо AI" },
     { line: "OLD", need: 1, max: 1, title: "Небольшие тикеты пользователей, начиная с самых старых. При отсутствии задач — ALL" },
     { line: "ALL", need: 1, max: 9, title: "Все задачи, начиная с наивысшего приоритета" },
-    { line: "ЦО-С", need: 1, max: 1, title: "ЦО Северодвинска — Пестовский, Юрьев, Вторыгин или Агарков. При отсутствии задач — ALL" },
+    { line: "ЦО-С", need: 3, min: 2, max: 3, title: "Весь состав ЦО Северодвинска по графику офиса. Норма 3, минимум 2. При отсутствии задач — ALL" },
     { line: "ЦО-А", need: 1, max: 1, title: "ЦО Архангельска — Елисеев или Мельников. При отсутствии задач — ALL" },
     { line: "С10", need: 1, title: "Рабочие будни с 10:00. Сервисные задачи. При отсутствии задач — ALL" },
     { line: "КС", need: 1, max: 1, title: "Корпоративная связь, делопроизводство и взаимодействие с контрагентами" },
@@ -75,6 +75,11 @@
     return shift === "3";
   }
   const remoteOnly = shift => ["3", "3Р", "III", "2!"].includes(shift);
+  function northOwners(ids, people, shiftOf) {
+    const eligible = new Set(people.filter(e => hasWorkplace(shiftOf(e)) && !remoteOnly(shiftOf(e))
+      && !roleConflict(e, "ЦО-С")).map(e => e.slug));
+    return [...new Set(ids || [])].filter(id => eligible.has(id));
+  }
   function fixedRoleAssignments(people, month, day, shiftOf, available, regularDay, tania = [], north) {
     const onDuty = people.filter((person) => available(person));
     const result = {
@@ -84,7 +89,9 @@
     for (const code of Object.keys(fixedRoleRosters)) {
       const pool = code === "ЦО-С" ? onDuty.filter(e =>
         !remoteOnly(shiftOf(e)) && (!north || north.includes(e.slug))) : onDuty;
-      result[code] = regularDay ? fixedRoleOwner(pool, code) : [];
+      if (code === "ЦО-С" && month >= "2027-01") {
+        result[code] = regularDay ? northOwners(north, pool, shiftOf) : [];
+      } else result[code] = regularDay ? fixedRoleOwner(pool, code) : [];
     }
     return result;
   }
@@ -269,6 +276,6 @@
     return list.length ? '<ul class="calendar-events">' + list.map((event) =>
       `<li class="calendar-event-${event.kind}">${event.kind === "eve" ? newYearEve + " " : ""}${escape(event.title)}</li>`).join("") + "</ul>" : "";
   }
-  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, fixedRoleOwner, remoteOnly, startsAtTen, fixedRoleAssignments,
+  window.OTP_CALENDAR = { today, events, html, newYearEve, scheduleLegend, weekendSlots, januaryShifts, eveShifts, roles, showAssignment, roleConflict, fixedRoleRosters, fixedRoleRank, fixedRoleOwner, northOwners, remoteOnly, startsAtTen, fixedRoleAssignments,
     northRank, planWorkplaces, workplaceOf, northWeekTable, workplaceTable, workplaceTitles, hasWorkplace };
 })();
