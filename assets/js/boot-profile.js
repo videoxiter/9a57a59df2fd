@@ -156,7 +156,7 @@
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261222-start");
+      await script("profile", "20261222-queue");
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {
         if (window.OTP_START_READY || document.querySelector(".auth-gate")) return;

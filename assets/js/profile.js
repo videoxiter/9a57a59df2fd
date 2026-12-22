@@ -2173,44 +2173,80 @@ function robotMenuHtml() {
      устройстве. Локальная копия работает только как офлайн-очередь и кэш. */
   const stReady = () => true;
   const stMarkReady = () => {};
-  /* Досылаем всё, что лежит в локальной очереди, — включая события прошлых
-     дней. Раньше досылались только «сегодняшние», поэтому вчерашние залипшие
-     события навсегда оставляли счётчик «не отправлено». Уже записанные в базу
-     id отфильтровываем по базе — дублей не будет. */
-  function stFlush() {
+  // Запоздалое начало и ручная отметка могут иметь разные id и время.
+  // Другое начало относится к новой смене только после завершения предыдущей.
+  function sameShiftStart(ev, rows, queued) {
+    if (ev.type !== "shift_start") return false;
+    const mine = row => row.empSlug === ev.empSlug && row.day === ev.day;
+    const stops = rows.concat(queued).filter(row => mine(row) && row.type === "shift_stop");
+    const a = Date.parse(ev.at);
+    return rows.some(row => {
+      if (!mine(row) || row.type !== "shift_start") return false;
+      const b = Date.parse(row.at);
+      return !stops.some(stop => Date.parse(stop.at) >= Math.min(a,b) && Date.parse(stop.at) < Math.max(a,b));
+    });
+  }
+  let flushing = false;
+  async function stFlush() {
+    if (flushing) return;
     const pend = stLocal();
     if (!pend.length) { renderStOutbox(); return; }
-    const ids = pend.map((e) => e.id).filter(Boolean);
-    if (!ids.length) { stLocalSave([]); renderStOutbox(); return; }
-    stApi(`otp_time_events?select=id&id=in.(${ids.map((x) => encodeURIComponent(x)).join(",")})`)
-      .then((rows) => {
-        const have = new Set((Array.isArray(rows) ? rows : []).map((r) => r.id));
-        const left = pend.filter((e) => !have.has(e.id));
-        if (!left.length) { stLocalSave([]); renderStOutbox(); return; }
-        return stApi("otp_time_events", {
-          method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(left),
-        }).then(() => {
-          const done = new Set(left.map((e) => e.id));
-          stLocalSave(stLocal().filter((e) => !done.has(e.id)));
-          renderStOutbox();
-        }).catch(async () => {
-          /* Пакет мог упасть из-за одного дубля (409): остальные при этом не
-             записались. Пробуем по одному и убираем из очереди те, что сервер
-             уже знает (409), — иначе очередь висела бы вечно. */
-          for (const ev of left) {
-            let done = false;
-            try {
-              await stApi("otp_time_events", { method: "POST", body: JSON.stringify([ev]) });
-              done = true;
-            } catch (e) {
-              done = /409/.test(String((e && e.message) || "")) || e?.code === "linux_action_unavailable";
-            }
-            if (done) stLocalSave(stLocal().filter((x) => x.id !== ev.id));
+    flushing = true;
+    try {
+      const ids = pend.map(e => e.id).filter(Boolean);
+      if (!ids.length) return;
+      const rows = await stApi(`otp_time_events?select=id&id=in.(${ids.map(encodeURIComponent).join(",")})`, {signal: AbortSignal.timeout(6000)});
+      if (!Array.isArray(rows)) return;
+      const done = new Set(rows.map(r => r.id));
+      const days = new Map();
+      const left = [];
+      for (const ev of pend) {
+        if (done.has(ev.id)) continue;
+        if (ev.type === "shift_start") {
+          if (ev.empSlug !== ME_SLUG) continue;
+          if (!days.has(ev.day)) {
+            const path = `otp_time_events?select=*&day=eq.${encodeURIComponent(ev.day)}&empSlug=eq.${encodeURIComponent(ME_SLUG)}`;
+            const saved = await stApi(path, {signal: AbortSignal.timeout(6000)});
+            if (!Array.isArray(saved)) return;
+            days.set(ev.day, saved);
           }
-          renderStOutbox();
-        });
-      })
-      .catch(() => {});
+          if (sameShiftStart(ev, days.get(ev.day), pend)) {
+            done.add(ev.id);
+            continue;
+          }
+        }
+        left.push(ev);
+      }
+      // За время чтения могли добавиться новые события в другой вкладке.
+      if (done.size) stLocalSave(stLocal().filter(e => !done.has(e.id)));
+      if (!left.length) { renderStOutbox(); return; }
+      await stApi("otp_time_events", {
+        method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(left),
+      }).then(() => {
+        const done = new Set(left.map((e) => e.id));
+        stLocalSave(stLocal().filter((e) => !done.has(e.id)));
+        renderStOutbox();
+      }).catch(async () => {
+        /* Пакет мог упасть из-за одного дубля (409): остальные при этом не
+           записались. Пробуем по одному и убираем из очереди те, что сервер
+           уже знает (409), — иначе очередь висела бы вечно. */
+        for (const ev of left) {
+          let done = false;
+          try {
+            await stApi("otp_time_events", { method: "POST", body: JSON.stringify([ev]) });
+            done = true;
+          } catch (e) {
+            done = /409/.test(String((e && e.message) || "")) || e?.code === "linux_action_unavailable";
+          }
+          if (done) stLocalSave(stLocal().filter((x) => x.id !== ev.id));
+        }
+        renderStOutbox();
+      });
+    } catch (_) {
+      // При недоступном журнале оставляем очередь для следующей синхронизации.
+    } finally {
+      flushing = false;
+    }
   }
   function stEvents(day, strict = false, signal) {
     const mine = (l) => l.filter((e) => e.empSlug === ME_SLUG && e.day === day);
@@ -2221,7 +2257,8 @@ function robotMenuHtml() {
         const list = Array.isArray(rows) ? rows : [];
         // события, которые ещё не ушли, показываем сразу (они в локальной очереди)
         const ids = new Set(list.map((e) => e.id));
-        const pending = mine(stLocal()).filter((e) => !ids.has(e.id));
+        const queued = mine(stLocal());
+        const pending = queued.filter(e => !ids.has(e.id) && !sameShiftStart(e, list, queued));
         if (pending.length) list.push(...pending);
         return mine(list);
       })
@@ -2240,6 +2277,9 @@ function robotMenuHtml() {
     }).then((r) => {
       // событие записалось в облако — из локальной очереди убираем
       stLocalSave(stLocal().filter((x) => x.id !== ev.id));
+      if (ev.type === "shift_start" && Array.isArray(r) && !r.some(row => row.id === ev.id)) {
+        return { rejected: true, alreadyStarted: true };
+      }
       stNotifyEvent(ev);            // и сразу отправляем уведомление в канал
       return r;
     }).catch((e) => {
@@ -2929,7 +2969,19 @@ function robotMenuHtml() {
         const sending = stAdd(ev);
         render();
         sending.then((result) => {
-          if (result?.rejected) { events = events.filter((item) => item.id !== ev.id); render(); }
+          if (result?.rejected) {
+            events = events.filter(item => item.id !== ev.id);
+            if (result.alreadyStarted) {
+              checkingStart = true;
+              startMessage.textContent = "Начало уже отмечено. Уточняем время…";
+              stSync().finally(() => {
+                checkingStart = false;
+                startMessage.textContent = remindersReady ? "Начало смены уже отмечено." : "Не удалось обновить статус. Проверьте соединение.";
+                render();
+              });
+            }
+            render();
+          }
         });
       };
 
@@ -3109,7 +3161,7 @@ function robotMenuHtml() {
         window.OTP_LIVE_SCHEDULE?.refresh(true);
       }
       const generation = ++syncGeneration;
-      stEvents(today, true).then((rows) => {
+      return stEvents(today, true).then((rows) => {
         if (generation !== syncGeneration) return;
         events = rows || []; remindersReady = true; render(); renderStOutbox();
       }).catch(() => { if (generation === syncGeneration) remindersReady = false; });

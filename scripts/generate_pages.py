@@ -156,7 +156,7 @@ START_PLACEHOLDER = """<div id="root">
 def start_markup(html):
     """Только стартовая. Не ждать библиотеки диаграмм и анимации до входа."""
     html = html.replace('<div id="root"></div>', START_PLACEHOLDER)
-    html = html.replace('boot-profile.js?v=20261210-c10', 'boot-profile.js?v=20261222-start')
+    html = html.replace('boot-profile.js?v=20261210-c10', 'boot-profile.js?v=20261222-queue')
     html = html.replace('&messages=20261217-guard', '&messages=20261217-guard&start=20261222')
     return ''.join(line for line in html.splitlines(keepends=True)
                    if not ('<script src=' in line and 'assets/vendor/' in line))

@@ -20,7 +20,13 @@ async function scenario(browser, data, mode) {
   const context = await browser.newContext({ timezoneId: "Europe/Moscow", serviceWorkers: "block" });
   try {
     const page = await context.newPage();
-    await page.clock.install({time:new Date(day + "T08:55:00+03:00")});
+    const replay = mode === "queue" || mode === "mixed";
+    await page.clock.install({time:new Date(day + (replay ? "T09:50:04+03:00" : "T08:55:00+03:00"))});
+    if (replay) {
+      const queued = [{id:"early",type:"shift_start",day,empSlug:slug,at:day+"T06:03:13.205Z"}];
+      if (mode === "mixed") queued.push({id:"pause",type:"break_start",slot:"tech1",day,empSlug:slug,at:day+"T06:35:00Z"});
+      await page.addInitScript(rows => localStorage.setItem("otp_time_events_v1",JSON.stringify(rows)),queued);
+    }
     // Отсчёт должен идти, даже когда дата испытания отличается от системной.
     await page.addInitScript(slug => {
       localStorage.setItem("otp_sess_" + slug, "qa-local");
@@ -28,7 +34,8 @@ async function scenario(browser, data, mode) {
       window.Notification = class { static permission = "denied"; };
     }, slug);
     const errors = [], writes = [], issues = [];
-    let reads = 0, events = [], scripts = 0;
+    let reads = 0, events = [], scripts = 0, notices = 0;
+    if (replay) events.push({id:"manager",type:"shift_start",day,empSlug:slug,at:day+"T06:03:58.367Z"});
     page.on("pageerror", e => errors.push(e.message));
     const { history, starLog, awards, ...employee } = data.employee;
     const { people, generated, vacations } = data.schedule;
@@ -58,6 +65,7 @@ async function scenario(browser, data, mode) {
       const body = req.postDataJSON() || {};
       const rpc = url.pathname.split("/").pop();
       let json = { ok: true, messages: [], list: [], unchanged: true };
+      if (rpc === "notify" && body.event?.type === "shift_start") notices++;
       if (rpc === "otp_profile_get_start") {
         reads++;
         if (mode === "deny") json = {ok:false, error:"auth"};
@@ -74,13 +82,31 @@ async function scenario(browser, data, mode) {
           if (mode === "events" && reads > 1) return;
           if (mode === "duplicate" && reads > 1) events = [{ id:"existing", empSlug:slug,
             day, type:"shift_start", at:day + "T05:54:00Z" }];
-          if (body.method === "POST") { writes.push(...body.body); events = body.body; }
-          json = events;
+          if (body.method === "POST") {
+            writes.push(...body.body);
+            if (mode === "race") {
+              events = [{id:"manager",day,empSlug:slug,type:"shift_start",at:day+"T05:55:01Z"}];
+              return route.fulfill({json:[]});
+            }
+            events.push(...body.body);
+          }
+          json = body.path.includes("select=id&id=in.") ? [] : events;
         }
       }
       return route.fulfill({json});
     });
     await page.goto(base + "team/" + slug + "/start/", { waitUntil:"domcontentloaded" });
+    if (replay) {
+      await page.waitForFunction(() => localStorage.getItem("otp_time_events_v1") === "[]",null,{timeout:10000});
+      await page.waitForFunction(() => document.querySelector("#st-actions [data-act=start]")?.disabled);
+      await page.waitForTimeout(500);
+      assert.deepEqual(errors,[]);
+      assert.deepEqual(writes.map(e => e.id),mode === "mixed" ? ["pause"] : []);
+      assert.equal(notices,0);
+      assert.equal(events.filter(e => e.type === "shift_start").length,1);
+      console.log(data.employee.id,mode,"повторных стартов и уведомлений нет");
+      return;
+    }
     if (mode === "deny") await page.locator(".auth-gate").waitFor();
     else if (mode === "broken" || mode === "timeout") {
       await page.getByRole("button",{name:"Повторить",exact:true}).waitFor();
@@ -94,13 +120,19 @@ async function scenario(browser, data, mode) {
         await page.locator("#st-start-check").filter({hasText:/Не удалось/}).waitFor({timeout:13500});
         assert.equal(await button.isEnabled(),true);
       } else {
+        if (mode === "race") await page.getByText("Начало смены уже отмечено.", {exact:true}).waitFor();
         await page.locator("#st-status").filter({hasText:"Работа"}).waitFor({timeout:20000});
         assert.equal(await button.isDisabled(),true);
       }
     }
     await page.waitForTimeout(300);
     assert.deepEqual(errors,[]);
-    const count = ["normal","retry"].includes(mode) ? 1 : 0;
+    if (mode === "race") {
+      assert.equal(notices,0);
+      assert.equal(events[0].id,"manager");
+      assert.equal(await page.evaluate(() => localStorage.getItem("otp_time_events_v1")), "[]");
+    }
+    const count = ["normal","retry","race"].includes(mode) ? 1 : 0;
     assert.equal(writes.length,count);
     if (count) assert.ok(writes[0].type === "shift_start" && writes[0].empSlug === slug && writes[0].day === day);
     const expected = {timeout:"profile",broken:"script",slow:"schedule",events:"events",retry:"profile"}[mode];
@@ -112,6 +144,7 @@ async function scenario(browser, data, mode) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"});
   try {
+    for (const mode of ["queue","mixed","race"]) await scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode);
     for (const mode of (live ? ["normal"] : ["normal","retry","slow","duplicate"])) {
       await Promise.all(profiles.map(data => scenario(browser,data,mode)));
     }

@@ -1,16 +1,16 @@
 {
-  "version": "3.5.0",
+  "version": "3.5.1",
   "url": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
   "setup": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
-  "setupSha256": "2b60f231e0b6cd3c78bb387f717068e61c6a650a92b8dca3eb3456fa135f5dab",
-  "sha256": "2b60f231e0b6cd3c78bb387f717068e61c6a650a92b8dca3eb3456fa135f5dab",
-  "size": 23247352,
-  "date": "2026-12-21T13:58:17+00:00",
+  "setupSha256": "5a6b12136d06bbb5cb797ef3d6dac4fb72187480ef4e3a10101af9ee2c88b05e",
+  "sha256": "5a6b12136d06bbb5cb797ef3d6dac4fb72187480ef4e3a10101af9ee2c88b05e",
+  "size": 15332389,
+  "date": "2026-12-22T07:02:17+00:00",
   "notes": [
-    "Смены и роли в заявках",
-    "При обмене и передаче видны дата, время и роли каждой смены.",
-    "В сообщениях об отказе указано, что обмен не применён."
+    "Защита от повторного начала смены",
+    "Если руководитель уже открыл смену, приложение показывает сохранённое начало.",
+    "При восстановлении связи повторное начало смены не создаёт второе уведомление."
   ],
-  "title": "Смены и роли в заявках",
+  "title": "Защита от повторного начала смены",
   "guide": "https://videoxiter.github.io/9a57a59df2fd/downloads/%D0%A3%D0%A1%D0%A2%D0%90%D0%9D%D0%9E%D0%92%D0%9A%D0%90-%D0%9F%D0%A0%D0%98%D0%9B%D0%9E%D0%96%D0%95%D0%9D%D0%98%D0%AF.pdf"
 }
