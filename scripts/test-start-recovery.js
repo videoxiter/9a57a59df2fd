@@ -8,7 +8,7 @@ const root = process.env.OTP_QA_DATA_ROOT || process.cwd();
 const live = process.env.OTP_START_LIVE === "1";
 const base = "https://videoxiter.github.io/9a57a59df2fd/";
 const day = "2026-12-22";
-const employees = ["pospelova", "pestovsky", "melnikov"];
+const employees = ["eliseev", "pospelova", "pestovsky", "melnikov"];
 const profiles = fs.readdirSync(path.join(root, "dist/profiles"))
   .filter(name => /^[a-f0-9]{12}\.json$/.test(name))
   .map(name => JSON.parse(fs.readFileSync(path.join(root, "dist/profiles", name))))
@@ -30,8 +30,16 @@ async function scenario(browser, data, mode) {
     const errors = [], writes = [], issues = [];
     let reads = 0, events = [], scripts = 0;
     page.on("pageerror", e => errors.push(e.message));
-    const payload = structuredClone(data);
-    payload.schedule.months = { "2026-12": data.schedule.months["2026-12"] };
+    const { history, starLog, awards, ...employee } = data.employee;
+    const { people, generated, vacations } = data.schedule;
+    const fio = data.schedule.fio || employee.fullName;
+    const month = data.schedule.months["2026-12"];
+    const shifts = { [fio]: month.shifts[fio] };
+    const lines = Object.fromEntries(Object.entries(month.lines).filter(([,v]) =>
+      JSON.stringify(v).includes(fio.split(" ")[0])));
+    const payload = { employee, calendarOccasions:data.calendarOccasions, employeesList:data.employeesList,
+      hrRules:data.hrRules, months:data.months, meta:data.meta, schedule:{ fio, generated, people,
+        vacations:{"2026":vacations?.["2026"]}, months:{"2026-12":{shifts,lines}} } };
     await context.route("**/*", async route => {
       const req = route.request(), url = new URL(req.url());
       if (req.method() === "GET" && req.url().startsWith(base)) {
@@ -53,6 +61,7 @@ async function scenario(browser, data, mode) {
       if (rpc === "otp_profile_get_start") {
         reads++;
         if (mode === "deny") json = {ok:false, error:"auth"};
+        else if (mode === "retry" && reads === 2) return route.fulfill({status:200,contentType:"application/json",body:'{"ok":true,"payload":'});
         else if (mode === "timeout" || mode === "retry" && reads === 1 || mode === "slow" && reads > 1) return;
         else json = {ok:true, payload};
       } else if (rpc === "otp_start_issue") {
@@ -106,6 +115,6 @@ async function scenario(browser, data, mode) {
     for (const mode of (live ? ["normal"] : ["normal","retry","slow","duplicate"])) {
       await Promise.all(profiles.map(data => scenario(browser,data,mode)));
     }
-    if (!live) await Promise.all(["timeout","broken","events","deny"].map(mode => scenario(browser,profiles[0],mode)));
+    if (!live) await Promise.all(["timeout","broken","events","deny"].map(mode => scenario(browser,profiles.find(p => p.employee.id === 'eliseev'),mode)));
   } finally { await browser.close(); }
 })().catch(err => {console.error(err); process.exitCode = 1;});
