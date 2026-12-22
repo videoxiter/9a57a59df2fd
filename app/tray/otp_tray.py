@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import http.client
 import re
 import socket
 import ssl
@@ -32,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.5.2"
+VERSION = "3.6.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -553,6 +554,8 @@ def personal_awards(payload: dict, slug: str):
 # ---------------------------------------------------------------------- API ---
 def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: int = 20):
     """При входе и привязке устройства не повторять запрос после ошибки TLS."""
+    if isinstance(body, dict) and str(body.get("path", "")).startswith("otp_time_events"):
+        timeout = 8
     data = json.dumps(body).encode("utf-8") if body is not None else None
 
     def go(ctx):
@@ -1714,7 +1717,7 @@ class App:
                 self._post("break_end" if act.get("slot") == slot else "break_start", slot)
         except Exception as e:
             log("ошибка действия %s: %r" % (name, e))
-            self.state = dict(self.state, kind="offline", label="Нет связи")
+            self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи")
         self.refresh()
         self.update_icon()
 
@@ -1738,15 +1741,71 @@ class App:
         }
         if reason:
             ev["reason"] = reason
-        result = self.api.add_event(ev)
-        if not isinstance(result, list) and not (isinstance(result, dict) and result.get("ok") is True):
-            raise RuntimeError("Сервер не подтвердил сохранение статуса. Повторите попытку.")
-        # При одновременном старте сервер возвращает только вставленные строки.
-        if typ == "shift_start" and isinstance(result, list) and not any(
-                row.get("id") == ev["id"] for row in result):
+        if (self.cfg.get("pending_event") or {}).get("empSlug") == self.api.slug:
+            self._retry_event()
             return None
+        previous = self.state
+        self.state = dict(self.state, label="Сохраняем отметку…")
+        self.update_icon()
+        try:
+            return self._send_event(ev)
+        except urllib.error.HTTPError as error:
+            if error.code not in (408, 409, 429) and error.code < 500:
+                raise
+            self._queue_event(ev)
+            raise
+        except (OSError, ValueError, http.client.HTTPException):
+            self._queue_event(ev)
+            raise
+
+        finally:
+            if self.state.get("label") == "Сохраняем отметку…":
+                self.state = previous
+
+    def _queue_event(self, ev):
+        self.cfg["pending_event"] = ev
+        save_config(self.cfg)
+        self._state_online = False
+        self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения")
+        self.update_icon()
+
+    def _send_event(self, ev):
+        log("отправка %s | действие %s" % (ev["type"], ev["at"]))
+        result = self.api.add_event(ev)
+        if not isinstance(result, list):
+            raise ValueError("Сервер не подтвердил сохранение статуса. Повторите попытку.")
+        row = next((r for r in result if r.get("id") == ev["id"]), None)
+        if row is None:
+            if ev["type"] == "shift_start" and not result:
+                return None
+            raise ValueError("Сервер не подтвердил сохранение статуса.")
+        log("подтверждено %s | запись %s" % (ev["type"], row.get("created") or ev["at"]))
         self._notify(ev)
         return ev
+
+    def _retry_event(self):
+        ev = getattr(self, "cfg", {}).get("pending_event")
+        if not ev or ev.get("empSlug") != self.api.slug:
+            return
+        path = ("otp_time_events?select=*&day=eq." + ev["day"]
+                + "&empSlug=eq." + urllib.parse.quote(self.api.slug))
+        rows = self.api.api(path)
+        if not isinstance(rows, list):
+            raise RuntimeError("Не удалось проверить сохранение отметки")
+        saved = next((r for r in rows if r.get("id") == ev["id"]), None)
+        if saved:
+            log("подтверждено при сверке %s | запись %s" % (ev["type"], saved.get("created")))
+        else:
+            # Если руководитель уже закончил тот же перерыв, не закрывать следующий.
+            pair = {"break_end": "break_start", "absence_end": "absence_start",
+                    "shift_stop": "shift_start"}.get(ev["type"])
+            boundaries = [r for r in rows if r.get("type") in (pair, ev["type"])]
+            latest = max(boundaries, key=lambda r: parse_at(r["at"]), default=None)
+            if not (pair and latest and (latest["type"] == ev["type"]
+                                         or parse_at(latest["at"]) > parse_at(ev["at"]))):
+                self._send_event(ev)
+        self.cfg.pop("pending_event", None)
+        save_config(self.cfg)
 
     def _notify(self, ev):
         """Мгновенное сообщение в «ДисКо» (как это делает сайт).
@@ -2055,6 +2114,7 @@ class App:
             pass
         try:
             day = datetime.now(TZ).date().isoformat()
+            self._retry_event()
             self.events = self.api.events_today()
             self._events_day = day
             self._state_online = day == datetime.now(TZ).date().isoformat()
@@ -2062,7 +2122,7 @@ class App:
         except Exception as e:
             self._state_online = False
             log("нет связи при обновлении: %r" % (e,))
-            self.state = dict(self.state, kind="offline", label="Нет связи")
+            self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи")
         self.update_icon()
         return self.state
 

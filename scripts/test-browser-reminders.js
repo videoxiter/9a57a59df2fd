@@ -70,7 +70,7 @@ async function main() {
         else if (req.url().includes("otp_check_session")) response = { ok: true, admin: false };
         else if (req.url().includes("/functions/v1/api")) {
           if (String(body.path).startsWith("otp_time_events")) {
-            if (String(body.path).includes("select=id&id=in.")) {
+            if (String(body.path).includes("select=id,created&id=in.")) {
               if (queueFailure === "network") return route.abort("failed");
               if (queueFailure === "auth") return route.fulfill({ status: 401, json: { error: "unauthorized" } });
             }
