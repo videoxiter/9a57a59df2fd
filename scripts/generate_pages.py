@@ -136,6 +136,32 @@ __SECNAV__
 </html>
 """
 
+START_PLACEHOLDER = """<div id="root">
+      <div role="status" style="padding:48px 0">
+        <p id="otp-start-info">Загружаем стартовую страницу…</p>
+        <button type="button" class="btn btn-primary" onclick="location.reload()">Повторить сейчас</button>
+      </div>
+    </div>
+    <script>
+      setTimeout(function () {
+        var info = document.getElementById("otp-start-info");
+        if (info && !window.OTP_START_BOOT && !document.querySelector(".auth-gate")) {
+          info.textContent = "Не удалось запустить страницу. Проверьте соединение и повторите загрузку.";
+          try { localStorage.setItem("otp_start_boot_error", String(Date.now())); } catch (_) {}
+        }
+      }, 10000);
+    </script>"""
+
+
+def start_markup(html):
+    """Только стартовая. Не ждать библиотеки диаграмм и анимации до входа."""
+    html = html.replace('<div id="root"></div>', START_PLACEHOLDER)
+    html = html.replace('boot-profile.js?v=20261210-c10', 'boot-profile.js?v=20261222-start')
+    html = html.replace('&messages=20261217-guard', '&messages=20261217-guard&start=20261222')
+    return ''.join(line for line in html.splitlines(keepends=True)
+                   if not ('<script src=' in line and 'assets/vendor/' in line))
+
+
 def _version():
     """Версия для ?v= в ссылках на ассеты: короткий git-хеш (кэш сбрасывается сам).
     Если git недоступен — время сборки. Ручной инкремент больше не нужен."""
@@ -260,6 +286,8 @@ def main():
                     .replace("__OTP_NAV__", json.dumps(nav, ensure_ascii=False))
                     .replace("__TITLE__", f'Мои результаты · {label} · {e["shortName"]}')
                     .replace("__FULLNAME__", e["fullName"]))
+            if key == "start":
+                html = start_markup(html)
             out_dir = base if key == "bonus" else os.path.join(base, key)
             os.makedirs(out_dir, exist_ok=True)
             with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
