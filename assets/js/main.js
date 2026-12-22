@@ -1879,6 +1879,7 @@
       <p class="staff-hint">Выберите роль и нажмите на ячейку сотрудника. Поле «Заполнение» действует и здесь.
         Повторное нажатие снимает выбранную роль. Ручной выбор сохраняется и при отклонении от правил.</p>
       <label id="sch-add-label"><input type="checkbox" id="sch-add-role"> Добавлять без замены ответственного</label>
+      <span class="staff-hint">ЦО-С всегда добавляется без замены других сотрудников.</span>
       <p class="staff-hint" id="sch-role-feedback" role="status"></p>
       <div class="sch-wrap" id="sch-line-calendar"></div>
       <div class="sch-wrap" id="sch-line-summary"></div>
@@ -1918,7 +1919,7 @@
     const roleMode = () => month >= "2026-12";
     const northAutomatic = () => month >= "2027-01";
     const lineCatalog = () => !roleMode() ? SCH_LINES : northAutomatic() ? window.OTP_CALENDAR.roles
-      : window.OTP_CALENDAR.roles.map(r => r.line === "ЦО-С" ? {...r, need:1, min:1, max:1, title:"ЦО Северодвинска"} : r);
+      : window.OTP_CALENDAR.roles.map(r => r.line === "ЦО-С" ? {...r, need:1, min:1, max:3, title:"ЦО Северодвинска"} : r);
     const thirdLineName = () => roleMode() ? "С10" : "L1.2 (3-я смена)";
     let linesWeek = "day";      // «этот день» | «все недели» | 1..6
     let report = [];
@@ -2218,7 +2219,7 @@
         return bySlug.has(slug) || (slug === roleAi && line.line === "SV");
       })]));
       if (roleMode()) {
-        if (northAutomatic()) {
+        if (northAutomatic() && !manualRole(day, "ЦО-С")) {
           lines["ЦО-С"] = lineDay(day) ? roleCalendar.northOwners(currentPlaces?.[day]?.north,
             emps.filter(e => !lines["ЦО-А"].includes(e.slug)), e => get(e.slug, day)) : [];
         }
@@ -2233,15 +2234,11 @@
     };
     const editLine = (slug, dates, lineName) => {
       if (!dates.length) return;
-      if (northAutomatic() && lineName === "ЦО-С") {
-        box.querySelector("#sch-role-feedback").textContent = "ЦО-С назначается всему составу ЦО. Измените состав в таблице «Северодвинск по рабочим неделям».";
-        return;
-      }
       const line = lineCatalog().find((item) => item.line === lineName);
       const e = bySlug.get(slug);
       if (!e && !(roleMode() && slug === roleAi && lineName === "SV")) return;
       const removing = line && dates.every((day) => assignments(day)[lineName].includes(slug));
-      const replace = roleMode() && line?.max === 1 && !box.querySelector("#sch-add-role").checked;
+      const replace = roleMode() && lineName !== "ЦО-С" && line?.max === 1 && !box.querySelector("#sch-add-role").checked;
       pushUndo();
       if (roleMode()) cell.__role_version = 1;
       cell.__assignments = cell.__assignments || {};
@@ -2435,16 +2432,17 @@
         const ok = on.length >= (autoNorth ? 2 : need) && (!line.max || on.length <= line.max);
         const chips = pool.map((e) => {
           const active = ids.includes(e.slug);
-          if (autoNorth && !active) return "";
           const assigned = active;
           return `<button type="button" class="sch-who${active ? " is-on" : ""}${assigned ? " is-assigned" : ""}"
-                    ${autoNorth ? "disabled" : ""} data-line="${escNow(line.line)}" data-slug="${escNow(e.slug)}"
+                    data-line="${escNow(line.line)}" data-slug="${escNow(e.slug)}"
                     title="${escNow(fio(e.slug))}${assigned ? " · назначен на роль" : ""}">${assigned ? '<span aria-hidden="true">✓ </span>' : ""}${escNow(fio(e.slug))}</button>`;
         }).join("");
         return `<div class="staff-dev-row sch-line-row">
           <b>${escNow(line.line)}</b>
           <span class="${ok ? "sch-ok" : "sch-bad"}">${on.length} из ${need}${autoNorth ? (on.length === 2 ? " · минимум" : on.length < 2 ? " · ниже минимума" : "") : ""}</span>
-          ${autoNorth ? '<span class="staff-hint">По составу ЦО · минимум 2</span>' : `<label class="sch-need-wrap" title="Сколько человек нужно на роли в этот день">
+          ${autoNorth ? (manualRole(day, line.line)
+            ? `<button type="button" class="btn" id="sch-north-auto">Вернуть состав ЦО на день ${day}</button>`
+            : '<span class="staff-hint">По составу ЦО · минимум 2</span>') : `<label class="sch-need-wrap" title="Сколько человек нужно на роли в этот день">
             <input class="sch-need" type="number" min="0" max="${line.max || 9}" step="1"
                    data-line="${escNow(line.line)}" data-scope="${linesWeek === "all" ? "all" : linesWeek === "day" ? dayKey : "week:" + linesWeek}"
                    value="${need}" aria-label="Норма ${escNow(line.line)}">
@@ -2462,6 +2460,13 @@
           <span class="staff-hint">число и фамилии можно менять: «этот день» — правка только на дату</span>
         </div>
         <div class="staff-dev-list">${rows}</div>`;
+      hostL.querySelector("#sch-north-auto")?.addEventListener("click", () => {
+        if (!northAutomatic() || !manualRole(day, "ЦО-С")) return;
+        pushUndo();
+        cell.__manual_roles[day] = cell.__manual_roles[day].filter(code => code !== "ЦО-С");
+        render();
+        setMsg(`На ${day}-е восстановлен состав ЦО. Нажмите «Сохранить черновик».`);
+      });
       const inp = hostL.querySelector("#sch-lines-day");
       if (inp) inp.addEventListener("change", () => { linesDay = Number(inp.value) || 1; render(); });
       const wk = hostL.querySelector("#sch-lines-week");
@@ -3240,9 +3245,6 @@
       const preservePlaces = cell.__workplaces && loadedWorkplaceSnapshot === workplaceSnapshot();
       if (northAutomatic()) {
         currentPlaces = effectiveWorkplaces()?.places;
-        for (const [day, roles] of Object.entries(cell.__manual_roles || {})) {
-          cell.__manual_roles[day] = roles.filter(code => code !== "ЦО-С");
-        }
       }
       materializeAssignments();
       const packed = Object.assign({}, payload, { __lines: SCH_LINE_NEED });

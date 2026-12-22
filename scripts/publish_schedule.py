@@ -149,7 +149,7 @@ def main():
 
     if not args.no_push:
         report("git", 80, "Отправка файлов сайта в GitHub")
-        publish_files(ROOT, ["team", "1bceb335668c", "assets/data/schedule.json"],
+        publish_files(ROOT, ["team", "1bceb335668c", "assets/data/schedule.json", "version.txt"],
                       f"schedule published: {args.month} (v{sch.get('version')})")
     if not args.no_push:
         report("deploy", 90, "Проверка готовности опубликованного сайта")

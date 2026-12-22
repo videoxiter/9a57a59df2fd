@@ -347,8 +347,8 @@
       return rpc("otp_start_issue", { p_token: tok(slug) || tok("admin"), p_stage: stage },
         AbortSignal.timeout(3000));
     },
-    profileGet: function (slug) {
-      return readProfile("otp_profile_get", slug, 15000)
+    profileGet: function (slug, timeout = 15000) {
+      return readProfile("otp_profile_get", slug, timeout)
         .catch(function () { return { ok: false, error: "net" }; });
     },
     dataGet: function () {

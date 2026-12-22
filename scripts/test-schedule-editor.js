@@ -564,21 +564,43 @@ const shiftsOn = (plan, day, symbol) => Object.values(plan).filter((row) => row[
     loaded = manual.saved();
     assert.equal(JSON.stringify(loaded.__workplaces), originalPlaces);
   };
-  // Роль следует за местом работы, в том числе при старом ручном выборе.
-  manualCell.__manual_roles = {11:["ЦО-С","ALL"]};
-  manualCell.__assignments = {11:{"ЦО-С":["profile-yuryev"]}};
-  await manual.click("sch-load");
+  const dec = await setup({targetMonth:"2026-12"});
+  let draft = {__role_version:1, __assignments:{28:{"ЦО-С":["profile-pestovsky"],OLD:["profile-yuryev"]}}};
+  dec.auth.scheduleGet = async () => ({ok:true,schedule:{cell:JSON.parse(JSON.stringify(draft))}});
+  await dec.click("sch-load");
+  dec.select("#sch-line-tools").listeners.click({target:{closest:()=>({dataset:{line:"ЦО-С"}})}});
+  for (const id of ["yuryev","vtorygin","pestovsky"]) {
+    Object.assign(dec.testLineCell.dataset,{slug:"profile-"+id,day:"28"});
+    dec.testLineCell.listeners.click();
+    await dec.click("sch-save");
+    draft = dec.saved();
+    const expected = id === "yuryev" ? ["pestovsky","yuryev"] :
+      id === "vtorygin" ? ["pestovsky","yuryev","vtorygin"] : ["yuryev","vtorygin"];
+    assert.deepEqual(Array.from(draft.__assignments[28]["ЦО-С"]),expected.map(x=>"profile-"+x));
+    assert.deepEqual(Array.from(draft.__assignments[28].OLD),["profile-yuryev"]);
+    await dec.click("sch-load");
+  }
   await assignNorth("pestovsky", 11);
+  assert.ok(!loaded.__assignments[11]["ЦО-С"].includes("profile-pestovsky"));
   await manual.click("sch-load");
-  manual.select("#sch-add-role").checked = true;
   await assignNorth("yuryev", 11);
+  assert.deepEqual(Array.from(loaded.__assignments[11]["ЦО-С"]).sort(),
+    ["profile-agarov","profile-vtorygin","profile-yuryev"]);
   manual.select("#sch-fill-period").listeners.change({target:{value:"11"}});
   await assignNorth("agarov", 11);
   for (const day of five) {
-    assert.deepEqual(Array.from(loaded.__assignments[day]["ЦО-С"]), Array.from(loaded.__workplaces[day].north));
-    assert.equal(loaded.__assignments[day]["ЦО-С"].length, 3);
+    assert.ok(!loaded.__assignments[day]["ЦО-С"].includes("profile-agarov"));
+    assert.ok(loaded.__manual_roles[day].includes("ЦО-С"));
   }
-  assert.deepEqual(Array.from(loaded.__manual_roles[11]), ["ALL"]);
+  await manual.click("sch-load");
+  await manual.click("sch-save");
+  assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]).sort(),["profile-vtorygin","profile-yuryev"]);
+  manual.select("#sch-lines-day").value = "11";
+  manual.select("#sch-lines-day").listeners.change();
+  await manual.click("sch-north-auto");
+  await manual.click("sch-save");
+  assert.deepEqual(Array.from(manual.saved().__assignments[11]["ЦО-С"]),Array.from(manualCell.__workplaces[11].north));
+  assert.ok(manual.saved().__manual_roles[12].includes("ЦО-С"));
   assert.deepEqual(Array.from(northTest.saved().__assignments[18]["ЦО-С"]), Array.from(northTest.saved().__workplaces[18].north));
   assert.ok(calendar.roleConflict({slug:"khasanov"}, "ЦО-С"));
   const existing = await setup({ targetMonth: "2027-01" });

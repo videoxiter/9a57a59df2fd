@@ -128,6 +128,55 @@
     document.body.appendChild(s);
   }
 
+  function script(file, version, attempt = 1) {
+    return new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      const timer = setTimeout(() => {
+        // Удаление тега не гарантирует отмену исполнения. Не запускать вторую копию.
+        el.onload = el.onerror = null;
+        reject(new Error(file));
+      }, 9000);
+      el.onload = () => { clearTimeout(timer); resolve(); };
+      el.onerror = () => {
+        clearTimeout(timer);
+        el.remove();
+        if (attempt < 3) setTimeout(() => resolve(script(file, version, attempt + 1)), 350 * attempt);
+        else reject(new Error(file));
+      };
+      el.src = PREFIX + "assets/js/" + file + ".js?v=" + version + (attempt > 1 ? "&retry=" + Date.now() : "");
+      document.body.appendChild(el);
+    });
+  }
+
+  async function graphProfile(slug) {
+    for (const [i, timeout] of [6000, 10000, 15000].entries()) {
+      root.innerHTML = '<p class="muted" role="status" style="padding:60px 0">Загружаем график. Попытка ' + (i + 1) + ' из 3.</p>';
+      const res = await A.profileGet(slug, timeout);
+      if (res?.ok && res.payload?.employee && res.payload.schedule?.months) return res;
+      if (["auth", "forbidden", "empty"].includes(res?.error)) return res;
+      if (i < 2) await new Promise(resolve => setTimeout(resolve, 500 * (i + 1)));
+    }
+    return {ok:false, error:"net"};
+  }
+
+  async function renderGraph() {
+    root.textContent = "Открываем календарь…";
+    try {
+      await Promise.all([
+        script("calendar", "20261222-north"),
+        script("live-schedule", "20261222-start"),
+        script("shift-reminders", "20261221-absence"),
+        script("shift-details", "20261221-roles")
+      ]);
+      await script("profile", "20261222-delivery");
+      if (!document.querySelector("#gs-panel > *")) throw new Error("graph");
+      script("shift-requests", "20261221-roles").catch(() => diagnostic("graph", "requests"));
+    } catch (error) {
+      diagnostic("graph", "script");
+      fail("Не удалось открыть календарь. Повторите загрузку.", true);
+    }
+  }
+
   // Стартовая не зависит от обменов, их оформления или ответов на опросы.
   async function startPage(slug) {
     window.OTP_START_BOOT = true;
@@ -145,25 +194,6 @@
       A.startIssue(slug, stage).catch(() => {});
     }
     window.OTP_START_ISSUE = issue;
-    function script(file, version, attempt = 1) {
-      return new Promise((resolve, reject) => {
-        const el = document.createElement("script");
-        const timer = setTimeout(() => {
-          // Удаление тега не гарантирует отмену исполнения. Не запускать вторую копию.
-          el.onload = el.onerror = null;
-          reject(new Error(file));
-        }, 9000);
-        el.onload = () => { clearTimeout(timer); resolve(); };
-        el.onerror = () => {
-          clearTimeout(timer);
-          el.remove();
-          if (attempt < 3) setTimeout(() => resolve(script(file, version, attempt + 1)), 350 * attempt);
-          else reject(new Error(file));
-        };
-        el.src = PREFIX + "assets/js/" + file + ".js?v=" + version + (attempt > 1 ? "&retry=" + Date.now() : "");
-        document.body.appendChild(el);
-      });
-    }
     let data;
     for (let attempt = 1; attempt <= 3; attempt++) {
       tell("Загружаем стартовую страницу. Попытка " + attempt + " из 3.");
@@ -220,7 +250,8 @@
 
   function loadFor(slug) {
     if (document.body.dataset.section === "start") return startPage(slug).catch(() => fail("Не удалось загрузить стартовую страницу.", true));
-    A.profileGet(slug).then(function (res) {
+    const graph = document.body.dataset.section === "graph";
+    (graph ? graphProfile(slug) : A.profileGet(slug)).then(function (res) {
       if (res && res.ok && res.payload?.employee) {
         window.OTP_EMP = res.payload;
         if (A.token(B.slug) && !document.getElementById("otp-message-script")) {
@@ -229,6 +260,7 @@
           messages.src = PREFIX + "assets/js/schedule-messages.js?v=20261217-1";
           document.body.appendChild(messages);
         }
+        if (graph) return renderGraph();
         var live = document.createElement("script");
         live.src = PREFIX + "assets/js/live-schedule.js?v=20261130-live";
         live.onload = loadProfileJs;

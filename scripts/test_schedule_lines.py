@@ -20,6 +20,8 @@ class ScheduleLinesTest(unittest.TestCase):
         for count in range(5):
             cell = {key:{"11":"2"} for key in ids}
             cell.update(__role_version=1, __assignments={"11":{"ЦО-С":ids[:count],"SV":["0"]}})
+            december = line_coverage_issues("2026-12",cell,people)
+            self.assertEqual(any(i["line"]=="ЦО-С" for i in december), count not in (1,2,3))
             issues = line_coverage_issues("2027-01",cell,people)
             self.assertEqual(any(i["line"]=="ЦО-С" for i in issues),count not in (2,3))
             if count:

@@ -287,6 +287,10 @@ def main():
                     .replace("__FULLNAME__", e["fullName"]))
             if key == "start":
                 html = start_markup(html)
+            elif key == "graph":
+                html = html.replace('<div id="root"></div>', '<div id="root"><p class="muted" role="status" style="padding:60px 0">Загружаем график…</p></div>')
+                html = html.replace("boot-profile.js?v=20261222-delivery", "boot-profile.js?v=20261222-graph")
+                html = html.replace("auth.js?v=" + V + "&login", "auth.js?v=" + V + "&graph=20261222&login")
             out_dir = base if key == "bonus" else os.path.join(base, key)
             os.makedirs(out_dir, exist_ok=True)
             with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
