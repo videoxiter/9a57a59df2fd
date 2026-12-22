@@ -5,7 +5,7 @@
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "3.6.0"
+#define AppVersion "3.7.0"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"
 
@@ -41,6 +41,9 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Создать значок на рабочем столе"; GroupDescription: "Дополнительно:"
 
+#if !FileExists(SourcePath + "\..\dist\OtpTray\Portal\OtpPortal.exe")
+#error "Run python scripts/build_tray_portal.py"
+#endif
 [Files]
 ; сборка папочная (--onedir): приложение не распаковывает себя в %TEMP%,
 ; поэтому антивирус не может «съесть» python313.dll

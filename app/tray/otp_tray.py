@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.6.0"
+VERSION = "3.7.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -898,6 +898,8 @@ class App:
     def __init__(self):
         self.cfg = load_config()
         self.api = Api(self.cfg)
+        from portal import Portal
+        self.portal = Portal(SITE_BASE, lambda: (self.api.slug, self.api.token), self.portal_error)
         # v17: если вход уже был, а устройство ещё не привязано — привязываем сейчас
         if self.api.token and not self.api.device:
             dev = self.api.claim_device("Приложение OTP")
@@ -970,6 +972,23 @@ class App:
             title = f"{self.pending['label']} · {max(0, int(self.pending['until'] - time.time()))} с"
         return title
 
+    def graph_url(self, month=""):
+        if self.is_manager():
+            return SITE_BASE + "1bceb335668c/schedule/"
+        url = self.page_url().removesuffix("start/") + "graph/"
+        if re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
+            url += "?month=" + month
+        return url
+
+    def portal_error(self):
+        notify_balloon("ОТП", "Не удалось открыть встроенное окно. Проверьте WebView2 или откройте сайт через меню трея.")
+
+    def open_section(self, url):
+        if os.name != "nt":
+            return webbrowser.open(url)
+        if self.api.url != DEFAULT_CLOUD["url"] or not self.portal.open(url):
+            self.portal_error()
+
     def poll_url(self):
         """Ссылка на раздел «Опрос» личной страницы."""
         base = self.page_url().rstrip("/") if self.api.slug else SITE_BASE
@@ -978,6 +997,8 @@ class App:
         return base.rstrip("/") + "/poll/"
 
     def page_url(self):
+        if self.is_manager():
+            return SITE_BASE + "1bceb335668c/"
         return f"{SITE_BASE}team/{self.api.slug}/start/" if self.api.slug else SITE_BASE
 
     def shift_request_count(self):
@@ -1029,12 +1050,15 @@ class App:
         from pystray import Menu, MenuItem
         return Menu(
             MenuItem("Открыть окно ОТП", self._on_tray_activate, default=True),
+            MenuItem("Редактор графика" if self.is_manager() else "Мой график",
+                     lambda: self.open_section(self.graph_url())),
+            MenuItem("Все разделы ОТП", lambda: self.open_section(self.page_url())),
             Menu.SEPARATOR,
             MenuItem(lambda _: "🔴  ОПРОС ПО ГРАФИКУ — заполнить пожелания",
-                     lambda: webbrowser.open(self.poll_url()),
+                     lambda: self.open_section(self.poll_url()),
                      visible=lambda _: bool(self.cfg.get("pollOpen"))),
             MenuItem(lambda _: "Заявки по сменам · ждут ответа: " + str(self.shift_request_count()),
-                     lambda: webbrowser.open(self.shift_requests_url()),
+                     lambda: self.open_section(self.shift_requests_url()),
                      visible=lambda _: bool(self.shift_request_count())),
             MenuItem(self.status_line, None, enabled=False),
             MenuItem("Горячие: Ctrl+Alt+S/B/L/A/R/E", None, enabled=False),
@@ -1055,7 +1079,7 @@ class App:
                      visible=lambda _: self.is_manager() or getattr(self, "_operator", False)),
             Menu.SEPARATOR,
             MenuItem("Моя страница на сайте", lambda: webbrowser.open(self.page_url())),
-            MenuItem("Обмен и передача смен", lambda: webbrowser.open(self.shift_requests_url())),
+            MenuItem("Обмен и передача смен", lambda: self.open_section(self.shift_requests_url())),
             MenuItem("Проверить обновление", lambda: threading.Thread(target=self.check_updates_manual, daemon=True).start()),
             MenuItem("Проверить новые данные", lambda: threading.Thread(target=self.check_content_manual, daemon=True).start()),
             Menu.SEPARATOR,
@@ -1147,7 +1171,7 @@ class App:
                  font=("Segoe UI", 14)).pack(side="left", padx=(0, 8))
         tk.Label(poll_row, textvariable=poll_var, bg=poll_bg, fg=poll_text,
                  font=("Segoe UI", 10, "bold"), justify="left", wraplength=370).pack(side="left", anchor="w")
-        tk.Button(poll_row, text="Заполнить", command=lambda: webbrowser.open(self.poll_url()),
+        tk.Button(poll_row, text="Заполнить", command=lambda: self.open_section(self.poll_url()),
                   relief="flat", bd=0, bg=ACCENT, fg=CARD, cursor="hand2",
                   font=("Segoe UI", 9, "bold"), padx=12, pady=5).pack(side="right")
 
@@ -1187,7 +1211,13 @@ class App:
                  font=("Segoe UI", 9)).pack(side="right")
 
         timer_var = tk.StringVar(master=root, value="00:00:00")
-        tk.Label(card, textvariable=timer_var, bg=CARD, fg=TEXT,
+        timer_row = tk.Frame(card, bg=CARD)
+        timer_row.pack(fill="x")
+        tk.Button(timer_row, text="Редактор графика" if self.is_manager() else "Мой график",
+                  command=lambda: self.open_section(self.graph_url()), bg=ACCENT, fg=CARD,
+                  activebackground=ACCENT_ACTIVE, activeforeground=CARD, cursor="hand2",
+                  font=("Segoe UI", 10, "bold"), padx=12, pady=8, relief="flat").pack(side="right", padx=18)
+        tk.Label(timer_row, textvariable=timer_var, bg=CARD, fg=TEXT,
                  font=("Consolas", 42, "bold")).pack(anchor="w", padx=18, pady=(4, 0))
         meta_var = tk.StringVar(master=root, value="")
         tk.Label(card, textvariable=meta_var, bg=CARD, fg=MUTED,
@@ -1265,7 +1295,7 @@ class App:
                           font=("Segoe UI", 9), padx=8, pady=4)
             return b
 
-        link("Моя страница", lambda: webbrowser.open(self.page_url())).pack(side="left")
+        link("Все разделы", lambda: self.open_section(self.page_url())).pack(side="left")
         link("Награды", lambda: self.awards_window(root)).pack(side="left")
         link("Справка", self.help_window).pack(side="left")
         link("Обновления", lambda: threading.Thread(target=self.check_updates_manual, daemon=True).start()).pack(side="left")
@@ -1382,7 +1412,7 @@ class App:
 
         url = (SITE_BASE + "1bceb335668c/dynamics/#my-awards" if slug == "admin"
                else self.page_url().removesuffix("start/") + "awards/")
-        tk.Button(win, text="Подробности на сайте", command=lambda: webbrowser.open(url),
+        tk.Button(win, text="Подробности", command=lambda: self.open_section(url),
                   bg="#e1eee5", fg="#155d48", relief="flat", padx=10,
                   pady=6).pack(side="bottom", anchor="w", padx=20, pady=(8, 16))
 
@@ -1918,7 +1948,7 @@ class App:
                     "changed": ("График изменён", f"График на {label} изменён. Проверьте свои смены и линии."),
                 }[item["kind"]]
                 alerts.append(dict(type="notice", key=key, account=account, message=item["id"],
-                                   title=title, body=body, button="Ознакомлен(а)"))
+                                   month=month, kind=item["kind"], title=title, body=body, button="Ознакомлен(а)"))
                 if key not in seen:
                     seen.append(key)
                     self.cfg.setdefault("publication_toasts", {})[key] = body
@@ -2278,6 +2308,8 @@ class App:
 
         button = tk.Button(panel, command=send, bg="#086b50", fg="white", activebackground="#07553f",
                            activeforeground="white", font=("Segoe UI", 13, "bold"), pady=12)
+        jump = tk.Button(panel, bg="#e1eee5", fg="#155d48", relief="flat", pady=7,
+                         font=("Segoe UI", 11, "bold"))
         button.pack(fill="x")
         tk.Label(panel, text="Окно закроется после подтверждения.", bg="white", fg="#526173",
                  font=("Segoe UI", 10)).pack(pady=(12, 0))
@@ -2303,6 +2335,15 @@ class App:
                     error.configure(text="")
             if current:
                 self._reminder_visible = True
+                if current["type"] == "notice":
+                    poll = current.get("kind") == "poll"
+                    url = self.poll_url() if poll else self.graph_url(current.get("month", ""))
+                    jump.configure(text="Открыть опрос" if poll else "Открыть график",
+                                   command=lambda target=url: self.open_section(target))
+                    if not jump.winfo_manager():
+                        jump.pack(before=button, fill="x", pady=(0, 8))
+                else:
+                    jump.pack_forget()
                 title.configure(text=current["title"])
                 body.configure(text=current["body"])
                 if not busy:
