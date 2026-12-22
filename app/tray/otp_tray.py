@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.5.1"
+VERSION = "3.5.2"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -552,11 +552,7 @@ def personal_awards(payload: dict, slug: str):
 
 # ---------------------------------------------------------------------- API ---
 def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: int = 20):
-    """Запрос с проверкой TLS. Если корпоративный прокси подставляет сертификат,
-    который Python не может проверить (частая ошибка
-    «CERTIFICATE_VERIFY_FAILED: Missing Authority Key Identifier»), повторяем
-    запрос без проверки цепочки — иначе приложение выглядит как «нет связи»
-    или «неверный пароль», хотя сервер доступен."""
+    """При входе и привязке устройства не повторять запрос после ошибки TLS."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
 
     def go(ctx):
@@ -570,6 +566,8 @@ def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: i
     try:
         return go(ssl.create_default_context())
     except urllib.error.URLError as e:
+        if url.endswith(("/rpc/otp_login", "/rpc/otp_device_claim")):
+            raise
         reason = getattr(e, "reason", e)
         if isinstance(reason, ssl.SSLError) or "CERTIFICATE_VERIFY_FAILED" in str(reason):
             log("TLS: сертификат не проверен (%r) — повторяю без проверки цепочки" % (reason,))
@@ -589,18 +587,34 @@ class Api:
         self.device = cfg.get("device") or ""
 
     def rpc(self, name: str, payload: dict):
+        options = {"timeout": 12} if name in ("otp_login", "otp_device_claim") else {}
         return http_json(f"{self.url}/rest/v1/rpc/{name}", "POST", payload,
-                         {"apikey": self.key, "Authorization": "Bearer " + self.key})
+                         {"apikey": self.key, "Authorization": "Bearer " + self.key}, **options)
 
     def login(self, slug: str, password: str):
         try:
             res = self.rpc("otp_login", {"p_slug": slug, "p_pass": password})
-        except Exception as e:
-            log("вход: ошибка связи %r" % (e,))
-            return {"ok": False, "error": "network", "detail": str(e)}
-        if res and res.get("ok") and res.get("token"):
-            self.token, self.slug = res["token"], slug
-        return res or {"ok": False, "error": "нет ответа"}
+        except Exception as exc:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(exc, urllib.error.HTTPError):
+                error = "server"
+            elif isinstance(reason, TimeoutError):
+                error = "timeout"
+            elif isinstance(reason, ssl.SSLError):
+                error = "certificate"
+            elif isinstance(exc, (ValueError, UnicodeError)):
+                error = "response"
+            else:
+                error = "network"
+            log("вход: " + error)
+            return {"ok": False, "error": error}
+        if isinstance(res, dict) and res.get("ok") is False:
+            return res
+        if not isinstance(res, dict) or not res.get("ok") or not res.get("token"):
+            log("вход: response")
+            return {"ok": False, "error": "response"}
+        self.token, self.slug = res["token"], slug
+        return res
 
     def claim_device(self, label: str = "OTP tray"):
         """Заявляем устройство и запоминаем его токен (для «старт только из приложения»)."""
@@ -2910,10 +2924,9 @@ class App:
     # --- вход
     def login_dialog(self):
         import tkinter as tk
-        from tkinter import messagebox
         root = tk.Tk()
         root.title("ОТП — вход")
-        root.geometry("460x260")
+        root.geometry("500x310")
         tk.Label(root, text="Ссылка на свою страницу (или её код):",
                  anchor="w").pack(fill="x", padx=12, pady=(12, 2))
         link = tk.Entry(root)
@@ -2984,35 +2997,38 @@ class App:
                 return "admin"
             return raw.strip("/")
 
-        def go(_=None):
-            code = parse_code(link.get())
-            if not pwd.get():
-                hint.config(text="Введите пароль.")
-                messagebox.showwarning("ОТП", "Не вижу пароль.\nВведите его в нижнее поле.")
-                return
-            hint.config(text="")
+        replies = queue.Queue()
+
+        def request(code, password):
             try:
-                res = self.api.login(code, pwd.get())
-                if (not (res and res.get("ok"))) and code != "admin":
-                    # мог быть вход руководителя по ссылке на дашборд
-                    adm = self.api.login("admin", pwd.get())
-                    if adm and adm.get("ok"):
-                        res, code = adm, "admin"
-            except Exception as e:
-                messagebox.showerror("ОТП", f"Нет связи: {e}")
+                res = self.api.login(code, password)
+                dev = self.api.claim_device("Приложение OTP") if res.get("ok") else ""
+            except Exception:
+                log("вход: unexpected")
+                res, dev = {"ok": False, "error": "response"}, ""
+            replies.put((res, dev))
+
+        def poll():
+            try:
+                res, dev = replies.get_nowait()
+            except queue.Empty:
+                root.after(100, poll)
                 return
-            if not (res and res.get("ok")):
-                err = (res or {}).get("error") or "нет ответа"
-                if err == "network":
-                    messagebox.showerror("ОТП", "Нет связи с сервером.\nПроверьте интернет или VPN и попробуйте снова.")
-                else:
-                    log("вход отклонён: error=%s | код=%s" % (err, code))
-                    messagebox.showerror("ОТП",
-                        "Неверный пароль или ссылка.\n\n"
-                        f"Ответ сервера: {err}\nКод страницы: {code}")
+            if not res.get("ok"):
+                messages = {
+                    "network": "Нет связи с сервером входа. Проверьте подключение.",
+                    "timeout": "Сервер не ответил вовремя. Повторите вход позже.",
+                    "certificate": "Не удалось проверить сертификат сервера входа.",
+                    "response": "Ответ сервера получен не полностью. Повторите вход.",
+                    "server": "Ошибка сервера входа. Повторите попытку позже.",
+                    "bad_password": "Проверьте ссылку и пароль.",
+                    "too_many_attempts": "Слишком много попыток. Попробуйте позже.",
+                }
+                hint.config(text=messages.get(res.get("error"), "Сервер отклонил вход. Проверьте данные."))
+                for widget in (link, pwd, submit):
+                    widget.config(state="normal")
+                submit.config(text="Войти")
                 return
-            # v17: привязываем устройство — без него не сработает «старт только из приложения»
-            dev = self.api.claim_device("Приложение OTP")
             self.cfg.update({"token": self.api.token, "slug": self.api.slug,
                              "device": dev or self.cfg.get("device") or "",
                              "name": res.get("fio") or "",
@@ -3021,7 +3037,22 @@ class App:
             result["ok"] = True
             root.destroy()
 
-        tk.Button(root, text="Войти", command=go, width=18).pack(pady=14)
+        def go(_=None):
+            if submit["state"] == "disabled":
+                return
+            code, password = parse_code(link.get()), pwd.get()
+            if not password:
+                hint.config(text="Введите пароль.")
+                return
+            for widget in (link, pwd, submit):
+                widget.config(state="disabled")
+            hint.config(text="Проверяем данные входа…")
+            submit.config(text="Выполняется вход…")
+            threading.Thread(target=request, args=(code, password), daemon=True).start()
+            root.after(100, poll)
+
+        submit = tk.Button(root, text="Войти", command=go, width=22)
+        submit.pack(pady=10)
         pwd.bind("<Return>", go)
         link.focus_set()
         root.mainloop()

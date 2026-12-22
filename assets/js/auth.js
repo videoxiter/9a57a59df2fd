@@ -9,7 +9,15 @@
     return window.OTP_CLOUD_CFG || null;
   };
   var KEY = function (slug) { return "otp_sess_" + slug; };
-  function tok(slug) { try { return localStorage.getItem(KEY(slug)); } catch (e) { return null; } }
+  // Отказ сервера действует только в этой вкладке для конкретного значения.
+  // Сохранённые сессии и свежий вход в соседней вкладке не меняем.
+  const rejected = new Map();
+  function tok(slug) {
+    try {
+      const t = localStorage.getItem(KEY(slug));
+      return t && t !== rejected.get(slug) ? t : null;
+    } catch (_) { return null; }
+  }
   /* Любой сохранённый токен: страница могла быть открыта после входа под другим кодом
      (внутренний slug вместо кода страницы) — тогда ключ не совпадает. */
   function anyTok() {
@@ -37,6 +45,17 @@
     }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); });
   }
 
+  async function readProfile(name, slug, timeout) {
+    const own = tok(slug);
+    const read = token => rpc(name, {p_token: token, p_slug: slug}, AbortSignal.timeout(timeout));
+    const result = await read(own || tok("admin"));
+    if (result?.error === "auth" && own && tok("admin") && own === tok(slug)) {
+      rejected.set(slug, own);
+      return read(tok("admin"));
+    }
+    return result;
+  }
+
   var API = {
     token: tok,
     logout: clearTok,
@@ -50,7 +69,7 @@
       }).catch(function () { return false; });
     },
     login: function (slug, pass) {
-      return rpc("otp_login", { p_slug: slug, p_pass: pass }).then(function (res) {
+      return rpc("otp_login", { p_slug: slug, p_pass: pass }, AbortSignal.timeout(12000)).then(function (res) {
         if (res && res.ok && res.token) { setTok(slug, res.token); return res; }
         return res || { ok: false, error: "unknown" };
       });
@@ -322,16 +341,14 @@
         });
     },
     startProfile: function (slug) {
-      return rpc("otp_profile_get_start", { p_token: tok(slug) || tok("admin"), p_slug: slug },
-        AbortSignal.timeout(6000));
+      return readProfile("otp_profile_get_start", slug, 6000);
     },
     startIssue: function (slug, stage) {
       return rpc("otp_start_issue", { p_token: tok(slug) || tok("admin"), p_stage: stage },
         AbortSignal.timeout(3000));
     },
     profileGet: function (slug) {
-      var t = tok(slug) || tok("admin");
-      return rpc("otp_profile_get", { p_token: t, p_slug: slug })
+      return readProfile("otp_profile_get", slug, 15000)
         .catch(function () { return { ok: false, error: "net" }; });
     },
     dataGet: function () {
