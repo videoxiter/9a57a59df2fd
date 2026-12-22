@@ -212,22 +212,27 @@ async function main() {
       await page.waitForFunction(() => document.querySelector("[data-act=absence]")?.classList.contains("is-run"));
       assert.equal(await page.locator("[data-act=absence]").isDisabled(), phone);
       if (scenario.startsWith("mac-")) {
+        async function expectSent(matches, message) {
+          const until = Date.now() + 5000;
+          while (!written.some(matches) && Date.now() < until) await page.waitForTimeout(25);
+          assert.ok(written.some(matches), message);
+        }
         events = [];
         await page.reload();
         await page.locator("[data-act=start]:not(:disabled)").waitFor();
         await page.locator("[data-act=start]").click();
         await page.locator("[data-act=start]").click();
         await page.waitForFunction(() => document.querySelector("[data-act=start]")?.classList.contains("is-used"));
-        assert.ok(written.some(row => row.type === "shift_start"), "macOS: начало смены отправлено");
+        await expectSent(row => row.type === "shift_start", "macOS: начало смены отправлено");
         await page.locator("[data-act=slot-lunch]").click();
         await page.locator("[data-act=slot-lunch]").click();
         await page.waitForFunction(() => document.querySelector("[data-act=slot-lunch]")?.classList.contains("is-run"));
-        assert.ok(written.some(row => row.type === "break_start" && row.slot === "lunch"), "macOS: обед отправлен");
+        await expectSent(row => row.type === "break_start" && row.slot === "lunch", "macOS: обед отправлен");
         await page.waitForFunction(() => Date.now() - window.__stLastAct?.at >= 3000);
         await page.locator("[data-act=slot-lunch]").click();
         await page.locator("[data-act=slot-lunch]").click();
         await page.waitForFunction(() => !document.querySelector("[data-act=slot-lunch]")?.classList.contains("is-run"));
-        assert.ok(written.some(row => row.type === "break_end" && row.slot === "lunch"), "macOS: возврат отправлен");
+        await expectSent(row => row.type === "break_end" && row.slot === "lunch", "macOS: возврат отправлен");
       }
       if (scenario === "windows") {
         const queued = { id: "qa-outbox", empSlug: slug, day, type: "absence_end",
