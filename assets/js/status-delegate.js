@@ -86,6 +86,30 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const button = (target, name) => `<button class="op-status-btn" type="button" data-status-for="${esc(target)}"
     aria-label="Изменить статус — ${esc(name)}">Статус</button>`;
+  const deliveryLabel = state => ({
+    sent:"Телемост подтвердил отправку личного сообщения.",
+    pending:"Личное сообщение в очереди. Повторять действие не нужно.",
+    sending:"Ожидаем подтверждения Телемоста.",
+    obsolete:"Изменение уже неактуально.",
+    unknown:"Ответ Телемоста потерян. Повторная отправка остановлена во избежание дубля.",
+    unchanged:"Это время уже установлено. Новое сообщение не отправлялось."
+  })[state] || "Подтверждения отправки пока нет.";
+  function notice(text) {
+    document.getElementById("otp-end-toast")?.remove();
+    const card = document.createElement("aside");
+    card.id = "otp-end-toast";
+    card.setAttribute("role","status");
+    card.style.cssText = "position:fixed;bottom:18px;right:18px;max-width:min(360px,calc(100vw - 36px));padding:16px;box-sizing:border-box;border:1px solid #65dcca;border-radius:16px;background:#102637;color:#fff;z-index:9999;white-space:pre-line;line-height:1.55;box-shadow:0 6px 26px #0005";
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label","Закрыть уведомление");
+    close.style.cssText="float:right;border:0;color:inherit;background:transparent;font-size:22px;cursor:pointer";
+    close.onclick = () => card.remove();
+    card.append(close,document.createTextNode(text));
+    document.body.appendChild(card);
+    setTimeout(() => card.remove(),18000);
+  }
   const mounted = new WeakSet();
   function mount(box, request, refresh) {
     if (mounted.has(box)) return;
@@ -101,6 +125,7 @@
         <h3>Изменить статус</h3>
         <p data-employee></p>
         <p data-deadline hidden></p>
+        <details data-history hidden><summary>История времени окончания</summary><div style="max-height:160px;overflow:auto"></div></details>
         <label data-time hidden>Работает до (МСК, сегодня) <input name="until" type="time" step="60"></label>
         <label data-action-wrap hidden>Действие <select name="action"></select></label>
         <div data-reason hidden>
@@ -161,6 +186,15 @@
         form.querySelector("[data-employee]").textContent = data.name;
         revision = data.revision;
         status = data;
+        const history = form.querySelector("[data-history]");
+        history.hidden = !data.endHistory?.length;
+        history.querySelector("div").replaceChildren(...(data.endHistory || []).map(row => {
+          const entry = document.createElement("p");
+          const when = new Date(row.at).toLocaleTimeString("ru-RU",{timeZone:"Europe/Moscow"});
+          entry.textContent = when + " МСК · " + row.actor + " · " + (row.previous || "по графику") +
+            " → " + (row.until || "ограничение снято") + ". " + deliveryLabel(row.state);
+          return entry;
+        }));
         form.elements.until.value = data.until || "";
         const deadline = form.querySelector("[data-deadline]");
         deadline.hidden = !data.until;
@@ -198,6 +232,10 @@
           reason: action === "set_end" ? form.elements.until.value : action === "absence_start" ? text : null }).catch(() => null);
         picker.disabled = close.disabled = false;
         if (result?.ok) {
+          if (action === "set_end" || action === "clear_end") {
+            notice(status.name + "\n" + (action === "set_end" ? "Работает до " + form.elements.until.value + " МСК." :
+              "Ограничение снято.") + "\n" + deliveryLabel(result.delivery));
+          }
           dialog.close();
           refresh();
         } else if (result?.error === "status_changed") {
@@ -211,5 +249,5 @@
       await load();
     });
   }
-  window.OTP_STATUS_DELEGATE = { mount, button, confirmStop };
+  window.OTP_STATUS_DELEGATE = { mount, button, confirmStop, notice };
 })();

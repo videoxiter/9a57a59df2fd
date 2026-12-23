@@ -92,7 +92,7 @@
   function loadProfileJs() {
     if (document.body.dataset.section === "start") {
       var delegate = document.createElement("script");
-      delegate.src = PREFIX + "assets/js/status-delegate.js?v=20261223-410";
+      delegate.src = PREFIX + "assets/js/status-delegate.js?v=20261223-411";
       delegate.onload = delegate.onerror = loadShiftReminders;
       document.body.appendChild(delegate);
     } else loadShiftReminders();
@@ -356,7 +356,7 @@
       '<button type="button" class="btn btn-primary">Скопировать отчёт</button> <span role="status"></span>';
     const output = details.querySelector("pre");
     function report() {
-      output.textContent = ["ОТП 4.1.0 · стартовая · " + new Date().toLocaleString("ru-RU", {timeZone:"Europe/Moscow"}) + " МСК",
+      output.textContent = ["ОТП 4.1.1 · стартовая · " + new Date().toLocaleString("ru-RU", {timeZone:"Europe/Moscow"}) + " МСК",
         navigator.onLine ? "Браузер в сети" : "Браузер вне сети", ...history,
         "Ожидают отправки сообщения диагностики — " + readQueue().length].join("\n");
     }
@@ -440,11 +440,11 @@
         script("calendar", "20261216-north-visible"),
         script("live-schedule", "20261223-55"),
         script("shift-reminders", "20261221-absence"),
-        script("status-delegate", "20261223-410")
+        script("status-delegate", "20261223-411")
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261223-410");
+      await script("profile", "20261223-411");
       window.otpConnection.mount();
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {

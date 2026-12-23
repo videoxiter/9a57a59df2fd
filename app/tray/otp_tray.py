@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "4.1.0"
+VERSION = "4.1.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -2383,6 +2383,27 @@ class App:
                 self.cfg["shift_request_toasts"] = pending
                 save_config(self.cfg)
 
+    def notify_work_until(self, rows):
+        """Показываем только актуальное уведомление с последней сверки."""
+        starts = [row for row in rows if row.get("type") in ("shift_start", "shift_stop")]
+        row = max(starts, key=lambda e: parse_at(e.get("at")), default={})
+        notice = row.get("end_notice") or {}
+        if row.get("type") != "shift_start" or not notice.get("id") or not notice.get("text"):
+            return
+        key = str(self.api.slug) + "|" + str(notice["id"])
+        if self.cfg.get("work_until_seen") == key:
+            return
+        icon = getattr(self, "icon", None)
+        if not icon or not getattr(icon, "visible", False):
+            return
+        try:
+            icon.notify(notice["text"], "ОТП · Окончание смены")
+        except Exception as error:
+            log("Окончание смены: показ отложен %r" % (error,))
+            return
+        self.cfg["work_until_seen"] = key
+        self.push_feed(notice["text"])
+
     def flush_publication_toasts(self):
         if not self.icon or not getattr(self.icon, "visible", False):
             return
@@ -2437,6 +2458,10 @@ class App:
             day = datetime.now(TZ).date().isoformat()
             self._retry_event()
             self.events = self.api.events_today()
+            try:
+                self.notify_work_until(self.events)
+            except Exception as error:
+                log("Окончание смены: уведомление недоступно %r" % (error,))
             self._events_day = day
             self._last_marks_sync = datetime.now(TZ).strftime("%d.%m %H:%M:%S МСК")
             self._state_online = day == datetime.now(TZ).date().isoformat()

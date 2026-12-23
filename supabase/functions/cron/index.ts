@@ -79,12 +79,44 @@ async function send(text: string, login?: string, userId?: string, threadId?: nu
   } catch (error) { return { ok: false, error: String(error) }; }
 }
 
+// Резервируем одну фазу ревизии для обоих путей: немедленного и минутного.
+async function deliverEnd(revision: string, phase: string) {
+  const item = await sb("rpc/otp_end_claim", {
+    method:"POST",body:JSON.stringify({p_revision:revision,p_phase:phase}),
+  });
+  const path = "otp_end_delivery?revision=eq." + encodeURIComponent(revision) + "&phase=eq." + phase;
+  if (!item?.text) return (await sb(path + "&select=state"))?.[0]?.state || "pending";
+  const raw = String(LOGINS[String(item.fio).trim()] || "").trim();
+  const uid = raw.startsWith("id:") ? raw.slice(3).trim() : "";
+  const login = raw.startsWith("id:") ? "" : raw;
+  // Никогда не подставлять общий чат, даже при пустом личном адресе.
+  const res = login || uid ? await send(item.text,login,uid) : {ok:false,rejected:true};
+  // При потере ответа после отправки повтор может создать дубль.
+  const beforeConnect = typeof res.error === "string" &&
+    /dns error|failed to lookup address|connection refused|network is unreachable|connect error/i.test(res.error);
+  const retry = res.rejected || res.error?.ok === false || beforeConnect;
+  const state = res.ok ? "sent" : retry ? "pending" : "unknown";
+  await sb(path + "&state=eq.sending", {
+    method:"PATCH", headers:{Prefer:"return=minimal"},
+    body:JSON.stringify({state, message_id:res.message_id == null ? null : String(res.message_id),
+      sent_at:res.ok ? new Date().toISOString() : null}),
+  });
+  return state;
+}
+
 const hhmm = (ms: number) => {
   const d = new Date(ms);
   return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
 };
 
 Deno.serve(async (req?: Request) => {
+  const revision = req?.headers?.get("x-otp-end-revision");
+  if (revision) {
+    if (req?.method !== "POST" || !KEY || KEY !== Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
+        req.headers.get("apikey") !== KEY || !/^[0-9a-f-]{36}$/i.test(revision)) return json({ok:false},403);
+    try { return json({delivery:await deliverEnd(revision,"change")}); }
+    catch { return json({delivery:"pending"},503); }
+  }
   // Проверка выпуска без отправки сообщений и без раскрытия адресов/секретов.
   if (req?.method === "GET") {
     const staff: any[] = await sb("otp_staff?select=slug,fio&active=eq.true");
@@ -102,6 +134,11 @@ Deno.serve(async (req?: Request) => {
     const monthKey = today.slice(0, 7);
     const dayNum = String(+today.slice(8, 10));
     const nowMs = Date.now();
+    try {
+      const queued = await sb("otp_end_delivery?select=revision,phase&state=eq.pending&ready_at=lte." +
+        encodeURIComponent(new Date(nowMs).toISOString()) + "&order=ready_at.asc&limit=40");
+      if (Array.isArray(queued)) await Promise.allSettled(queued.map(q => deliverEnd(q.revision,q.phase)));
+    } catch { console.warn("Не удалось прочитать очередь времени окончания"); }
 
     // v5 (P1.5): график — сначала из БД (дашборд копирует туда актуальный
     // график с действующей версии сайта): откат Pages не закрутит

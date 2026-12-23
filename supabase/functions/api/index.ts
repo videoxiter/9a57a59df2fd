@@ -125,6 +125,15 @@ Deno.serve(async (req: Request) => {
     });
     if (!result.ok) return json({ ok: false, error: "action_unavailable" }, 502);
     const response = await result.json();
+    if (response.ok && response.endRevision && (action === "set_end" || action === "clear_end")) {
+      try {
+        const dispatch = await fetch(SB + "/functions/v1/cron", {
+          method:"POST",redirect:"error",signal:AbortSignal.timeout(10500),
+          headers:{apikey:SRV,Authorization:"Bearer " + SRV,"x-otp-end-revision":response.endRevision},
+        });
+        if (dispatch.ok) response.delivery = (await dispatch.json()).delivery || "pending";
+      } catch { /* Сохранённое задание проверит минутный обработчик. */ }
+    }
     if (Array.isArray(response.actions)) response.actions = response.actions.filter((item: string) => !prohibited(item));
     return json(response);
   }
