@@ -140,7 +140,21 @@ def exercise(window=False):
     return packets
 
 
+def check_duplicate_return():
+    for begin, web, app in [("10:02:52.807", "11:01:09.533", "11:03:02"),
+                            ("10:01:24.842", "10:59:38.846", "11:01:27")]:
+        def mark(kind, at):
+            return {"type": kind, "slot": "lunch" if kind.startswith("break") else None,
+                    "at": "2026-12-23T" + at + "+00:00"}
+        rows = [mark("shift_start", "06:00:00"), mark("break_start", begin),
+                mark("break_end", web), mark("shift_stop", "11:10:00")]
+        expected = tray.compute_state(rows)
+        assert tray.compute_state(rows + [mark("break_end", app)]) == expected
+        assert tray.compute_state(rows[:2] + [mark("break_end", app)] + rows[2:]) == expected
+
+
 if __name__ == "__main__":
+    check_duplicate_return()
     result = exercise("--window" in sys.argv)
     print(json.dumps(result, ensure_ascii=False) if "--packets" in sys.argv else
           f"Проверены {len(result)} действий приложения: смена, три перерыва, отсутствие и возврат.")

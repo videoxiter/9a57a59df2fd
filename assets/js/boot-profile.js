@@ -349,14 +349,14 @@
     setInterval(() => { if (readQueue().length) retry(); }, 30000);
     retry();
 
-    const details = document.createElement("details");
+    const details = document.createElement("details"); details.id = "otp-connection";
     details.style.cssText = "margin:12px auto;max-width:100%;padding:12px;border:1px solid currentColor;border-radius:12px";
     details.innerHTML = '<summary style="cursor:pointer;font-weight:600">Диагностика связи</summary>' +
       '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px"></pre>' +
       '<button type="button" class="btn btn-primary">Скопировать отчёт</button> <span role="status"></span>';
     const output = details.querySelector("pre");
     function report() {
-      output.textContent = ["ОТП 4.0.0 · стартовая · " + new Date().toLocaleString("ru-RU", {timeZone:"Europe/Moscow"}) + " МСК",
+      output.textContent = ["ОТП 4.0.1 · стартовая · " + new Date().toLocaleString("ru-RU", {timeZone:"Europe/Moscow"}) + " МСК",
         navigator.onLine ? "Браузер в сети" : "Браузер вне сети", ...history,
         "Ожидают отправки сообщения диагностики — " + readQueue().length].join("\n");
     }
@@ -444,7 +444,7 @@
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261223-400");
+      await script("profile", "20261223-401");
       window.otpConnection.mount();
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {

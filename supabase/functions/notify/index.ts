@@ -6,7 +6,7 @@
 // Вызов: POST /functions/v1/notify  {"event": {"id","type","slot","reason","empName","empSlug","day","at"}}
 // Совместимость: {"kind":"shift_start","fio":"Иванов Иван"} — тоже работает.
 
-import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusTimeline, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
 
 const SB = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -66,7 +66,20 @@ Deno.serve(async (req: Request) => {
   let payload: any = {};
   try { payload = await req.json(); } catch { /* пусто */ }
 
-  const ev = payload.event || null;
+  let ev = payload.event || null;
+  if (ev?.id) {
+    try {
+      const [saved] = await sb(`otp_time_events?select=*&id=eq.${encodeURIComponent(ev.id)}&limit=1`);
+      if (!saved) return json({ok:true, skipped:"waiting for stored event"}, 202);
+      const field = saved.empSlug ? "empSlug" : "empName";
+      if (!saved[field]) return json({ok:false, error:"missing employee"}, 503);
+      const list = await sb(`otp_time_events?select=*&day=eq.${saved.day}&${field}=eq.${encodeURIComponent(saved[field])}&order=at.asc`);
+      ev = statusTimeline(list).find(e => e.aliases.includes(saved.id));
+      if (!ev || ev.obsolete) return json({ok:true, skipped:"inactive event"}, 202);
+    } catch {
+      return json({ok:false, error:"cannot verify event"}, 503);
+    }
+  }
   // день по Москве
   const day = String((ev && ev.day) || payload.day || new Date(Date.now() + TZ).toISOString().slice(0, 10));
   const type = String((ev && ev.type) || payload.kind || "");
@@ -87,26 +100,13 @@ Deno.serve(async (req: Request) => {
   }
   if (!fio) fio = "Сотрудник";
 
-  const text = statusText({ type, slot, reason }, fio) || String(payload.text || "");
+  const text = statusText(ev || { type, slot, reason }, fio) || String(payload.text || "");
   if (!text) return json({ ok: true, skipped: "unknown event" });
 
   // Старые отметки учитываются для событий, отправленных до выпуска.
   const evId = ev && ev.id ? String(ev.id) : "";
-  if (statusWebhookEnabled && evId) {
-    // Используем только событие, записанное в базе.
-    const saved = await sb(`otp_time_events?select=id,day,at,type,slot,reason,empName,empSlug&id=eq.${encodeURIComponent(evId)}&limit=1`)
-      .then(rows => Array.isArray(rows) ? rows[0] : null).catch(() => null);
-    if (saved?.id === evId) {
-      let savedFio = String(saved.empName || "").trim();
-      if ((!savedFio || savedFio === saved.empSlug) && saved.empSlug) {
-        const enc = encodeURIComponent(saved.empSlug);
-        const staff = await sb(`otp_staff?select=fio&or=(slug.eq.${enc},page_hash.eq.${enc})`).catch(() => []);
-        savedFio = String(staff?.[0]?.fio || "").trim();
-      }
-      if (await forwardStatus(sb, saved, statusText(saved, savedFio || "Сотрудник")) === "failed") {
-        console.warn("n8n: отправку статуса повторит cron");
-      }
-    }
+  if (statusWebhookEnabled && evId && await forwardStatus(sb, ev, text) === "failed") {
+    console.warn("n8n: отправку статуса повторит cron");
   }
   const key = evId ? `${day}:ev:${evId}:${type}:${fio}` : `${day}:${type}:${fio}:${Date.now()}`;
   try {

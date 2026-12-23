@@ -93,6 +93,39 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
   } };
 }
 (async () => {
+  for (const [begin, early, late] of [
+    ["10:02:52.807", "11:01:09.533", "11:03:02"],
+    ["10:01:24.842", "10:59:38.846", "11:01:27"],
+  ]) {
+    const opts = {slot:"lunch", delivered:false, state:{}, webhook:"https://hook.invalid"};
+    const cron = fixture(opts), live = fixture({...opts, functionName:"notify"});
+    const stamp = time => "2026-12-02T" + time + "Z";
+    const start = {...live.events[0], at:stamp(begin), created:stamp("11:00:10")};
+    const app = {...start, type:"break_end", id:"tray", at:stamp(late), created:stamp(late)};
+    const web = {...app, id:"web", at:stamp(early), created:stamp("11:06:05")};
+    live.events.splice(0,1,start,app);
+    await live.notify(app);
+    live.events.push(web);
+    cron.events.splice(0,1,web,app,start);
+    await Promise.all([live.notify(web), live.notify(start), cron.run()]);
+    assert.equal(live.messages.length, 1, "Один возврат без запоздалого приветствия");
+    assert.equal(live.posts.length + cron.posts.length, 1);
+    assert.match(live.messages[0].text, /снова в деле/);
+  }
+  {
+    const opts = {delivered:false, state:{}, webhook:"https://hook.invalid"};
+    const cron = fixture(opts), live = fixture({...opts,functionName:"notify"});
+    const rows = ["absence_start","absence_end","absence_end","absence_start","absence_end"].map((type,i) =>
+      ({...live.events[0], type, slot:"absence", id:"a"+i, at:new Date(now-60000+i*5000).toISOString()}));
+    for (const f of [cron,live]) f.events.splice(0,1,...rows);
+    await Promise.all([live.notify(rows[1]),live.notify(rows[2]),cron.run()]);
+    assert.equal(live.messages.length,2,"Два отдельных возврата, один дубль");
+    assert.equal(cron.posts.length+live.posts.length,2);
+    const late = fixture({slot:"lunch",minutes:55,delivered:false,functionName:"notify"});
+    late.events[0].created = new Date(now).toISOString();
+    await late.notify(late.events[0]);
+    assert.match(late.messages[0].text,/МСК.*задержкой/);
+  }
   const state = {};
   const cron = fixture({ start: true, delivered: false, state });
   const notify = fixture({ start: true, delivered: false, state, functionName: "notify" });

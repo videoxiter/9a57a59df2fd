@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "4.0.0"
+VERSION = "4.0.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -666,10 +666,12 @@ def compute_state(events: list) -> dict:
     used = set()
     no_stop = False
     running = False          # идёт ли счёт рабочего времени прямо сейчас
-    for e in sorted(events, key=lambda x: str(x.get("at", ""))):
+    for e in sorted(events, key=lambda x: parse_at(x.get("at"))):
         t = parse_at(e.get("at"))
         typ = e.get("type")
         if typ == "shift_start":
+            if started and not stopped:
+                continue
             started, last, active, stopped = t, t, None, None
             running = True
         elif typ == "shift_stop":
@@ -678,6 +680,8 @@ def compute_state(events: list) -> dict:
             running = False
             stopped, active = t, None
         elif typ == "break_start":
+            if e.get("slot") in used:
+                continue
             # перерыв (техперерыв, обед) — рабочее время останавливается
             if running and last:
                 acc += max(0.0, t - last)
@@ -693,6 +697,11 @@ def compute_state(events: list) -> dict:
             active = {"type": typ, "slot": e.get("slot") or "absence", "at": t,
                       "reason": e.get("reason") or "", "no_stop": no_stop}
         elif typ in ("break_end", "absence_end"):
+            # Повторный возврат с другого клиента не сбрасывает начало работы.
+            if not active or active["type"] != typ.replace("_end", "_start"):
+                continue
+            if typ == "break_end" and e.get("slot") and active["slot"] != e["slot"]:
+                continue
             if typ == "break_end":
                 used.add(e.get("slot") or "break")
             if typ == "absence_end" and no_stop:
@@ -715,7 +724,7 @@ def compute_state(events: list) -> dict:
     else:
         kind, label = "idle", "Смена не начата"
     return {"kind": kind, "label": label, "active": active, "started": started,
-            "stopped": stopped, "sec": int(acc), "used": used}
+            "stopped": stopped, "sec": int(acc + 0.5), "used": used}
 
 
 def hms(sec: int) -> str:
@@ -1948,10 +1957,16 @@ class App:
             # Если руководитель уже закончил тот же перерыв, не закрывать следующий.
             pair = {"break_end": "break_start", "absence_end": "absence_start",
                     "shift_stop": "shift_start"}.get(ev["type"])
-            boundaries = [r for r in rows if r.get("type") in (pair, ev["type"])]
+            boundaries = [r for r in rows if r.get("type") in (pair, ev["type"])
+                          and (ev["type"] != "break_end" or r.get("slot") == ev.get("slot"))]
             latest = max(boundaries, key=lambda r: parse_at(r["at"]), default=None)
-            if not (pair and latest and (latest["type"] == ev["type"]
-                                         or parse_at(latest["at"]) > parse_at(ev["at"]))):
+            earlier_return = (ev["type"] in ("break_end", "absence_end") and latest
+                              and latest["type"] == ev["type"]
+                              and parse_at(ev["at"]) < parse_at(latest["at"])
+                              and any(r["type"] == pair and parse_at(r["at"]) <= parse_at(ev["at"])
+                                      for r in boundaries))
+            if earlier_return or not (pair and latest and (latest["type"] == ev["type"]
+                                                          or parse_at(latest["at"]) > parse_at(ev["at"]))):
                 self._send_event(ev)
         self.cfg.pop("pending_event", None)
         save_config(self.cfg)

@@ -2131,17 +2131,31 @@ function robotMenuHtml() {
     const el = document.getElementById("st-outbox");
     if (!el) return;
     try {
-      const pend = stLocal().filter(row => row.empSlug === ME_SLUG).length;
+      const queue = stLocal().filter(row => row.empSlug === ME_SLUG).sort((a,b) => Date.parse(a.at) - Date.parse(b.at));
+      const pend = queue.length;
       if (!pend) { el.hidden = true; return; }
+      const first = queue[0];
+      const label = ({shift_start:"Начало смены", shift_stop:"Завершение смены",
+        absence_start:"Отсутствие", absence_end:"Возврат к работе",
+        break_start:first.slot === "lunch" ? "Обед" : "Перерыв",
+        break_end:first.slot === "lunch" ? "Возврат с обеда" : "Возврат с перерыва"})[first.type] || "Отметка";
+      const at = new Date(first.at);
+      const age = Math.max(0, Math.floor((Date.now() - at.getTime()) / 1000));
       const err = stLastErr();
       const when = err && err.at ? new Date(err.at).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit" }) : "";
       el.hidden = false;
       el.innerHTML = `<i class="ph-bold ph-cloud-arrow-up"></i>
-        <span><b>Не отправлено: ${pend}</b>. Отметки сохранены в этом браузере с исходным временем.
+        <span><b>Не отправлено: ${pend}</b>.  ${escHtml(label)} · ${at.toLocaleTimeString("ru-RU", {timeZone:"Europe/Moscow"})} МСК · ожидание ${Math.floor(age/60)} мин ${age%60} с.
+          Отметки сохранены в этом браузере с исходным временем. Повторно отмечаться не нужно.
           ${err ? ` ${escHtml(stErrText(err))}${when ? ` Последняя попытка в ${when} МСК.` : ""}`
             : " Если отправка задерживается, нажмите «Повторить»."}</span>
         <button class="st-out-btn" type="button" data-out-retry>Повторить</button>
+        ${document.getElementById("otp-connection") ? '<button class="st-out-btn" type="button" data-out-diagnostics>Диагностика связи</button>' : ""}
         ${stErrStatus(err) === 401 || err?.code === "not your event" ? '<button class="st-out-btn" type="button" data-out-login>Войти заново</button>' : ""}`;
+      el.querySelector("[data-out-diagnostics]")?.addEventListener("click", () => {
+        const panel = document.getElementById("otp-connection");
+        if (panel) { panel.open = true; panel.scrollIntoView({block:"center"}); }
+      });
       const retry = el.querySelector("[data-out-retry]");
       if (retry) retry.addEventListener("click", () => { retry.disabled = true; stFlush(); setTimeout(() => { retry.disabled = false; }, 1500); });
       const login = el.querySelector("[data-out-login]");
@@ -2329,6 +2343,7 @@ function robotMenuHtml() {
     const list = stLocal().filter((x) => x.id !== ev.id);
     list.push(ev); stLocalSave(list);
     sendingIds.add(ev.id);
+    renderStOutbox();
     traceEvent(ev, "send");
     return stApi("otp_time_events", {
       method: "POST",
@@ -2377,12 +2392,14 @@ function robotMenuHtml() {
     for (const e of sorted) {
       const t = Date.parse(e.at);
       if (!Number.isFinite(t)) continue;
-      if (e.type === "shift_start") { started = t; running = true; last = t; }
+      if (e.type === "shift_start") { if (started != null && stopped == null) continue; started = t; stopped = null; running = true; last = t; }
       else if (e.type === "shift_stop") { if (running) { acc += (t - last) - overlap(last, t); running = false; } stopped = t; }
       else if (e.type === "break_start") {
+        if (used.has(e.slot || "break") || active?.type === "break_start") continue;
         if (running) { acc += (t - last) - overlap(last, t); running = false; }
         active = { slot: e.slot || "break", reason: e.reason || "", at: t, type: "break_start" };
       } else if (e.type === "break_end") {
+        if (active?.type !== "break_start" || (e.slot && active.slot !== e.slot) || stopped != null) continue;
         used.add(e.slot || "break");
         if (!running) { running = true; last = t; }
         active = null;
@@ -2392,6 +2409,7 @@ function robotMenuHtml() {
         if (!noStopAbsence && running) { acc += (t - last) - overlap(last, t); running = false; }
         active = { slot: "absence", reason: e.reason || "", at: t, type: "absence_start" };
       } else if (e.type === "absence_end") {
+        if (active?.type !== "absence_start" || stopped != null) continue;
         if (noStopAbsence) noStopAbsence = false;          // время и так шло
         else if (!running) { running = true; last = t; }
         active = null;
@@ -2444,7 +2462,7 @@ function robotMenuHtml() {
     for (const e of (events || []).slice().sort((a, b) => new Date(a.at) - new Date(b.at))) {
       const t = new Date(e.at).getTime();
       if (e.type === "break_start" || e.type === "absence_start") {
-        open[e.slot || "absence"] = { at: t, reason: e.reason || "" };
+        open[e.slot || "absence"] ??= { at: t, reason: e.reason || "" };
       } else if (e.type === "break_end" || e.type === "absence_end") {
         const k = e.slot || "absence";
         const o = open[k];
@@ -3306,6 +3324,12 @@ function robotMenuHtml() {
     };
     stSync();
     window.addEventListener("otp:delivery", render);
+    const retryPending = () => {
+      if (stLocal().some(e => e.empSlug === ME_SLUG)) { renderStOutbox(); stFlush(); }
+    };
+    for (const name of ["online","pageshow","focus"]) window.addEventListener(name, retryPending);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) retryPending(); });
+    setInterval(retryPending, 10000);
     window.addEventListener("online", stSync);
     setInterval(stSync, 15000 + Math.floor(Math.random() * 1500));
     document.addEventListener("visibilitychange", stSync);

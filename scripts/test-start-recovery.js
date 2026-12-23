@@ -176,6 +176,8 @@ async function scenario(browser, data, mode) {
       await button.click({timeout:18000});
       if (await page.locator(".st-pend-cancel").count()) await page.locator("[data-act=slot-tech1]").click();
       await page.locator("#st-status").filter({hasText:/сохраняем отметку/i}).waitFor();
+      await page.locator("#st-outbox").filter({hasText:/Возврат с перерыва.*МСК.*ожидание/}).waitFor({timeout:5000});
+      await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
       await page.waitForFunction(() => localStorage.getItem("otp_time_events_v1") === "[]",null,{timeout:22000});
       await page.locator("#st-status").filter({hasText:"Работа"}).waitFor();
       assert.equal(writes.length,mode === "delayed" ? 2 : 1);
@@ -238,7 +240,8 @@ async function scenario(browser, data, mode) {
   try {
     if (!live) await scenario(browser, profiles.find(p=>p.employee.id==="agarov"), "connection");
     if (process.env.OTP_ONLY_CONNECTION) return;
-    await Promise.all(["delayed","lostReply"].map(mode => scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode)));
+    await Promise.all(["melnikov","agarov","eliseev"].flatMap(id =>
+      ["delayed","lostReply"].map(mode => scenario(browser,profiles.find(p => p.employee.id === id),mode))));
     if (process.env.OTP_ONLY_BREAK) return;
     for (const mode of ["queue","mixed","race"]) await scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode);
     for (const mode of (live ? ["normal"] : ["marks","normal","retry","slow","duplicate"])) {

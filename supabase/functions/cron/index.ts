@@ -12,7 +12,7 @@
 //   3. для активного перерыва/обеда дольше 15/60 минут — «затянулся»;
 //   4. пишет отправленные факты в otp_time_notices, чтобы не дублировать.
 
-import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
+import { claimDiscoEvent, forwardStatus, releaseDiscoEvent, statusTimeline, statusText, statusWebhookEnabled } from "../_shared/status-webhook.ts";
 
 const SB = Deno.env.get("SUPABASE_URL") || "";
 const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -128,7 +128,7 @@ Deno.serve(async (req?: Request) => {
     // пока дашборд не зеркалил график в otp_schedule_cache.
     const month = (sched.months || {})[monthKey] || {};
 
-    const events = await sb(`otp_time_events?select=*&day=eq.${today}&order=at.asc`) || [];
+    const rawEvents = await sb(`otp_time_events?select=*&day=eq.${today}&order=at.asc`) || [];
     const sent = new Set((await sb(`otp_time_notices?select=id&day=eq.${today}`) || []).map((n: any) => n.id));
     /* ключи без хвоста с ФИО: защита от дублей, если имя в ключе разошлось */
     const sentEventPrefix = new Set<string>(
@@ -158,13 +158,15 @@ Deno.serve(async (req?: Request) => {
     };
 
     const byEmp = new Map<string, any[]>();
-    for (const e of events) {
+    for (const e of rawEvents) {
       const k = await resolveFio(String(e.empSlug || ""), String(e.empName || ""));
       if (!byEmp.has(k)) byEmp.set(k, []);
       byEmp.get(k)!.push(e);
     }
 
 
+    for (const [fio, list] of byEmp) byEmp.set(fio, statusTimeline(list));
+    const events = [...byEmp.values()].flat().sort((a,b) => Date.parse(a.at)-Date.parse(b.at));
     const out: string[] = [];
     const errors: string[] = [];
     const notifyOnce = async (kind: string, emp: string, text: string, personal = false, threadId?: number, occurrence?: string) => {
@@ -346,7 +348,8 @@ Deno.serve(async (req?: Request) => {
         const stillOpen = async () => {
           const latest = await sb(`otp_time_events?select=id,at,type,slot&day=eq.${today}&empSlug=eq.${encodeURIComponent(start.empSlug)}&order=at.desc&limit=1`);
           const row = latest?.[0];
-          return row?.id === start.id && row.type === start.type && row.slot === start.slot && Date.parse(row.at) === at;
+          return row?.type === start.type && row.slot === start.slot &&
+            start.sources.some((e: any) => e.id === row.id && Date.parse(e.at) === Date.parse(row.at));
         };
         try {
           for (const personal of [false, true]) {
