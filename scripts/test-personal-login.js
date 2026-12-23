@@ -45,7 +45,7 @@ async function scenario(browser, mode, section="start/") {
         if (mode === "bad") return route.fulfill({json:{ok:false,error:"bad_password"}});
         return route.fulfill({json:{ok:true,token:"qa-issued",admin:mode==="admin"}});
       }
-      if (rpc === "otp_profile_get_start" || rpc === "otp_profile_get") {
+      if (rpc === "otp_profile_get_start" || rpc === "otp_profile_get" || (section === "graph/" && rpc === "otp_schedule_view")) {
         reads++;
         if (mode==="admin" && req.postDataJSON().p_token==="qa-expired") {
           return route.fulfill({json:{ok:false,error:"auth"}});

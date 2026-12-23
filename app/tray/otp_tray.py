@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.9.1"
+VERSION = "4.0.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -520,7 +520,7 @@ def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: i
     _transfer.details = ""
     started = time.monotonic()
     if isinstance(body, dict) and str(body.get("path", "")).startswith("otp_time_events"):
-        timeout = 8
+        timeout = 15 if body.get("method") == "GET" else 8
     data = json.dumps(body).encode("utf-8") if body is not None else None
 
     def go(ctx):
@@ -529,7 +529,7 @@ def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: i
             req.add_header("Content-Type", "application/json")
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             began = time.monotonic()
-            _transfer.details = f"заголовки за {(began - started)*1000:.0f} мс"
+            _transfer.details = f"HTTP {r.status} · заголовки за {(began - started)*1000:.0f} мс"
             try:
                 raw = r.read()
             except TimeoutError as error:
@@ -936,6 +936,13 @@ def connection_report(app):
     probe("График", lambda: check("otp_schedule_delta", {**profile, "p_revision": None}))
     if slug != "admin":
         probe("Смена сегодня", lambda: check("otp_schedule_view", {**profile, "p_view": "day"}))
+    if slug and token and slug != "admin" and (slug, token) == (api.slug, api.token):
+        def read_marks():
+            api.events_today()
+            return "успешно"
+        probe("Чтение отметок за сегодня", read_marks)
+        lines.append("Последняя успешная синхронизация отметок — " +
+                     getattr(app, "_last_marks_sync", "ещё не было за этот запуск"))
     probe("Уведомления", lambda: check("otp_schedule_notices", {}))
     pending = app.cfg.get("pending_event") or {}
     count = sum(k.startswith(str(slug) + "|") for k in list(app.cfg.get("notice_pending", {})))
@@ -1856,7 +1863,10 @@ class App:
                 self._post("break_end" if act.get("slot") == slot else "break_start", slot)
         except Exception as e:
             log("ошибка действия %s: %r" % (name, e))
-            self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи")
+            label = "Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи"
+            if getattr(self, "_last_marks_sync", None) and getattr(self, "_events_day", None) == datetime.now(TZ).date().isoformat():
+                label += " · расчёт по данным на " + self._last_marks_sync
+            self.state = dict(self.state, kind="offline", label=label)
         self.refresh()
         self.update_icon()
 
@@ -2400,20 +2410,24 @@ class App:
             self._retry_event()
             self.events = self.api.events_today()
             self._events_day = day
+            self._last_marks_sync = datetime.now(TZ).strftime("%d.%m %H:%M:%S МСК")
             self._state_online = day == datetime.now(TZ).date().isoformat()
             self.state = self.planned_state(compute_state(self.events or []))
         except Exception as e:
             self._state_online = False
             self.sync_error("Отметки", failure_text(e))
             log("нет связи при обновлении: %r" % (e,))
-            self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи")
+            label = "Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи"
+            if getattr(self, "_last_marks_sync", None) and getattr(self, "_events_day", None) == datetime.now(TZ).date().isoformat():
+                label += " · расчёт по данным на " + self._last_marks_sync
+            self.state = dict(self.state, kind="offline", label=label)
         self.update_icon()
         return self.state
 
     def display_state(self):
         """Пересчёт для окна без ожидания сетевого потока и без изменения отметок."""
         state, rows = self.state, self.events
-        if (rows and state.get("kind") in ("work", "pause", "absence")
+        if (rows and state.get("kind") in ("work", "pause", "absence", "offline")
                 and getattr(self, "_events_day", None) == datetime.now(TZ).date().isoformat()):
             return dict(state, sec=compute_state(list(rows))["sec"])
         return state
@@ -2696,11 +2710,16 @@ class App:
 
     def state_poll_loop(self):
         while self._alive:
-            time.sleep(POLL_SECONDS)
+            # Разносим фоновый опрос и пропускаем его во время активной синхронизации.
+            time.sleep(POLL_SECONDS + (time.monotonic_ns() % 3000) / 1000)
+            if not self.lock.acquire(blocking=False):
+                continue
             try:
                 self.refresh()
-            except Exception:
-                pass
+            except Exception as error:
+                self.sync_error("Обновление", failure_text(error))
+            finally:
+                self.lock.release()
 
     def _tray_ready(self, icon):
         """pystray вызывает setup после создания системного окна значка."""

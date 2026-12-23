@@ -63,6 +63,8 @@ class Messages(unittest.TestCase):
         self.assertIn("График — истекло", text)
         self.assertIn("Смена сегодня — успешно", text)
         self.assertIn("Уведомления — успешно", text)
+        app.api.events_today.assert_called_once_with()
+        self.assertIn("Чтение отметок за сегодня — успешно", text)
         self.assertNotIn(app.api.token, text)
         self.assertNotIn("private", text)
         app.api.add_event.assert_not_called()

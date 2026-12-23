@@ -112,6 +112,8 @@
           return row;
         });
       }
+      const trace = method === "GET" && String(path).startsWith("otp_time_events?select=*&day=eq.") && window.otpConnection;
+      const began = performance.now();
       return fetch(c.url.replace(/\/$/, "") + "/functions/v1/api", {
         method: "POST",
         headers: {
@@ -121,7 +123,13 @@
         },
         signal: signal, body: JSON.stringify({ token: tok(slug), path: path, method: method || "GET", body: body, event_sources: eventSources }),
       }).then(async function (r) {
-        if (r.ok) return r.json();
+        const headers = performance.now();
+        if (trace) trace.note("Отметки · HTTP " + r.status + " · до заголовков " + Math.round(headers - began) + " мс");
+        if (r.ok) {
+          const data = await r.json();
+          if (trace) trace.note("Чтение ответа · " + Math.round(performance.now() - headers) + " мс");
+          return data;
+        }
         var error = new Error("HTTP " + r.status);
         if (r.status === 403) error.code = (await r.json().catch(function () { return null; }))?.error;
         throw error;
@@ -346,7 +354,7 @@
       });
     },
     startProfile: function (slug) {
-      return readProfile("otp_profile_get_start", slug, 6000);
+      return readProfile("otp_profile_get_start", slug, 15000);
     },
     startIssue: function (slug, stage) {
       return rpc("otp_start_issue", { p_token: tok(slug) || tok("admin"), p_stage: stage },

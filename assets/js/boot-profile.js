@@ -317,7 +317,83 @@
   }
 
   // Стартовая не зависит от обменов, их оформления или ответов на опросы.
+  function startDiagnostics(slug) {
+    const history = [];
+    const key = "otp_issue_pending_v4_" + slug;
+    const valid = ["profile", "script", "init", "schedule", "events", "send"];
+    const readQueue = () => {
+      try {
+        const list = JSON.parse(localStorage.getItem(key) || "[]");
+        return Array.isArray(list) ? list.filter(s => valid.includes(s)) : [];
+      } catch { return []; }
+    };
+    const saveQueue = list => { try { localStorage.setItem(key, JSON.stringify(list)); } catch {} };
+    let sending = false;
+    async function flush() {
+      if (sending || !navigator.onLine || !A.startIssue) return;
+      sending = true;
+      try {
+        for (const stage of readQueue()) {
+          if (await A.startIssue(slug, stage) !== true) break;
+          saveQueue(readQueue().filter(s => s !== stage));
+        }
+      } catch { /* Оставляем до следующей попытки. */ }
+      finally { sending = false; }
+    }
+    function retry() {
+      if (navigator.locks?.request) {
+        navigator.locks.request(key, flush).catch(() => {});
+      } else flush();
+    }
+    window.addEventListener("online", retry);
+    setInterval(() => { if (readQueue().length) retry(); }, 30000);
+    retry();
+
+    const details = document.createElement("details");
+    details.style.cssText = "margin:12px auto;max-width:100%;padding:12px;border:1px solid currentColor;border-radius:12px";
+    details.innerHTML = '<summary style="cursor:pointer;font-weight:600">Диагностика связи</summary>' +
+      '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px"></pre>' +
+      '<button type="button" class="btn btn-primary">Скопировать отчёт</button> <span role="status"></span>';
+    const output = details.querySelector("pre");
+    function report() {
+      output.textContent = ["ОТП 4.0.0 · стартовая · " + new Date().toLocaleString("ru-RU", {timeZone:"Europe/Moscow"}) + " МСК",
+        navigator.onLine ? "Браузер в сети" : "Браузер вне сети", ...history,
+        "Ожидают отправки сообщения диагностики — " + readQueue().length].join("\n");
+    }
+    report();
+    details.ontoggle = report;
+    details.querySelector("button").onclick = async () => {
+      report();
+      const label = details.querySelector("span");
+      try { await navigator.clipboard.writeText(output.textContent); label.textContent = "Отчёт скопирован"; }
+      catch {
+        const range = document.createRange();
+        range.selectNodeContents(output);
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+        label.textContent = "Нажмите Ctrl+C";
+      }
+    };
+    window.otpConnection = {
+      mount() { (document.getElementById("st-notifications") || root).insertAdjacentElement("afterend", details); },
+      note(message) {
+        history.push(new Date().toLocaleTimeString("ru-RU", {timeZone:"Europe/Moscow"}) + " · " + message);
+        if (history.length > 18) history.shift();
+        report();
+      },
+      issue(stage) {
+        if (!valid.includes(stage)) return;
+        const list = readQueue();
+        if (!list.includes(stage)) saveQueue([...list, stage]);
+        if (readQueue().includes(stage)) retry();
+        else A.startIssue(slug, stage).catch(() => {});
+      }
+    };
+    window.otpConnection.mount();
+  }
+
   async function startPage(slug) {
+    startDiagnostics(slug);
     window.OTP_START_BOOT = true;
     const status = document.getElementById("otp-start-info");
     const tell = text => { if (status) status.textContent = text; };
@@ -330,14 +406,16 @@
         const recent = JSON.parse(localStorage.getItem(key) || "[]");
         localStorage.setItem(key, JSON.stringify([...recent.slice(-9), { stage, file, at: Date.now() }]));
       } catch (_) {}
-      A.startIssue(slug, stage).catch(() => {});
+      window.otpConnection.issue(stage);
     }
     window.OTP_START_ISSUE = issue;
     let data;
     for (let attempt = 1; attempt <= 3; attempt++) {
+      window.otpConnection.note("Профиль · попытка " + attempt);
       tell("Загружаем стартовую страницу. Попытка " + attempt + " из 3.");
       try {
         data = await A.startProfile(slug);
+        window.otpConnection.note(data?.ok ? "Профиль получен" : "Профиль отклонён");
         if (!data?.ok) {
           if (data?.error === "auth") { root.replaceChildren(); showGate("Срок входа истёк. Войдите снова."); return; }
           if (data?.error === "forbidden") { fail("Нет доступа к этой странице.", false); return; }
@@ -347,6 +425,7 @@
         break;
       } catch (error) {
         diagnostic("profile", error.name === "TimeoutError" ? "timeout" : error.name === "SyntaxError" ? "response" : "network");
+        window.otpConnection.note("Профиль · " + (error.name === "TimeoutError" ? "истекло время" : error.name === "SyntaxError" ? "ошибка данных" : "ошибка загрузки"));
         issue("profile");
         if (attempt === 3) { fail("Не удалось получить профиль. Проверьте соединение и повторите загрузку.", true); return; }
         await new Promise(resolve => setTimeout(resolve, 400 * attempt));
@@ -365,7 +444,8 @@
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261223-55");
+      await script("profile", "20261223-400");
+      window.otpConnection.mount();
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {
         if (window.OTP_START_READY || document.querySelector(".auth-gate")) return;

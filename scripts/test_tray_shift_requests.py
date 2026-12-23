@@ -207,15 +207,28 @@ class ShiftRequestNoticesTest(unittest.TestCase):
         self.assertEqual(targets.count("poll_loop"), 1)
         self.assertEqual(targets.count("state_poll_loop"), 1)
 
-    def test_state_refreshes_every_twenty_seconds_independently_of_poll(self):
+    def test_state_refreshes_with_jitter_independently_of_poll(self):
         app = self.app()
+        app.lock = threading.RLock()
         app._alive = True
         app.refresh = Mock(side_effect=lambda: setattr(app, "_alive", False))
         with patch.object(otp_tray.time, "sleep") as sleep:
             app.state_poll_loop()
         self.assertEqual(otp_tray.POLL_SECONDS, 20)
-        sleep.assert_called_once_with(20)
+        sleep.assert_called_once()
+        self.assertTrue(20 <= sleep.call_args.args[0] < 23)
         app.refresh.assert_called_once()
+
+    def test_busy_refresh_skips_background_read(self):
+        app = self.app()
+        app.lock = threading.Lock()
+        app.lock.acquire()
+        app.refresh = Mock()
+        app._alive = True
+        with patch.object(otp_tray.time, "sleep", side_effect=lambda _: setattr(app, "_alive", False)):
+            app.state_poll_loop()
+        app.refresh.assert_not_called()
+        self.assertTrue(app.lock.locked())
 
     def test_schedule_poll_waits_one_minute_between_checks(self):
         app = self.app()

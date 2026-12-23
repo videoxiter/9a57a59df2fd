@@ -20,6 +20,13 @@ async function scenario(browser, data, mode) {
   const context = await browser.newContext({ timezoneId: "Europe/Moscow", serviceWorkers: "block" });
   try {
     const page = await context.newPage();
+    if (mode === "connection") await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {value:{writeText: async text => { window.qaCopy = text; }}});
+      if (!sessionStorage.getItem("testedQueue")) {
+        localStorage.setItem("otp_time_events_v1","{}");
+        sessionStorage.setItem("testedQueue","1");
+      }
+    });
     const returning = mode === "delayed" || mode === "lostReply";
     const replay = mode === "queue" || mode === "mixed";
     await page.clock.install({time:new Date(day + (returning ? "T10:59:35+03:00" : replay ? "T09:50:04+03:00" : "T08:55:00+03:00"))});
@@ -36,6 +43,7 @@ async function scenario(browser, data, mode) {
     }, slug);
     const errors = [], writes = [], issues = [];
     let reads = 0, events = [], scripts = 0, notices = 0;
+    let markReads = 0;
     let releaseMarks;
     const marks = new Promise(resolve => { releaseMarks = resolve; });
     if (returning) events.push(
@@ -80,11 +88,18 @@ async function scenario(browser, data, mode) {
         else json = {ok:true, payload};
       } else if (rpc === "otp_start_issue") {
         issues.push(body.p_stage);
+        if (mode === "connection" && body.p_stage === "events" && issues.filter(s=>s==="events").length === 1) return route.abort();
         json = true;
       } else if (rpc === "otp_check_session") json = {ok:true,slug,admin:false};
       else if (rpc === "api") {
         json = [];
         if (body.path.startsWith("otp_time_events")) {
+          if (mode === "connection" && body.path.includes("select=*&day=eq.")) {
+            const read = ++markReads;
+            if (read === 1) await new Promise(resolve => setTimeout(resolve,6800));
+            if (read === 2) return route.fulfill({status:200,body:"[{"});
+            events = [{id:"qa",empSlug:slug,type:"shift_start",day,at:day+"T05:30:00Z"}];
+          }
           if (mode === "marks" && body.path.includes("select=*&day=eq.")) {
             await marks;
             events = [{id:"started",empSlug:slug,type:"shift_start",day,at:day+"T05:30:00Z"}];
@@ -110,6 +125,38 @@ async function scenario(browser, data, mode) {
       return route.fulfill({json});
     });
     await page.goto(base + "team/" + slug + "/start/", { waitUntil:"domcontentloaded" });
+    if (mode === "connection") {
+      const current = page.locator("#st-status");
+      const button = page.locator("[data-act=start]");
+      await current.filter({hasText:"Проверяем отметки"}).waitFor();
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await current.filter({hasText:"Работа"}).waitFor({timeout:12500});
+      assert.equal(markReads, 1);
+      assert.ok(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("otp_time_events_v1_recovery_") && localStorage[k] === "{}")));
+      await page.reload({waitUntil:"domcontentloaded"});
+      await page.getByText(/расчёт по данным на/).first().waitFor();
+      assert.ok(await button.isDisabled());
+      assert.equal(await current.textContent(),"Работа");
+      await page.locator("summary").filter({hasText:"Диагностика связи"}).click();
+      const report = page.locator("details").filter({hasText:"Диагностика связи"}).locator("pre");
+      await page.waitForFunction(() => document.querySelector("#st-status")?.parentElement.textContent.includes("Повторяем"));
+      assert.match(await report.textContent(), /ошибка|повреждённый/);
+      await page.getByRole("button",{name:"Скопировать отчёт"}).click();
+      const copied = await page.evaluate(() => window.qaCopy);
+      assert.match(copied, /HTTP 200/);
+      assert.doesNotMatch(copied, /qa-local|empSlug|token|Bearer/);
+      await page.waitForFunction(() => document.querySelector("#st-status")?.parentElement.textContent.indexOf("расчёт по данным") === -1);
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await page.waitForFunction(() => Object.keys(localStorage).some(k => k.startsWith("otp_issue_pending_v4_") && localStorage[k] === "[]"));
+      assert.equal(issues.filter(s=>s==="events").length,2);
+      assert.equal(writes.length,0);
+      assert.deepEqual(errors,[]);
+      console.log("Проверены задержка 6,8 с, фокус, кеш, ошибка ответа и повтор диагностики", data.employee.id);
+      return;
+    }
     if (mode === "marks") {
       const start = page.locator("[data-act=start]");
       await page.getByText("Проверяем отметки…",{exact:true}).waitFor({timeout:8000});
@@ -153,15 +200,16 @@ async function scenario(browser, data, mode) {
     }
     if (mode === "deny") await page.locator(".auth-gate").waitFor();
     else if (mode === "broken" || mode === "timeout") {
-      await page.getByRole("button",{name:"Повторить",exact:true}).waitFor();
+      await page.getByRole("button",{name:"Повторить",exact:true}).waitFor({timeout:52000});
       assert.equal(mode === "broken" ? scripts : reads, 3);
+      await page.getByText("Диагностика связи",{exact:true}).waitFor();
     } else {
       const button = page.locator("#st-actions [data-act=start]");
       await button.click({timeout:26000});
       await page.locator(".st-pend-cancel").waitFor({timeout:3000});
       if (mode !== "normal") await button.click();
       if (mode === "slow" || mode === "events") {
-        await page.locator("#st-start-check").filter({hasText:/Не удалось/}).waitFor({timeout:13500});
+        await page.locator("#st-start-check").filter({hasText:/Не удалось/}).waitFor({timeout:20000});
         assert.equal(await button.isEnabled(),true);
       } else {
         if (mode === "race") await page.getByText("Начало смены уже отмечено.", {exact:true}).waitFor();
@@ -188,6 +236,8 @@ async function scenario(browser, data, mode) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"});
   try {
+    if (!live) await scenario(browser, profiles.find(p=>p.employee.id==="agarov"), "connection");
+    if (process.env.OTP_ONLY_CONNECTION) return;
     await Promise.all(["delayed","lostReply"].map(mode => scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode)));
     if (process.env.OTP_ONLY_BREAK) return;
     for (const mode of ["queue","mixed","race"]) await scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode);

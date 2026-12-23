@@ -2188,8 +2188,34 @@ function robotMenuHtml() {
         throw e;
       });
   }
-  const stLocal = () => { try { return JSON.parse(localStorage.getItem(ST_KEY) || "[]"); } catch (e) { return []; } };
-  const stLocalSave = (list) => { try { localStorage.setItem(ST_KEY, JSON.stringify(list)); } catch (e) {} };
+  let queueReadOnly = false;
+  function stLocal() {
+    try {
+      const raw = localStorage.getItem(ST_KEY);
+      queueReadOnly = false;
+      if (raw === null) return [];
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { parsed = null; }
+      const rows = Array.isArray(parsed) ? parsed.filter(row => row && typeof row === "object"
+        && typeof row.empSlug === "string" && typeof row.id === "string"
+        && typeof row.day === "string" && typeof row.type === "string" && typeof row.at === "string") : [];
+      if (!Array.isArray(parsed) || rows.length !== parsed.length) {
+        window.otpConnection?.note("Очередь · повреждённые записи требуют проверки");
+        // Сохраняем исходник до любой замены. Если места нет, отказываемся от перезаписи.
+        queueReadOnly = true;
+        try {
+          const backup = ST_KEY + "_recovery_" + Date.now();
+          localStorage.setItem(backup, raw);
+          if (localStorage.getItem(ST_KEY) === raw) {
+            localStorage.setItem(ST_KEY, JSON.stringify(rows));
+            queueReadOnly = false;
+          }
+        } catch { /* Места для копии нет. Оставляем исходную очередь без перезаписи. */ }
+      }
+      return rows;
+    } catch { return []; }
+  }
+  const stLocalSave = (list) => { try { if (!queueReadOnly) localStorage.setItem(ST_KEY, JSON.stringify(list)); } catch (e) {} };
   /* Уведомления в канал отправляет облачная функция cron по событиям в базе:
      свёрнутая вкладка на телефоне теряла сообщение, уходившее из браузера. */
   /* Мгновенное уведомление: сразу после записи события в базу зовём облачную
@@ -2277,13 +2303,18 @@ function robotMenuHtml() {
       window.dispatchEvent(new Event("otp:delivery"));
     }
   }
-  function stEvents(day, strict = false, signal) {
+  function stEvents(day, strict = false, signal, onConfirmed) {
     const mine = (l) => l.filter((e) => e.empSlug === ME_SLUG && e.day === day);
     stFlush();   // догоняем очередь (в т.ч. прошлых дней), не ждём её
     return stApi(`otp_time_events?select=*&day=eq.${day}&empSlug=eq.${ME_SLUG}`, { signal })
       .then((rows) => {
         if (strict && !Array.isArray(rows)) throw new Error("Не подтверждено состояние смены");
         const list = Array.isArray(rows) ? rows : [];
+        if (strict && list.some(row => !row || row.empSlug !== ME_SLUG || row.day !== day
+            || typeof row.type !== "string" || !Number.isFinite(Date.parse(row.at)))) {
+          throw new Error("Неверный формат отметок");
+        }
+        onConfirmed?.(mine(list));
         // события, которые ещё не ушли, показываем сразу (они в локальной очереди)
         const ids = new Set(list.map((e) => e.id));
         const queued = mine(stLocal());
@@ -2656,6 +2687,27 @@ function robotMenuHtml() {
     };
     let events = [];
     let remindersReady = false, marksLoaded = false, marksFailed = false;
+    const cacheKey = "otp_marks_view_4_" + ME_SLUG;
+    let snapshot, checkedAt = 0, slowRead = false;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(cacheKey));
+      if (saved?.day === today && Number.isFinite(saved.sec) && saved.at <= Date.now()
+          && Date.now() - saved.at < 86400000 && ["Работа", "Перерыв", "Смена завершена", "До начала смены", "Отсутствие"].includes(saved.label)) snapshot = saved;
+    } catch {}
+    function remember(rows) {
+      const st = stCalc(rows, checkedAt, winsNow());
+      const label = st.stopped ? "Смена завершена" : !st.started ? "До начала смены" :
+        st.active ? (st.active.type === "absence_start" ? "Отсутствие" : "Перерыв") : "Работа";
+      snapshot = { day: today, at: checkedAt, sec: st.sec, running: !!st.running, label };
+      try { sessionStorage.setItem(cacheKey, JSON.stringify(snapshot)); } catch {}
+    }
+    const lastTime = ms => new Date(ms).toLocaleTimeString("ru-RU", {timeZone:"Europe/Moscow"});
+    const timerText = st => marksLoaded ? stHms(st.sec) : !snapshot ? "—:—:—" :
+      stHms(snapshot.sec + (snapshot.running ? Math.max(0, Math.floor((Date.now() - snapshot.at) / 1000)) : 0));
+    const syncNote = document.createElement("div");
+    syncNote.setAttribute("role", "status");
+    syncNote.className = "muted";
+    statusEl.after(syncNote);
     const statusActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.isSmartphone(navigator) === false;
     const actionAllowed = (act, st) => {
       if (!marksLoaded) return false;
@@ -2816,7 +2868,7 @@ function robotMenuHtml() {
         else resume.remove();
       }
       const st = stCalc(events, Date.now(), winsNow());
-      if (timerEl) timerEl.textContent = marksLoaded ? stHms(st.sec) : "—:—:—";
+      if (timerEl) timerEl.textContent = timerText(st);
       if (barEl) barEl.style.width = (Math.min(1, st.sec / ST_NORM_SEC) * 100).toFixed(1) + "%";
       if (noteEl) noteEl.innerHTML = noteHtml(st.sec);
       /* живой таймер на кнопке активного перерыва: обновляем только текст, без перерисовки */
@@ -2877,14 +2929,17 @@ function robotMenuHtml() {
       else { icon = "ph-briefcase"; text = "Работа"; cls = "work"; }
       if (pending) { icon = "ph-hourglass"; cls = "pause"; text = `⏳ ${pendingLabel(pending)} через ${pendLeft(pending)} с — «Отмена» рядом или повторный клик`; }
       const waiting = stLocal().find(row => row.empSlug === ME_SLUG && row.day === today) || events.find(row => sendingIds.has(row.id));
+      syncNote.textContent = marksFailed || slowRead || (!marksLoaded && snapshot)
+        ? [slowRead ? "Сервер отвечает дольше обычного" : marksFailed ? "Повторяем проверку" : "Проверяем отметки",
+           snapshot ? "расчёт по данным на " + lastTime(snapshot.at) + " МСК" : ""].filter(Boolean).join(" · ") : "";
       if (!marksLoaded) {
-        statusEl.textContent = marksFailed ? "Не удалось получить отметки. Повторяем проверку…" : "Проверяем отметки…";
+        statusEl.textContent = snapshot ? snapshot.label : marksFailed ? "Не удалось получить отметки. Повторяем проверку…" : "Проверяем отметки…";
       } else if (statusEl && waiting) {
         statusEl.textContent = sendingIds.has(waiting.id)
           ? (waiting.type === "break_end" ? "Возвращение к работе — сохраняем отметку…" : "Сохраняем отметку…")
           : "Ожидаем подтверждения сервера";
       } else if (statusEl) statusEl.innerHTML = `<span class="st-si k-${cls}"><i class="ph-bold ${icon}"></i></span><span class="st-st-txt">${escHtml(text)}</span>`;
-      if (timerEl) timerEl.textContent = marksLoaded ? stHms(st.sec) : "—:—:—";
+      if (timerEl) timerEl.textContent = timerText(st);
 
       /* кнопки */
       const btn = (opts) => {
@@ -2980,7 +3035,7 @@ function robotMenuHtml() {
             return;
           }
           stage = "events";
-          const latest = await stEvents(requestedDay, true, AbortSignal.timeout(6000));
+          const latest = await stEvents(requestedDay, true, AbortSignal.timeout(15000));
           if (dayChanged()) {
             startMessage.textContent = "Наступил новый день. Обновите страницу.";
             return;
@@ -3192,37 +3247,67 @@ function robotMenuHtml() {
         onLeave: winsNow().some((w) => Date.now() >= w.from && Date.now() < w.to) }) });
     /* Синхронизация между устройствами: состояние и кнопки подтягиваются из облака,
        поэтому нажатие на телефоне и на компьютере не расходится. */
-    let syncGeneration = 0;
+    let syncGeneration = 0, inFlight = null;
     const stSync = () => {
       const currentDay = window.OTP_SHIFT_REMINDERS?.moscowDay(Date.now()) || stIsoDate(new Date());
       if (today !== currentDay) {
         today = currentDay;
         now = new Date(`${today}T12:00:00`);
-        events = []; remindersReady = marksLoaded = marksFailed = false; pending = null; leaveWins = [];
+        events = []; snapshot = null; checkedAt = 0; remindersReady = marksLoaded = marksFailed = false; pending = null; leaveWins = [];
         shiftInfo = stShift(now); dayKind = stDayKind(now, shiftInfo); isWorkDay = dayKind.kind === "work";
         renderShift(); render();
         loadLeaveWins().then((w) => { leaveWins = w; render(); }).catch(() => {});
         window.OTP_LIVE_SCHEDULE?.refresh(true);
       }
+      if (inFlight?.day === today) return inFlight.promise;
       const generation = ++syncGeneration;
-      return stEvents(today, true, AbortSignal.timeout(6000)).then((rows) => {
-        if (generation !== syncGeneration) return;
-        events = rows || []; remindersReady = marksLoaded = true; marksFailed = false; render(); renderStOutbox();
-      }).catch(() => {
+      const before = events;
+      const started = performance.now();
+      const request = {day: today};
+      inFlight = request;
+      const trace = window.otpConnection;
+      trace?.note("Проверяем отметки · очередь " + stLocal().filter(e => e.empSlug === ME_SLUG).length);
+      const hint = setTimeout(() => {
+        if (generation === syncGeneration) { slowRead = true; render(); }
+      }, 5000);
+      request.promise = stEvents(today, true, AbortSignal.timeout(15000), confirmed => {
+        if (generation !== syncGeneration || events !== before) return;
+        checkedAt = Date.now();
+        remember(confirmed);
+      }).then(rows => {
+        if (generation !== syncGeneration || events !== before) return;
+        events = rows;
+        remindersReady = marksLoaded = true;
+        marksFailed = false;
+        trace?.note("Отметки получены · всего " + Math.round(performance.now() - started) + " мс");
+      }).catch(error => {
         if (generation !== syncGeneration) return;
         remindersReady = false;
-        if (!marksLoaded) {
-          marksFailed = true;
-          render();
-          window.OTP_START_ISSUE?.("events");
-          setTimeout(() => { if (!marksLoaded && generation === syncGeneration) stSync(); }, 2000);
-        }
+        const firstFailure = !marksFailed;
+        marksFailed = true;
+        const reason = error.name === "TimeoutError" || error.name === "AbortError" ? "истекло время ожидания" :
+          error.name === "SyntaxError" ? "неполный или повреждённый ответ" :
+          /^HTTP \d{3}$/.test(error.message) ? error.message :
+          error.name === "TypeError" ? "сетевая ошибка или прерывание передачи" : "ошибка данных";
+        trace?.note("Отметки · " + reason + " · " + Math.round(performance.now() - started) + " мс");
+        window.OTP_START_ISSUE?.("events");
+        if (!marksLoaded || firstFailure) setTimeout(() => {
+          if (marksFailed && generation === syncGeneration) stSync();
+        }, 2000);
+      }).finally(() => {
+        clearTimeout(hint);
+        if (inFlight !== request) return;
+        inFlight = null;
+        slowRead = false;
+        render();
+        renderStOutbox();
       });
+      return request.promise;
     };
     stSync();
     window.addEventListener("otp:delivery", render);
     window.addEventListener("online", stSync);
-    setInterval(stSync, 15000);
+    setInterval(stSync, 15000 + Math.floor(Math.random() * 1500));
     document.addEventListener("visibilitychange", stSync);
     window.addEventListener("focus", stSync);
     /* P3: Realtime — если событие появилось с другого устройства (или админ
