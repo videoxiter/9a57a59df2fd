@@ -1,11 +1,11 @@
 ; Инсталлятор приложения «ОТП» (Windows).
 ; Собирается Inno Setup 6: ISCC.exe OTP-Tray-Setup.iss
-; Ставится в профиль пользователя (без прав администратора), создаёт ярлыки
-; и автозапуск, после установки запускает приложение.
+; Ставит приложение в C:\Scripts, создаёт ярлыки и автозапуск.
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "3.7.0"
+#define AppVersion "3.7.1"
+#define AppInstallDir "C:\Scripts"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"
 
@@ -18,7 +18,8 @@ DefaultDirName={code:DefaultInstallDir}
 DefaultGroupName=ОТП
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+DisableDirPage=yes
+DirExistsWarning=no
 UsePreviousAppDir=no
 ; приложение трей-ное, у него нет окна, поэтому стандартное «закройте приложение»
 ; работать не может — закрываем процесс сами в PrepareToInstall
@@ -69,7 +70,7 @@ Filename: "{cmd}"; Parameters: "/c start """" ""{app}\{#AppExe}"""; WorkingDir: 
 var
   ResultCode: Integer;
 
-function IsPilotMode: Boolean;
+function PilotRequested: Boolean;
 var
   I: Integer;
 begin
@@ -82,12 +83,38 @@ begin
     end;
 end;
 
+function IsPilotMode: Boolean;
+begin
+#ifdef EnablePilotMode
+  Result := PilotRequested;
+#else
+  Result := False;
+#endif
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := not PilotRequested or IsPilotMode;
+  if not Result then
+  begin
+    Log('Пилотный режим доступен только в тестовом установщике.');
+    SuppressibleMsgBox('Пилотный режим доступен только в тестовом установщике.',
+                       mbError, MB_OK, IDOK);
+  end;
+end;
+
 function DefaultInstallDir(Param: String): String;
 begin
   if IsPilotMode then
     Result := ExpandConstant('{src}\OtpTray-pilot')
   else
-    Result := ExpandConstant('{autopf}\OtpTray');
+    Result := '{#AppInstallDir}';
+end;
+
+procedure InitializeWizard;
+begin
+  if not IsPilotMode then
+    WizardForm.DirEdit.Text := DefaultInstallDir('');
 end;
 
 function ShouldAutostart: Boolean;
@@ -120,6 +147,11 @@ begin
       Result := 'Пилотная установка использует папку OtpTray-pilot рядом с установщиком.';
     Exit;
   end;
+  if CompareText(WizardDirValue, DefaultInstallDir('')) <> 0 then
+  begin
+    Result := 'Установка ОТП разрешена только в {#AppInstallDir}.';
+    Exit;
+  end;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(800);
@@ -127,19 +159,3 @@ end;
 
 { После установки приложение запускает запись [Run] выше — она работает
   и при обычной, и при тихой установке. }
-
-{ Не даём ставить в Program Files без прав администратора. }
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if (CurPageID = wpSelectDir) and (not IsAdminInstallMode) then
-  begin
-    if Pos('Program Files', WizardDirValue) > 0 then
-    begin
-      MsgBox('Папка Program Files защищена Windows.' + #13#10 +
-             'Приложение не сможет обновлять себя. Установите его в профиль' + #13#10 +
-             'пользователя (путь по умолчанию) — кнопка «Назад».', mbError, MB_OK);
-      Result := False;
-    end;
-  end;
-end;

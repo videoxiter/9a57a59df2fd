@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.7.0"
+VERSION = "3.7.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -392,12 +392,7 @@ def install_update(info) -> bool:
 
 
 def update_via_installer(info) -> bool:
-    """Обновление для установки «для всех пользователей» (Program Files).
-
-    Скачиваем установщик и запускаем его с повышением прав в тихом режиме:
-    он перезапишет файлы в своей папке и снова запустит приложение.
-    Пользователь увидит только запрос UAC «Разрешить изменение».
-    """
+    """Запускает тихое обновление через опубликованный установщик."""
     import hashlib
     import tempfile
     setup_url = str(info.get("setup") or SETUP_URL)
