@@ -14,7 +14,7 @@ vm.runInNewContext(code, {
     env: { get: key => ({ SUPABASE_URL: "https://example.invalid", SUPABASE_SERVICE_ROLE_KEY: "example-key" })[key] },
     serve: fn => { handler = fn; },
   },
-  Response, Request, console,
+  Response, Request, AbortSignal, console,
   fetch: async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : null;
     calls.push({ url, body });
@@ -24,6 +24,8 @@ vm.runInNewContext(code, {
     if (url.includes("/otp_devices?")) return response(url.includes("device=eq.test-device") ? [{ device: "test-device" }] : []);
     if (url.includes("/otp_requests?")) return response([]);
     if (url.endsWith("/rpc/otp_events_insert_with_sources")) return response(body.p_rows);
+    if (url.endsWith("/functions/v1/cron")) return response({delivery:"sent"});
+    if (url.endsWith("/rpc/otp_status_delegate") && body.p_action==="set_end") return response({ok:true,endRevision:"abc",delivery:"pending"});
     if (url.endsWith("/rpc/otp_status_delegate")) return response({ ok: true, actions: ["shift_start", "break_end", "absence_end"] });
     if (url.endsWith("/rpc/otp_event_sources_get")) return response([{ event_id: event.id, source: { kind: "app", host: "TEST-PC" } }]);
     if (url.includes("/otp_events_with_end?")) return response([{...event,work_until:"2026-12-23T15:54:00Z"}]);
@@ -62,6 +64,8 @@ async function api(payload, agent = browserAgent, headers = {}) {
   }
   sessionSlug = "frolov";
   admin = false;
+  const receipt = await api({...delegated, body:{target:"eliseev",action:"set_end",reason:"18:54"}});
+  assert.equal((await receipt.json()).delivery,"sent");
   const delegatedLinux = "Mozilla/5.0 (X11; Linux x86_64) Firefox/140";
   assert.deepEqual((await (await api(delegated, delegatedLinux)).json()).actions, ["absence_end"]);
   assert.equal((await api({ ...delegated, body: { target: "example", action: "shift_start" } }, delegatedLinux)).status, 403);

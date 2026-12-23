@@ -2711,6 +2711,25 @@ function robotMenuHtml() {
         .catch(local);
     };
     let events = [];
+    const showEndNotice = rows => {
+      const row = rows.filter(e => e.type === "shift_start" || e.type === "shift_stop")
+        .sort((a,b) => Date.parse(b.at) - Date.parse(a.at))[0];
+      const msg = row?.end_notice;
+      if (!msg?.id || !msg.text || row.empSlug !== ME_SLUG || row.day !== today ||
+          !window.OTP_STATUS_DELEGATE?.notice) return;
+      const key = "otp_end_last_" + ME_SLUG;
+      const show = () => {
+        if (events !== rows || document.hidden) return;
+        try {
+          if (localStorage.getItem(key) === msg.id) return;
+          localStorage.setItem(key,msg.id);
+        } catch { if (showEndNotice.seen === msg.id) return; }
+        showEndNotice.seen = msg.id;
+        window.OTP_STATUS_DELEGATE.notice(msg.text);
+      };
+      if (navigator.locks) navigator.locks.request(key,show).catch(show);
+      else show();
+    };
     const workUntil = rows => {
       const row = rows.filter(e => e.type === "shift_start" || e.type === "shift_stop")
         .sort((a,b) => Date.parse(b.at) - Date.parse(a.at))[0];
@@ -3314,6 +3333,7 @@ function robotMenuHtml() {
       }).then(rows => {
         if (generation !== syncGeneration || events !== before) return;
         events = rows;
+        showEndNotice(rows);
         remindersReady = marksLoaded = true;
         marksFailed = false;
         trace?.note("Отметки получены · всего " + Math.round(performance.now() - started) + " мс");

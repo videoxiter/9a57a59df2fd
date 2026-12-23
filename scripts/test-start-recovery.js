@@ -47,7 +47,7 @@ async function scenario(browser, data, mode) {
     let releaseMarks;
     const marks = new Promise(resolve => { releaseMarks = resolve; });
     if (mode === "deadline") events.push({id:"start",type:"shift_start",day,empSlug:slug,
-      at:day+"T05:30:00Z",work_until:day+"T15:54:00Z"});
+      at:day+"T05:30:00Z",work_until:day+"T15:54:00Z",end_notice:{id:"qa:change",text:"Работайте до 18:54 МСК"}});
     if (returning) events.push(
       {id:"board",type:"shift_start",day,empSlug:slug,at:day+"T06:03:58.367Z"},
       {id:"break",type:"break_start",slot:"tech1",day,empSlug:slug,at:day+"T07:45:10.378Z"});
@@ -131,6 +131,11 @@ async function scenario(browser, data, mode) {
       const stop = page.locator("[data-act=stop]");
       await page.locator("#st-status").filter({hasText:"до 18:54 МСК"}).waitFor({timeout:10000});
       assert.ok(await stop.isDisabled());
+      await page.locator("#otp-end-toast").filter({hasText:"Работайте до 18:54"}).waitFor({timeout:5000});
+      await page.locator("#otp-end-toast button").click();
+      await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator("#otp-end-toast").count(),0);
       await page.clock.fastForward(9*3600000+59*60000+1000);
       await page.waitForFunction(()=>document.querySelector("[data-act=stop]")?.disabled===false,null,{timeout:5000});
       assert.equal(writes.length,0);

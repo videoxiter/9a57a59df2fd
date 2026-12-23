@@ -52,8 +52,8 @@ async function pageFor(role, url, width, fixedTime) {
       }
       if (path === "now_board_action") {
         if (body.action) delegated = { role, ...body };
-        return route.fulfill({ json: body.action ? { ok: true }
-          : { ok: true, name: a.fullName, revision: "qa-rev", actions: ["shift_start", "absence_start", ...(["admin","frolov"].includes(role) ? ["set_end","clear_end"] : [])] } });
+        return route.fulfill({ json: body.action ? { ok: true, delivery:"sent" }
+          : { ok: true, name: a.fullName, revision: "qa-rev", endHistory:role==="bolgov"?[]:[{at:"2026-12-23T12:15:00Z",actor:"Павел",previous:"18:00",until:"18:54",state:"sent"}], actions: ["shift_start", "absence_start", ...(["admin","frolov"].includes(role) ? ["set_end","clear_end"] : [])] } });
       }
       return route.fulfill({ json: [] });
     }
@@ -146,9 +146,12 @@ async function runDelegation() {
         await dialog.locator("input[name=until]").fill("18:54");
         await dialog.getByRole("button", {name:"Подтвердить"}).click();
         await dialog.waitFor({state:"hidden"});
+        await page.locator("#otp-end-toast").filter({hasText:"Телемост подтвердил отправку"}).waitFor();
         assert.equal(delegated.action,"set_end");
         assert.equal(delegated.reason,"18:54");
         await button.click();
+        await dialog.locator("[data-history] summary").click();
+        await dialog.getByText(/Павел · 18:00 → 18:54/).waitFor();
         await dialog.getByLabel("Действие").selectOption("clear_end");
         await dialog.getByRole("button",{name:"Подтвердить"}).click();
         await dialog.waitFor({state:"hidden"});

@@ -165,6 +165,14 @@ if __name__ == "__main__":
         assert not tray.App.can_finish(employee)
     with patch.object(tray.time, "time", return_value=tray.parse_at(end)):
         assert tray.App.can_finish(employee)
+    seen, feed = [], []
+    app = SimpleNamespace(cfg={}, api=SimpleNamespace(slug="eliseev"),
+                          icon=SimpleNamespace(visible=True, notify=lambda msg, title: seen.append(msg)),
+                          push_feed=feed.append)
+    for key in ["change","change","clear","clear","due","due"]:
+        row = dict(type="shift_start", at="2026-12-23T06:18:00Z", end_notice=dict(id=key,text=key))
+        tray.App.notify_work_until(app, [row])
+    assert seen == feed == ["change","clear","due"]
     result = exercise("--window" in sys.argv)
     print(json.dumps(result, ensure_ascii=False) if "--packets" in sys.argv else
           f"Проверены {len(result)} действий приложения: смена, три перерыва, отсутствие и возврат.")
