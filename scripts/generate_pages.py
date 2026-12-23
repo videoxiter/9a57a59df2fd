@@ -157,7 +157,7 @@ def start_markup(html):
     """Только стартовая. Не ждать библиотеки диаграмм и анимации до входа."""
     html = html.replace('<div id="root"></div>', START_PLACEHOLDER)
     html = html.replace('&messages=20261217-guard', '&messages=20261217-guard&start=20261223-400')
-    html = html.replace('boot-profile.js?v=20261222-delivery', 'boot-profile.js?v=20261223-401')
+    html = html.replace('boot-profile.js?v=20261222-delivery', 'boot-profile.js?v=20261223-410')
     return ''.join(line for line in html.splitlines(keepends=True)
                    if not ('<script src=' in line and 'assets/vendor/' in line))
 

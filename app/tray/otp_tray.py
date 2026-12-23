@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "4.0.1"
+VERSION = "4.1.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -660,6 +660,7 @@ def is_no_stop_absence(reason) -> bool:
 
 def compute_state(events: list) -> dict:
     started = stopped = None
+    until = 0
     active = None
     acc = 0.0
     last = None
@@ -672,6 +673,7 @@ def compute_state(events: list) -> dict:
         if typ == "shift_start":
             if started and not stopped:
                 continue
+            until = parse_at(e.get("work_until"))
             started, last, active, stopped = t, t, None, None
             running = True
         elif typ == "shift_stop":
@@ -723,7 +725,9 @@ def compute_state(events: list) -> dict:
         kind, label = "work", "На смене"
     else:
         kind, label = "idle", "Смена не начата"
-    return {"kind": kind, "label": label, "active": active, "started": started,
+    if until and not stopped:
+        label += " · до " + datetime.fromtimestamp(until, TZ).strftime("%H:%M") + " МСК"
+    return {"kind": kind, "label": label, "active": active, "started": started, "work_until": until,
             "stopped": stopped, "sec": int(acc + 0.5), "used": used}
 
 
@@ -1144,7 +1148,8 @@ class App:
         return slot not in st.get("used", set())
 
     def can_finish(self, item=None):
-        return not self.is_manager() and self.state["kind"] in ("work", "pause", "absence")
+        return (not self.is_manager() and self.state["kind"] in ("work", "pause", "absence")
+                and self.state.get("work_until", 0) <= time.time())
 
     def can_return(self, item=None):
         return not self.is_manager() and bool(self.state.get("active"))
@@ -1683,6 +1688,9 @@ class App:
         def details():
             schedule = getattr(self, "schedule_today", None) or {}
             plan = (schedule.get("shift") or {}).get("time") if schedule.get("date") == day else None
+            if self.state.get("work_until") and started:
+                plan = "–".join(datetime.fromtimestamp(t, TZ).strftime("%H:%M")
+                                for t in (started, self.state["work_until"]))
             return plan, hms(self.state.get("sec", 0))
 
         if not self.can_finish() or not shift_guard.confirm(self.cfg.get("name") or "Моя смена", details):
@@ -1693,6 +1701,7 @@ class App:
             rows = self.api.events_today()
             fresh = compute_state(rows)
             if (self.pending or not started or fresh["started"] != started or fresh["stopped"]
+                    or fresh.get("work_until", 0) > time.time()
                     or fresh["kind"] != self.state["kind"] or not self.can_finish()):
                 self.refresh()
                 raise RuntimeError("Статус изменился")
@@ -1965,7 +1974,11 @@ class App:
                               and parse_at(ev["at"]) < parse_at(latest["at"])
                               and any(r["type"] == pair and parse_at(r["at"]) <= parse_at(ev["at"])
                                       for r in boundaries))
-            if earlier_return or not (pair and latest and (latest["type"] == ev["type"]
+            blocked = (ev["type"] == "shift_stop" and latest and latest["type"] == "shift_start"
+                       and parse_at(latest.get("work_until")) > parse_at(ev["at"]))
+            if blocked:
+                log("Досрочное завершение отменено: руководитель назначил время окончания")
+            elif earlier_return or not (pair and latest and (latest["type"] == ev["type"]
                                                           or parse_at(latest["at"]) > parse_at(ev["at"]))):
                 self._send_event(ev)
         self.cfg.pop("pending_event", None)

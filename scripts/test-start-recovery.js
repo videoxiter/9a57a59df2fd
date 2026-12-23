@@ -46,6 +46,8 @@ async function scenario(browser, data, mode) {
     let markReads = 0;
     let releaseMarks;
     const marks = new Promise(resolve => { releaseMarks = resolve; });
+    if (mode === "deadline") events.push({id:"start",type:"shift_start",day,empSlug:slug,
+      at:day+"T05:30:00Z",work_until:day+"T15:54:00Z"});
     if (returning) events.push(
       {id:"board",type:"shift_start",day,empSlug:slug,at:day+"T06:03:58.367Z"},
       {id:"break",type:"break_start",slot:"tech1",day,empSlug:slug,at:day+"T07:45:10.378Z"});
@@ -125,6 +127,17 @@ async function scenario(browser, data, mode) {
       return route.fulfill({json});
     });
     await page.goto(base + "team/" + slug + "/start/", { waitUntil:"domcontentloaded" });
+    if (mode === "deadline") {
+      const stop = page.locator("[data-act=stop]");
+      await page.locator("#st-status").filter({hasText:"до 18:54 МСК"}).waitFor({timeout:10000});
+      assert.ok(await stop.isDisabled());
+      await page.clock.fastForward(9*3600000+59*60000+1000);
+      await page.waitForFunction(()=>document.querySelector("[data-act=stop]")?.disabled===false,null,{timeout:5000});
+      assert.equal(writes.length,0);
+      assert.deepEqual(errors,[]);
+      console.log("До 18:54 завершение недоступно, затем открыто без автоматической записи");
+      return;
+    }
     if (mode === "connection") {
       const current = page.locator("#st-status");
       const button = page.locator("[data-act=start]");
@@ -238,6 +251,8 @@ async function scenario(browser, data, mode) {
 (async () => {
   const browser = await chromium.launch({executablePath: process.env.OTP_QA_BROWSER || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"});
   try {
+    if (!live) await scenario(browser, profiles.find(p=>p.employee.id==="eliseev"), "deadline");
+    if (process.env.OTP_ONLY_DEADLINE) return;
     if (!live) await scenario(browser, profiles.find(p=>p.employee.id==="agarov"), "connection");
     if (process.env.OTP_ONLY_CONNECTION) return;
     await Promise.all(["melnikov","agarov","eliseev"].flatMap(id =>

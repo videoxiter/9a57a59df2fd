@@ -26,6 +26,7 @@ vm.runInNewContext(code, {
     if (url.endsWith("/rpc/otp_events_insert_with_sources")) return response(body.p_rows);
     if (url.endsWith("/rpc/otp_status_delegate")) return response({ ok: true, actions: ["shift_start", "break_end", "absence_end"] });
     if (url.endsWith("/rpc/otp_event_sources_get")) return response([{ event_id: event.id, source: { kind: "app", host: "TEST-PC" } }]);
+    if (url.includes("/otp_events_with_end?")) return response([{...event,work_until:"2026-12-23T15:54:00Z"}]);
     if (url.includes("/otp_time_events?")) return response([event]);
     throw Error("Неожиданный запрос " + url);
   },
@@ -86,6 +87,8 @@ async function api(payload, agent = browserAgent, headers = {}) {
   result = await api({ path: "otp_time_events?select=*", method: "GET" });
   assert.equal((await result.json())[0].source, undefined);
   assert.ok(!calls.some(call => call.url.endsWith("/rpc/otp_event_sources_get")));
+  result = await api({ path: "otp_time_events?select=*&day=eq.2026-12-23", method: "GET" });
+  assert.equal((await result.json())[0].work_until, "2026-12-23T15:54:00Z");
   result = await api({ path: "otp_event_sources", method: "GET" });
   assert.equal(result.status, 403);
   admin = true;

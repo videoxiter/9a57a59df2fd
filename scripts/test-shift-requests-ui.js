@@ -53,7 +53,7 @@ async function pageFor(role, url, width, fixedTime) {
       if (path === "now_board_action") {
         if (body.action) delegated = { role, ...body };
         return route.fulfill({ json: body.action ? { ok: true }
-          : { ok: true, name: a.fullName, revision: "qa-rev", actions: ["shift_start", "absence_start"] } });
+          : { ok: true, name: a.fullName, revision: "qa-rev", actions: ["shift_start", "absence_start", ...(["admin","frolov"].includes(role) ? ["set_end","clear_end"] : [])] } });
       }
       return route.fulfill({ json: [] });
     }
@@ -61,7 +61,7 @@ async function pageFor(role, url, width, fixedTime) {
       const rpc = parsed.pathname.split("/").at(-1);
       const body = request.postDataJSON() || {};
       let response = { ok: true, list: [] };
-      if (rpc === "otp_profile_get" || rpc === "otp_profile_get_start") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
+      if (rpc === "otp_schedule_view" || rpc === "otp_profile_get" || rpc === "otp_profile_get_start") response = { ok: true, payload: body.p_slug === "__data" ? data : profiles[body.p_slug] };
       if (rpc === "otp_schedule_get") response = { ok: true, schedule: { status: "draft", version: 18, cell: {
         [a.id]: { 1: "О", 2: "Б", 3: "В", 4: "2" }, __assignments: { 1: { SV: [a.id] } },
       } } };
@@ -141,6 +141,21 @@ async function runDelegation() {
       await button.click();
       const dialog = page.getByRole("dialog", { name: "Изменить статус сотрудника" });
       await dialog.getByText(a.fullName, { exact: true }).waitFor();
+      if (role === "admin" || role === "frolov") {
+        await dialog.getByLabel("Действие").selectOption("set_end");
+        await dialog.locator("input[name=until]").fill("18:54");
+        await dialog.getByRole("button", {name:"Подтвердить"}).click();
+        await dialog.waitFor({state:"hidden"});
+        assert.equal(delegated.action,"set_end");
+        assert.equal(delegated.reason,"18:54");
+        await button.click();
+        await dialog.getByLabel("Действие").selectOption("clear_end");
+        await dialog.getByRole("button",{name:"Подтвердить"}).click();
+        await dialog.waitFor({state:"hidden"});
+        assert.equal(delegated.action,"clear_end");
+        await button.click();
+        await dialog.getByText(a.fullName,{exact:true}).waitFor();
+      } else assert.equal(await dialog.locator("option[value=set_end]").count(),0);
       if (before) {
         const after = await side.boundingBox();
         assert.equal(after.x, before.x);
