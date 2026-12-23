@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.9.0"
+VERSION = "3.9.1"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -264,61 +264,26 @@ def update_available():
     return None
 
 
-STARTUP_DIR = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
-
-
-def autostart_target() -> Path:
-    """Файл автозапуска в папке «Автозагрузка» — надёжнее ключа Run."""
-    return STARTUP_DIR / "ОТП.cmd"
+import otp_upgrade
 
 
 def autostart_enabled() -> bool:
     try:
-        return autostart_target().exists()
+        return any(isinstance(k, str) and k.lower() == "otptray" and p == otp_upgrade.TARGET
+                   for k, p in otp_upgrade.Startup().entries())
     except Exception:
         return False
 
 
 def set_autostart(on: bool) -> bool:
-    """Включает/выключает запуск при входе: файл в «Автозагрузке» + ключ Run."""
-    exe = Path(sys.executable) if getattr(sys, "frozen", False) else None
-    if not exe:
+    if not getattr(sys, "frozen", False) or Path(sys.executable) != otp_upgrade.TARGET:
         return False
-    target = autostart_target()
     try:
-        if on:
-            STARTUP_DIR.mkdir(parents=True, exist_ok=True)
-            target.write_text(
-                '@echo off\r\n'
-                f'start "" "{exe}"\r\n',
-                encoding="cp1251" if os.name == "nt" else "utf-8",
-            )
-            try:
-                import winreg
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                    r"Software\Microsoft\Windows\CurrentVersion\Run",
-                                    0, winreg.KEY_SET_VALUE) as k:
-                    winreg.SetValueEx(k, "OtpTray", 0, winreg.REG_SZ, f'"{exe}"')
-            except Exception as e:
-                log("автозапуск: ключ реестра не записан %r" % (e,))
-        else:
-            if target.exists():
-                target.unlink()
-            shortcut = target.with_suffix(".lnk")
-            if shortcut.exists():
-                shortcut.unlink()
-            try:
-                import winreg
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                    r"Software\Microsoft\Windows\CurrentVersion\Run",
-                                    0, winreg.KEY_SET_VALUE) as k:
-                    winreg.DeleteValue(k, "OtpTray")
-            except Exception:
-                pass
-        log("автозапуск: %s" % ("включён" if on else "выключен"))
+        startup = otp_upgrade.Startup()
+        startup.configure(on, startup.candidates())
         return True
     except Exception as e:
-        log("автозапуск: ошибка %r" % (e,))
+        log("Ошибка автозапуска: %r" % (e,))
         return False
 
 
@@ -923,6 +888,15 @@ def connection_report(app):
     api = app.api
     slug, token = api.slug, api.token
     lines = [f"ОТП {VERSION} · {datetime.now(TZ):%d.%m.%Y %H:%M:%S} МСК"]
+    lines.append(f"Путь запуска — {sys.executable}")
+    if os.name == "nt":
+        try:
+            entries = [(item, dest) for item, dest in otp_upgrade.Startup().entries()
+                       if dest == otp_upgrade.TARGET or otp_upgrade.genuine(dest)]
+            lines.append(f"Записей запуска ОТП — {len(entries)}, лишних — {max(0, len(entries) - int(slug != 'admin'))}")
+            lines.extend(f"  {item} → {dest}" for item, dest in entries)
+        except Exception:
+            lines.append("Не удалось проверить автозапуск")
     host = urllib.parse.urlsplit(api.url).hostname
 
     def probe(name, read):
@@ -2740,9 +2714,7 @@ class App:
                 return
         # Установка и обновление включают автозапуск без запроса сотруднику.
         try:
-            if enforce_autostart(self.cfg):
-                self.cfg["autostart"] = not self.is_manager()
-                save_config(self.cfg)
+            enforce_autostart(self.cfg)
         except Exception as error:
             log("обязательный автозапуск: %r" % (error,))
         threading.Thread(target=self.receipt_loop, daemon=True).start()
@@ -3558,6 +3530,14 @@ def install_crash_logging():
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] in ("--upgrade", "--upgrade-qa"):
+        try:
+            otp_upgrade.install(sys.argv[2], sys.argv[1] == "--upgrade-qa")
+            return 0
+        except Exception as exc:
+            (Path(sys.executable).parent.parent / "otp-upgrade-error.txt").write_text(
+                str(exc), encoding="utf-8-sig")
+            return 1
     install_crash_logging()
     if "--selftest" in sys.argv:
         return selftest()

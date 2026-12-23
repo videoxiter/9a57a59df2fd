@@ -4,7 +4,7 @@
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "3.9.0"
+#define AppVersion "3.9.1"
 #define AppInstallDir "C:\Scripts"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"
@@ -32,8 +32,8 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
-Uninstallable=not IsPilotMode
-CreateUninstallRegKey=not IsPilotMode
+Uninstallable=not IsIsolated
+CreateUninstallRegKey=not IsIsolated
 ArchitecturesInstallIn64BitMode=x64compatible
 
 [Languages]
@@ -52,23 +52,18 @@ Source: "..\dist\OtpTray\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 Source: "..\README-СОТРУДНИК.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsPilotMode
-Name: "{group}\Инструкция (Markdown)"; Filename: "{app}\README-СОТРУДНИК.md"; Check: not IsPilotMode
-Name: "{userstartup}\ОТП"; Filename: "{app}\{#AppExe}"; Check: ShouldAutostart
-Name: "{userdesktop}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsPilotMode
-
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "OtpTray"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Check: ShouldAutostart
+Name: "{group}\ОТП"; Filename: "{app}\{#AppExe}"; Check: not IsIsolated
+Name: "{group}\Инструкция (Markdown)"; Filename: "{app}\README-СОТРУДНИК.md"; Check: not IsIsolated
+Name: "{userdesktop}\ОТП"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: not IsIsolated
 
 [Run]
 ; запуск через cmd start: процесс отвязывается от установщика и не гаснет
 ; после его завершения (прямой запуск иногда не переживал выход установщика)
-Filename: "{cmd}"; Parameters: "/c start """" ""{app}\{#AppExe}"""; WorkingDir: "{app}"; Flags: nowait; Check: not IsPilotMode
+Filename: "{cmd}"; Parameters: "/c start """" ""{app}\{#AppExe}"""; WorkingDir: "{app}"; Flags: nowait; Check: CanStart
 
 [Code]
 var
-  ResultCode: Integer;
+  UpgradeOK: Boolean;
 
 function PilotRequested: Boolean;
 var
@@ -90,6 +85,20 @@ begin
 #else
   Result := False;
 #endif
+end;
+
+function IsIsolated: Boolean;
+begin
+#ifdef TestUpgrade
+  Result := True;
+#else
+  Result := IsPilotMode;
+#endif
+end;
+
+function CanStart: Boolean;
+begin
+  Result := UpgradeOK and (not IsIsolated);
 end;
 
 function InitializeSetup: Boolean;
@@ -117,45 +126,59 @@ begin
     WizardForm.DirEdit.Text := DefaultInstallDir('');
 end;
 
-function ShouldAutostart: Boolean;
+function Upgrade(const Stage: String): String;
 var
-  ProfileText: AnsiString;
-  CompactText: String;
+  Code: Integer;
+  Folder: String;
+  Args: String;
+  ErrorText: AnsiString;
 begin
-  Result := not IsPilotMode;
-  if not Result then Exit;
-  if LoadStringFromFile(ExpandConstant('{userappdata}\OtpTray\config.json'), ProfileText) then
-  begin
-    CompactText := String(ProfileText);
-    StringChangeEx(CompactText, ' ', '', True);
-    StringChangeEx(CompactText, #9, '', True);
-    StringChangeEx(CompactText, #13, '', True);
-    StringChangeEx(CompactText, #10, '', True);
-    Result := Pos('"slug":"admin"', CompactText) = 0;
-  end;
+  Folder := ExpandConstant('{tmp}\') + '{app}';
+#ifdef TestUpgrade
+  Args := '--upgrade-qa ';
+#else
+  Args := '--upgrade ';
+#endif
+  Result := 'Не удалось проверить установку ОТП (' + Stage + ').';
+  if Exec(Folder + '\{#AppExe}', Args + Stage, Folder, SW_HIDE, ewWaitUntilTerminated, Code) then
+    if Code = 0 then Result := '';
+  if (Result <> '') and LoadStringFromFile(ExpandConstant('{tmp}\otp-upgrade-error.txt'), ErrorText) then
+    Result := Result + ' ' + UTF8Decode(ErrorText);
+  Log('OTP ' + Stage + ': ' + Result);
 end;
 
-{ Перед копированием файлов закрываем запущенное приложение.
-  Оно трей-ное: у него нет окна, и стандартное «закройте приложение» не срабатывает
-  (пользователь жмёт «ОК», а процесс остаётся). }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if IsPilotMode then
-  begin
-    if CompareText(WizardDirValue, DefaultInstallDir('')) <> 0 then
-      Result := 'Пилотная установка использует папку OtpTray-pilot рядом с установщиком.';
-    Exit;
-  end;
   if CompareText(WizardDirValue, DefaultInstallDir('')) <> 0 then
   begin
-    Result := 'Установка ОТП разрешена только в {#AppInstallDir}.';
+    Result := 'Установка ОТП разрешена только в ' + DefaultInstallDir('') + '.';
     Exit;
   end;
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe}', '',
-       SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(800);
+  if IsPilotMode then Exit;
+  ExtractTemporaryFiles('{app}\*');
+  Result := Upgrade('prepare');
 end;
 
-{ После установки приложение запускает запись [Run] выше — она работает
-  и при обычной, и при тихой установке. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Problem: String;
+begin
+  if (CurStep = ssPostInstall) and (not IsPilotMode) then
+  begin
+    Problem := Upgrade('finish');
+    UpgradeOK := Problem = '';
+    if not UpgradeOK then
+      RaiseException(Problem);
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OtpTray', Command) then
+      if CompareText(Command, '"' + ExpandConstant('{app}\{#AppExe}') + '"') = 0 then
+        RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OtpTray');
+end;
