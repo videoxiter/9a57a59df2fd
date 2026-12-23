@@ -14,7 +14,11 @@ from test_tray_reminders import RemindersTest, tray
 
 def main():
     app = RemindersTest().app()
-    app.api.add_event.side_effect = [RuntimeError("Тест: нет связи"), [], []]
+    def accept(event):
+        if app.api.add_event.call_count == 1:
+            raise RuntimeError("Тест: нет связи")
+        return [event]
+    app.api.add_event.side_effect = accept
     root = tk.Tk()
     errors = []
 

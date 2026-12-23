@@ -278,11 +278,11 @@
     reopenShift: function (slug, id) {
       return rpc("otp_shift_reopen", { p_token: tok(slug), p_id: id });
     },
-    scheduleMessages: function (slug) {
-      return rpc("otp_schedule_notices", { p_token: tok(slug) });
+    scheduleMessages: function (slug, signal) {
+      return rpc("otp_schedule_notices", { p_token: tok(slug) }, signal);
     },
-    confirmMessage: function (slug, id) {
-      return rpc("otp_message_ack", { p_token: tok(slug), p_message: id, p_channel: "browser" });
+    confirmMessage: function (slug, id, signal) {
+      return rpc("otp_message_ack", { p_token: tok(slug), p_message: id, p_channel: "browser" }, signal);
     },
     ackMy: function (slug) {
       var t = tok(slug);

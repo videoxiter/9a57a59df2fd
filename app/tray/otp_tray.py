@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.7.1"
+VERSION = "3.8.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -586,6 +586,8 @@ class Api:
 
     def rpc(self, name: str, payload: dict):
         options = {"timeout": 12} if name in ("otp_login", "otp_device_claim") else {}
+        if name in ("otp_message_ack", "otp_schedule_delta", "otp_schedule_notices"):
+            options = {"timeout": 8}
         return http_json(f"{self.url}/rest/v1/rpc/{name}", "POST", payload,
                          {"apikey": self.key, "Authorization": "Bearer " + self.key}, **options)
 
@@ -889,6 +891,115 @@ def schedule_day(payload, slug, day):
             "title": shift.get("title") or "Выходной", "shift": shift}
 
 
+def failure_text(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    cause = getattr(exc, "reason", exc)
+    if isinstance(cause, socket.gaierror):
+        return "ошибка DNS"
+    if isinstance(cause, ssl.SSLError):
+        return "ошибка TLS"
+    if isinstance(cause, TimeoutError):
+        return "истекло время ожидания ответа"
+    return "нет связи или неверный ответ"
+
+
+def connection_report(app):
+    """Только чтение. В отчёт попадают фиксированные статусы и время."""
+    api = app.api
+    slug, token = api.slug, api.token
+    lines = [f"ОТП {VERSION} · {datetime.now(TZ):%d.%m.%Y %H:%M:%S} МСК"]
+    host = urllib.parse.urlsplit(api.url).hostname
+
+    def probe(name, read):
+        start = time.monotonic()
+        try:
+            result = read()
+        except Exception as exc:
+            result = failure_text(exc)
+        lines.append(f"{name} — {result} ({(time.monotonic()-start)*1000:.0f} мс)")
+
+    def https(url, method):
+        with urllib.request.urlopen(urllib.request.Request(url, method=method), timeout=6,
+                                    context=ssl.create_default_context()) as reply:
+            return f"HTTP {reply.status}"
+
+    probe("DNS сервера", lambda: "доступен" if socket.getaddrinfo(host, 443) else "нет адреса")
+    probe("Сайт", lambda: https(SITE_BASE + "version.txt", "GET"))
+    probe("Сервер ОТП", lambda: https(api.url + "/rest/v1/rpc/otp_message_ack", "OPTIONS"))
+
+    def check(name, params):
+        if not slug or not token or (slug, token) != (api.slug, api.token):
+            return "нет действующего входа"
+        res = api.rpc(name, {"p_token": token, **params})
+        if not res or not res.get("ok"):
+            return "вход отклонён" if res and res.get("error") == "auth" else "ошибка ответа"
+        if name == "otp_schedule_delta" and not (res.get("unchanged") or
+                                                 (res.get("payload") or {}).get("schedule")):
+            return "нет графика"
+        if name == "otp_profile_get" and not res.get("payload"):
+            return "пустой профиль"
+        return "успешно"
+
+    profile = {"p_slug": "__data" if slug == "admin" else slug}
+    probe("Вход и профиль", lambda: check("otp_profile_get", profile))
+    probe("График", lambda: check("otp_schedule_delta", {**profile, "p_revision": None}))
+    probe("Уведомления", lambda: check("otp_schedule_notices", {}))
+    pending = app.cfg.get("pending_event") or {}
+    count = sum(k.startswith(str(slug) + "|") for k in list(app.cfg.get("notice_pending", {})))
+    lines.extend([f"Отметки к отправке — {int(bool(slug) and pending.get('empSlug') == slug)}",
+                  f"Подтверждения к отправке — {count}",
+                  "Последняя ошибка синхронизации за этот запуск",
+                  getattr(app, "_last_sync_error", "не зарегистрирована")])
+    return "\n".join(lines)
+
+
+def diagnostics_window(app):
+    import tkinter as tk
+    root = tk.Tk()
+    root.title("ОТП · Диагностика подключения")
+    root.configure(bg="#102637")
+    report = tk.StringVar(value="")
+    tk.Label(root, textvariable=report, justify="left", anchor="nw", width=63, height=15,
+             wraplength=500, bg="#102637", fg="white", padx=20, pady=16,
+             font=("Segoe UI", 11)).pack(fill="both", expand=True)
+    results = queue.Queue()
+
+    def copy():
+        root.clipboard_clear()
+        root.clipboard_append(report.get())
+        copy_button.configure(text="Скопировано")
+
+    def run():
+        try:
+            results.put(connection_report(app))
+        except Exception:
+            results.put("Не удалось завершить диагностику. Повторите проверку.")
+
+    def update():
+        try:
+            report.set(results.get_nowait())
+        except queue.Empty:
+            root.after(100, update)
+            return
+        again.configure(state="normal")
+        copy_button.configure(state="normal")
+
+    def start():
+        report.set("Проверяем сайт, вход, график и уведомления…")
+        again.configure(state="disabled")
+        copy_button.configure(state="disabled", text="Скопировать отчёт")
+        threading.Thread(target=run, daemon=True).start()
+        update()
+
+    again = tk.Button(root, text="Повторить проверку", command=start)
+    again.pack(side="left", padx=18, pady=16)
+    copy_button = tk.Button(root, command=copy, bg="#7de3bd")
+    copy_button.pack(side="right", padx=18, pady=16)
+    start()
+    root.mainloop()
+
+
 class App:
     def __init__(self):
         self.cfg = load_config()
@@ -910,6 +1021,8 @@ class App:
         self._publication_lock = threading.Lock()
         self._messages = None
         self._confirmed_messages = set()
+        self._receipt_lock = threading.Lock()
+        self._receipt_wake = threading.Event()
         self._shift_requests_lock = threading.Lock()
         self._alive = True
         self.events = []
@@ -1047,6 +1160,8 @@ class App:
             MenuItem("Открыть окно ОТП", self._on_tray_activate, default=True),
             MenuItem("Редактор графика" if self.is_manager() else "Мой график",
                      lambda: self.open_section(self.graph_url())),
+            MenuItem("Диагностика подключения", lambda: threading.Thread(
+                target=diagnostics_window, args=(self,), daemon=True).start()),
             MenuItem("Все разделы ОТП", lambda: self.open_section(self.page_url())),
             Menu.SEPARATOR,
             MenuItem(lambda _: "🔴  ОПРОС ПО ГРАФИКУ — заполнить пожелания",
@@ -1896,12 +2011,15 @@ class App:
             log("заявки по сменам: проверить не удалось %r" % (error,))
         try:
             notices = self.api.rpc("otp_schedule_notices", {"p_token": self.api.token})
+            if not notices or not notices.get("ok"):
+                self.sync_error("Уведомления", "Сервер отклонил запрос")
             if notices and notices.get("ok"):
                 if "messages" in notices and slug == self.api.slug:
                     self.receive_messages(slug, notices["messages"])
                 elif slug == self.api.slug:
                     self.accept_schedule_notices(notices.get("list") or [])
         except Exception as error:
+            self.sync_error("Уведомления", failure_text(error))
             log("публикации графика: %r" % (error,))
         try:
             day = datetime.now(TZ).date().isoformat()
@@ -1915,6 +2033,8 @@ class App:
                 if error.code != 404:
                     raise
                 res = self.api.rpc("otp_profile_get", params)
+            if not res or not res.get("ok"):
+                self.sync_error("График", "Сервер отклонил запрос")
             if res and res.get("ok") and res.get("payload") and self.api.slug == slug:
                 self.schedule_today = schedule_day(res["payload"], slug, day)
                 employee = res["payload"].get("employee") or {}
@@ -1922,6 +2042,7 @@ class App:
                 self._schedule_revision = res.get("revision")
                 self._schedule_identity = identity
         except Exception as error:
+            self.sync_error("График", failure_text(error))
             log("график: не удалось обновить %r" % (error,))
 
     def receive_messages(self, account, messages):
@@ -1929,8 +2050,18 @@ class App:
         fresh = []
         with self._publication_lock:
             seen = list(self.cfg.get("message_alerts") or [])
+            latest = {m["month"]: m["id"] for m in messages if m["kind"] != "poll"}
+            active = {account + "|" + mid for mid in latest.values()}
+            dirty = False
+            for field in ("notice_pending", "notice_later"):
+                for key in list(self.cfg.get(field, {})):
+                    if key.startswith(account + "|") and key not in active:
+                        self.cfg[field].pop(key, None)
+                        dirty = True
             for item in messages:
                 month = item["month"]
+                if item["kind"] != "poll" and (item["acked"] or latest.get(month) != item["id"]):
+                    continue
                 if "app" in item["acked"] or not re.fullmatch(r"\d{4}-\d{2}", month):
                     continue
                 key = account + "|" + item["id"]
@@ -1948,8 +2079,13 @@ class App:
                     seen.append(key)
                     self.cfg.setdefault("publication_toasts", {})[key] = body
                     fresh.append(body)
+            visible = {m["key"] for m in alerts}
+            for key in list(self.cfg.get("publication_toasts", {})):
+                if key.startswith(account + "|") and key in seen and key not in visible:
+                    self.cfg["publication_toasts"].pop(key, None)
+                    dirty = True
             self._messages = alerts
-            if fresh:
+            if fresh or dirty:
                 self.cfg["message_alerts"] = seen[-256:]
                 save_config(self.cfg)
         for text in fresh:
@@ -1958,10 +2094,81 @@ class App:
             self.update_icon()
 
     def next_message(self):
+        later = self.cfg.get("notice_later", {})
+        pending = self.cfg.get("notice_pending", {})
         return next((m for m in getattr(self, "_messages", None) or []
-                     if m["account"] == self.api.slug), None)
+                     if m["account"] == self.api.slug and m["key"] not in pending
+                     and later.get(m["key"], 0) <= time.time()), None)
+
+    def store_notice(self, message, later=False):
+        key = message["key"]
+        with self._publication_lock:
+            if message["account"] != self.api.slug or not self.api.token:
+                return "Вход изменился. Откройте ОТП заново."
+            field = "notice_later" if later else "notice_pending"
+            old = self.cfg.get(field, {})
+            value = time.time() + 1800 if later else message["message"]
+            self.cfg[field] = {**old, key: value}
+            try:
+                save_config(self.cfg)
+            except Exception:
+                self.cfg[field] = old
+                return "Не удалось сохранить на устройстве. Повторите попытку."
+        return ""
+
+    def retry_receipts(self):
+        if not self._receipt_lock.acquire(blocking=False):
+            return
+        try:
+            slug, token = self.api.slug, self.api.token
+            if not slug or not token:
+                return
+            for key, mid in list(self.cfg.get("notice_pending", {}).items()):
+                if key != slug + "|" + mid or (slug, token) != (self.api.slug, self.api.token):
+                    continue
+                try:
+                    res = self.api.rpc("otp_message_ack", {"p_token": token,
+                                       "p_message": mid, "p_channel": "app"})
+                    if not res or not res.get("ok"):
+                        self.sync_error("Подтверждение", "Сервер не подтвердил получение")
+                        continue
+                    with self._publication_lock:
+                        if self.api.slug != slug:
+                            return
+                        self._confirmed_messages.add(key)
+                        if self._messages is not None:
+                            self._messages = [m for m in self._messages if m["key"] != key]
+                        self.cfg.get("notice_pending", {}).pop(key, None)
+                        save_config(self.cfg)
+                except Exception as exc:
+                    self.sync_error("Подтверждение", failure_text(exc))
+        finally:
+            self._receipt_lock.release()
+
+    def receipt_loop(self):
+        if self.cfg.get("notice_pending"):
+            self._receipt_wake.set()
+        while self._alive:
+            self._receipt_wake.wait(30)
+            self._receipt_wake.clear()
+            if self._alive:
+                self.retry_receipts()
+
+    def sync_error(self, stage, reason):
+        self._last_sync_error = f"{datetime.now(TZ):%d.%m %H:%M:%S} МСК · {stage} — {reason}"
 
     def confirm_message(self, message):
+        if message["kind"] != "poll":
+            error = self.store_notice(message)
+            if not error:
+                self._receipt_wake.set()
+                if self.icon:
+                    try:
+                        self.icon.notify("Сохранено на устройстве. При задержке связи отправим автоматически.",
+                                         "ОТП · Ознакомление с графиком")
+                    except Exception:
+                        pass
+            return error
         try:
             token = self.api.token
             if message["account"] != self.api.slug:
@@ -2146,6 +2353,7 @@ class App:
             self.state = self.planned_state(compute_state(self.events or []))
         except Exception as e:
             self._state_online = False
+            self.sync_error("Отметки", failure_text(e))
             log("нет связи при обновлении: %r" % (e,))
             self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи")
         self.update_icon()
@@ -2306,10 +2514,22 @@ class App:
         jump = tk.Button(panel, bg="#e1eee5", fg="#155d48", relief="flat", pady=7,
                          font=("Segoe UI", 11, "bold"))
         button.pack(fill="x")
-        tk.Label(panel, text="Окно закроется после подтверждения.", bg="white", fg="#526173",
-                 font=("Segoe UI", 10)).pack(pady=(12, 0))
-        root.protocol("WM_DELETE_WINDOW", lambda: None)
-        root.bind("<Escape>", lambda _: "break")
+        def postpone():
+            if current and current["type"] == "notice" and current["kind"] != "poll" and not busy:
+                problem = self.store_notice(current, later=True)
+                if problem:
+                    error.configure(text=problem)
+                else:
+                    root.withdraw()
+            return "break"
+
+        later = tk.Button(panel, text="Напомнить через 30 минут", command=postpone,
+                          font=("Segoe UI", 11), relief="flat", pady=8)
+        hint = tk.Label(panel, text="Окно закроется после подтверждения.", bg="white", fg="#526173",
+                        font=("Segoe UI", 10))
+        hint.pack(pady=(12, 0))
+        root.protocol("WM_DELETE_WINDOW", postpone)
+        root.bind("<Escape>", lambda _: postpone())
 
         def tick():
             nonlocal current, busy
@@ -2322,6 +2542,7 @@ class App:
                 error.configure(text=message)
             except queue.Empty:
                 pass
+            previous = current
             wanted = self.required_reminder() or self.next_message()
             # При потере связи открытое требование остаётся видимым.
             if not busy and (self._state_online or current is None or current["type"] == "notice"):
@@ -2329,7 +2550,19 @@ class App:
                     current = wanted
                     error.configure(text="")
             if current:
-                self._reminder_visible = True
+                soft = current["type"] == "notice" and current["kind"] != "poll"
+                if current != previous:
+                    root.withdraw()
+                    root.overrideredirect(not soft)
+                    root.attributes("-topmost", not soft)
+                    root.title("ОТП — график" if soft else "ОТП — обязательный статус")
+                    if soft:
+                        later.pack(before=hint, fill="x", pady=(8, 0))
+                    else:
+                        later.pack_forget()
+                    hint.configure(text="Можно отложить и продолжить работу." if soft
+                                   else "Окно закроется после подтверждения.")
+                self._reminder_visible = not soft
                 if current["type"] == "notice":
                     poll = current.get("kind") == "poll"
                     url = self.poll_url() if poll else self.graph_url(current.get("month", ""))
@@ -2343,7 +2576,7 @@ class App:
                 body.configure(text=current["body"])
                 if not busy:
                     button.configure(text=current["button"], state="normal")
-                if root.state() != "normal" or root.winfo_reqheight() != root.winfo_height():
+                if (not soft or current != previous) and (root.state() != "normal" or root.winfo_reqheight() != root.winfo_height()):
                     root.update_idletasks()
                     width = min(510, root.winfo_screenwidth())
                     height = root.winfo_reqheight()
@@ -2351,8 +2584,8 @@ class App:
                                   f"+{max(0, (root.winfo_screenheight()-height)//2)}")
                     root.deiconify()
                     button.focus_set()
-                root.attributes("-topmost", True)
-                root.lift()
+                if not soft or current != previous:
+                    root.lift()
             else:
                 self._reminder_visible = False
                 root.withdraw()
@@ -2427,6 +2660,7 @@ class App:
                 save_config(self.cfg)
         except Exception as error:
             log("обязательный автозапуск: %r" % (error,))
+        threading.Thread(target=self.receipt_loop, daemon=True).start()
         self.refresh()
         threading.Thread(target=self.reminder_loop, daemon=True).start()
         # после обновления один раз показываем, что изменилось

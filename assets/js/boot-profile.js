@@ -216,7 +216,7 @@
     window.OTP_EMP = data.payload;
     tell("Загружаем график и кнопки смены…");
     const optional = (file, version) => script(file, version).catch(() => issue("script", file));
-    if (A.token(slug)) optional("schedule-messages", "20261217-1");
+    if (A.token(slug)) optional("schedule-messages", "20261223-1");
     try {
       await Promise.all([
         script("calendar", "20261216-north-visible"),
@@ -257,7 +257,7 @@
         if (A.token(B.slug) && !document.getElementById("otp-message-script")) {
           var messages = document.createElement("script");
           messages.id = "otp-message-script";
-          messages.src = PREFIX + "assets/js/schedule-messages.js?v=20261217-1";
+          messages.src = PREFIX + "assets/js/schedule-messages.js?v=20261223-1";
           document.body.appendChild(messages);
         }
         if (graph) return renderGraph();
