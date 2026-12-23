@@ -94,6 +94,7 @@ async function api(payload, agent = browserAgent, headers = {}) {
 
   let packet;
   const browserContext = {
+    performance,
     window: { OTP_CLOUD_CFG: { url: "https://example.invalid", key: "public-test-key" } },
     localStorage: { getItem: () => "example-session" },
     fetch: async (_url, options) => { packet = JSON.parse(options.body); return response([]); },
