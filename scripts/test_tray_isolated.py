@@ -34,7 +34,7 @@ def main():
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            response = {"ok": True, "payload": payload} if self.path.endswith(("otp_profile_get", "otp_schedule_delta")) else []
+            response = {"ok": True, "payload": payload} if self.path.endswith(("otp_profile_get", "otp_schedule_delta", "otp_schedule_view")) else []
             if self.path.endswith("otp_shift_requests_list") and os.environ.get("OTP_TRAY_QA_SHIFTS") == "1":
                 response = {"ok": True, "actor": "qa-local", "admin": False, "list": [{
                     "id": "qa-native-incoming", "kind": "gift", "author_slug": "qa-other", "recipient_slug": "qa-local",

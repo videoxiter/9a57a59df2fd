@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "3.8.0"
+VERSION = "3.9.0"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -484,7 +484,7 @@ def content_snapshot(slug: str, payload=None):
         except Exception as e:
             log("данные сайта: не удалось прочитать %r" % (e,))
             return None
-    emp = next((e for e in (data.get("employees") or [])
+    emp = data.get("employee") or next((e for e in (data.get("employees") or [])
                 if slug in (str(e.get("slug")), str(e.get("id")))), None)
     if not emp:
         return None
@@ -547,8 +547,13 @@ def personal_awards(payload: dict, slug: str):
 
 
 # ---------------------------------------------------------------------- API ---
+_transfer = threading.local()
+
+
 def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: int = 20):
-    """При входе и привязке устройства не повторять запрос после ошибки TLS."""
+    """Измеряем отдельно ожидание заголовков и чтение ответа без записи содержимого."""
+    _transfer.details = ""
+    started = time.monotonic()
     if isinstance(body, dict) and str(body.get("path", "")).startswith("otp_time_events"):
         timeout = 8
     data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -558,13 +563,19 @@ def http_json(url: str, method: str = "GET", body=None, headers=None, timeout: i
         if body is not None:
             req.add_header("Content-Type", "application/json")
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-            text = r.read().decode("utf-8")
-            return json.loads(text) if text else None
+            began = time.monotonic()
+            _transfer.details = f"заголовки за {(began - started)*1000:.0f} мс"
+            try:
+                raw = r.read()
+            except TimeoutError as error:
+                raise TimeoutError("otp_body_timeout") from error
+            _transfer.details += f", чтение за {(time.monotonic()-began)*1000:.0f} мс, {len(raw)} байт"
+            return json.loads(raw.decode("utf-8")) if raw else None
 
     try:
         return go(ssl.create_default_context())
     except urllib.error.URLError as e:
-        if url.endswith(("/rpc/otp_login", "/rpc/otp_device_claim")):
+        if method == "POST" or url.endswith(("/rpc/otp_login", "/rpc/otp_device_claim")):
             raise
         reason = getattr(e, "reason", e)
         if isinstance(reason, ssl.SSLError) or "CERTIFICATE_VERIFY_FAILED" in str(reason):
@@ -586,7 +597,7 @@ class Api:
 
     def rpc(self, name: str, payload: dict):
         options = {"timeout": 12} if name in ("otp_login", "otp_device_claim") else {}
-        if name in ("otp_message_ack", "otp_schedule_delta", "otp_schedule_notices"):
+        if name in ("otp_message_ack", "otp_schedule_delta", "otp_schedule_notices", "otp_schedule_view"):
             options = {"timeout": 8}
         return http_json(f"{self.url}/rest/v1/rpc/{name}", "POST", payload,
                          {"apikey": self.key, "Authorization": "Bearer " + self.key}, **options)
@@ -895,12 +906,15 @@ def failure_text(exc):
     if isinstance(exc, urllib.error.HTTPError):
         return f"HTTP {exc.code}"
     cause = getattr(exc, "reason", exc)
+    if isinstance(cause, (json.JSONDecodeError, UnicodeDecodeError)):
+        return "не удалось разобрать ответ"
     if isinstance(cause, socket.gaierror):
         return "ошибка DNS"
     if isinstance(cause, ssl.SSLError):
         return "ошибка TLS"
     if isinstance(cause, TimeoutError):
-        return "истекло время ожидания ответа"
+        return ("тайм-аут при чтении тела ответа" if str(cause) == "otp_body_timeout"
+                else "истекло время ожидания ответа")
     return "нет связи или неверный ответ"
 
 
@@ -913,11 +927,13 @@ def connection_report(app):
 
     def probe(name, read):
         start = time.monotonic()
+        _transfer.details = ""
         try:
             result = read()
         except Exception as exc:
             result = failure_text(exc)
-        lines.append(f"{name} — {result} ({(time.monotonic()-start)*1000:.0f} мс)")
+        details = " · " + _transfer.details if _transfer.details else ""
+        lines.append(f"{name} — {result} ({(time.monotonic()-start)*1000:.0f} мс){details}")
 
     def https(url, method):
         with urllib.request.urlopen(urllib.request.Request(url, method=method), timeout=6,
@@ -944,6 +960,8 @@ def connection_report(app):
     profile = {"p_slug": "__data" if slug == "admin" else slug}
     probe("Вход и профиль", lambda: check("otp_profile_get", profile))
     probe("График", lambda: check("otp_schedule_delta", {**profile, "p_revision": None}))
+    if slug != "admin":
+        probe("Смена сегодня", lambda: check("otp_schedule_view", {**profile, "p_view": "day"}))
     probe("Уведомления", lambda: check("otp_schedule_notices", {}))
     pending = app.cfg.get("pending_event") or {}
     count = sum(k.startswith(str(slug) + "|") for k in list(app.cfg.get("notice_pending", {})))
@@ -1017,6 +1035,7 @@ class App:
         self.pending = None            # {"act": str, "until": float, "label": str}
         self.icon = None
         self.lock = threading.RLock()
+        self._schedule_worker = threading.Lock()
         self._guard_busy = False
         self._publication_lock = threading.Lock()
         self._messages = None
@@ -1160,6 +1179,8 @@ class App:
             MenuItem("Открыть окно ОТП", self._on_tray_activate, default=True),
             MenuItem("Редактор графика" if self.is_manager() else "Мой график",
                      lambda: self.open_section(self.graph_url())),
+            MenuItem("Последняя загруженная смена", lambda: threading.Thread(
+                target=self.show_saved_day, daemon=True).start(), visible=not self.is_manager()),
             MenuItem("Диагностика подключения", lambda: threading.Thread(
                 target=diagnostics_window, args=(self,), daemon=True).start()),
             MenuItem("Все разделы ОТП", lambda: self.open_section(self.page_url())),
@@ -1414,7 +1435,7 @@ class App:
 
         def tick():
             try:
-                st = self.state
+                st = self.display_state()
                 kind = st.get("kind") or "off"
                 state_var.set(st.get("label") or "—")
                 timer_var.set(hms(st.get("sec") or 0))
@@ -1824,7 +1845,11 @@ class App:
             if name == "start":
                 if not self.can_start():
                     return
-                self.refresh_schedule(force=True)
+                if self.refresh_schedule(force=True) is False:
+                    self.pending = None
+                    if self.icon:
+                        self.icon.notify("Не удалось проверить график. Смена не начата. Повторите при восстановлении связи.", "ОТП")
+                    return
                 day = getattr(self, "schedule_today", None)
                 if day and day["date"] == datetime.now(TZ).date().isoformat() and not day["work"]:
                     self.pending = None
@@ -2004,7 +2029,73 @@ class App:
         self._schedule_checked = now
         slug = self.api.slug
         if not slug or not self.api.token:
-            return
+            return False
+        if not force:
+            self._background_notices(slug)
+            if slug != self.api.slug or now < getattr(self, "_schedule_after", 0):
+                return
+        token = self.api.token
+        self._day_run = getattr(self, "_day_run", 0) + 1
+        run = self._day_run
+        try:
+            day = datetime.now(TZ).date().isoformat()
+            params = {"p_token": self.api.token, "p_slug": "__data" if slug == "admin" else slug}
+            # В полночь нужна новая смена даже при прежней версии графика.
+            identity = (slug, day)
+            revision = None if force or getattr(self, "_schedule_identity", None) != identity else self._schedule_revision
+            try:
+                if slug == "admin":
+                    res = self.api.rpc("otp_schedule_delta", {**params, "p_revision": revision})
+                else:
+                    res = self.api.rpc("otp_schedule_view", {**params, "p_view": "day", "p_revision": revision})
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+                res = self.api.rpc("otp_profile_get", params)
+            if (run != self._day_run or (slug, token) != (self.api.slug, self.api.token)
+                    or day != datetime.now(TZ).date().isoformat()):
+                return False
+            if not isinstance(res, dict) or not res.get("ok"):
+                raise ValueError("Сервер отклонил запрос графика")
+            if res.get("unchanged") and revision:
+                self._schedule_failures = self._schedule_after = 0
+                return True
+            if not isinstance((res.get("payload") or {}).get("schedule"), dict):
+                raise ValueError("Неполный ответ графика")
+            if res.get("payload"):
+                self.schedule_today = schedule_day(res["payload"], slug, day)
+                if force and not self.schedule_today:
+                    raise ValueError("Нет подтверждённой смены")
+                employee = res["payload"].get("employee") or {}
+                self._operator = employee.get("id") in ("frolov", "bolgov")
+                self._schedule_revision = res.get("revision")
+                self._schedule_identity = identity
+                self._schedule_failures = self._schedule_after = 0
+                self._saved_day = (slug, token, datetime.now(TZ), self.schedule_today)
+                return True
+        except Exception as error:
+            if run == self._day_run and (slug, token) == (self.api.slug, self.api.token):
+                self._schedule_failures = min(5, getattr(self, "_schedule_failures", 0) + 1)
+                self._schedule_after = time.monotonic() + min(300, 30 * 2 ** (self._schedule_failures - 1))
+                self.sync_error("График", failure_text(error))
+                log("график: не удалось обновить %r" % (error,))
+            return False
+
+    def saved_day_text(self):
+        cached = getattr(self, "_saved_day", None)
+        if not cached or cached[:2] != (self.api.slug, self.api.token) or not cached[3]:
+            return "Для этого входа пока нет сохранённой смены."
+        _, _, stamp, data = cached
+        shift = data["shift"]
+        return (f"Только просмотр. Сохранено {stamp:%d.%m.%Y %H:%M} МСК. Возможны изменения.\n"
+                + " · ".join(filter(None, [data["title"], shift.get("time"), " + ".join(shift.get("role_codes") or [])]))
+                + "\nПерерывы — " + ", ".join(shift.get("breaks") or []) + "\nОбед — " + (shift.get("lunch") or "—"))
+
+    def show_saved_day(self):
+        from tkinter import messagebox
+        messagebox.showinfo("ОТП · Последняя загруженная смена", self.saved_day_text())
+
+    def _background_notices(self, slug):
         try:
             self.accept_shift_requests(self.api.shift_requests())
         except Exception as error:
@@ -2021,29 +2112,6 @@ class App:
         except Exception as error:
             self.sync_error("Уведомления", failure_text(error))
             log("публикации графика: %r" % (error,))
-        try:
-            day = datetime.now(TZ).date().isoformat()
-            params = {"p_token": self.api.token, "p_slug": "__data" if slug == "admin" else slug}
-            # В полночь нужна новая смена даже при прежней версии графика.
-            identity = (slug, day)
-            revision = None if force or getattr(self, "_schedule_identity", None) != identity else self._schedule_revision
-            try:
-                res = self.api.rpc("otp_schedule_delta", {**params, "p_revision": revision})
-            except urllib.error.HTTPError as error:
-                if error.code != 404:
-                    raise
-                res = self.api.rpc("otp_profile_get", params)
-            if not res or not res.get("ok"):
-                self.sync_error("График", "Сервер отклонил запрос")
-            if res and res.get("ok") and res.get("payload") and self.api.slug == slug:
-                self.schedule_today = schedule_day(res["payload"], slug, day)
-                employee = res["payload"].get("employee") or {}
-                self._operator = employee.get("id") in ("frolov", "bolgov")
-                self._schedule_revision = res.get("revision")
-                self._schedule_identity = identity
-        except Exception as error:
-            self.sync_error("График", failure_text(error))
-            log("график: не удалось обновить %r" % (error,))
 
     def receive_messages(self, account, messages):
         alerts = []
@@ -2338,8 +2406,17 @@ class App:
         with self.lock:
             return self._refresh_locked()
 
+    def _run_schedule(self):
+        try:
+            self.refresh_schedule()
+        finally:
+            self._schedule_worker.release()
+
     def _refresh_locked(self):
-        self.refresh_schedule()
+        worker = getattr(self, "_schedule_worker", None)
+        if (worker and time.monotonic() - getattr(self, "_schedule_checked", 0) >= 30
+                and worker.acquire(blocking=False)):
+            threading.Thread(target=self._run_schedule, daemon=True).start()
         try:
             self.auto_close_stale()
         except Exception:
@@ -2358,6 +2435,14 @@ class App:
             self.state = dict(self.state, kind="offline", label="Отметка ожидает подтверждения" if self.cfg.get("pending_event") else "Нет связи")
         self.update_icon()
         return self.state
+
+    def display_state(self):
+        """Пересчёт для окна без ожидания сетевого потока и без изменения отметок."""
+        state, rows = self.state, self.events
+        if (rows and state.get("kind") in ("work", "pause", "absence")
+                and getattr(self, "_events_day", None) == datetime.now(TZ).date().isoformat()):
+            return dict(state, sec=compute_state(list(rows))["sec"])
+        return state
 
     def tick_state(self):
         """Пересчёт времени по локальным часам — раз в секунду, без сети."""
@@ -3156,7 +3241,11 @@ class App:
             return []
         payload = None
         try:
-            res = self.api.rpc("otp_profile_get", {"p_token": self.api.token, "p_slug": slug})
+            params = {"p_token": self.api.token, "p_slug": slug}
+            if slug in ("admin", "__data"):
+                res = self.api.rpc("otp_profile_get", params)
+            else:
+                res = self.api.rpc("otp_schedule_view", {**params, "p_view": "content"})
             if res and res.get("ok") and res.get("payload"):
                 try:
                     pl = res.get("payload") or {}

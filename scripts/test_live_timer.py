@@ -35,6 +35,13 @@ def main():
     app.lock = threading.RLock()
     app.events = events
     app.state = otp_tray.compute_state(events)
+    app._events_day = now.date().isoformat()
+    with app.lock:
+        snapshot = []
+        worker = threading.Thread(target=lambda: snapshot.append(app.display_state()["sec"]))
+        worker.start()
+        worker.join(timeout=1)
+        assert snapshot and snapshot[0] >= b["sec"]
     app.icon = None
     app.update_icon = lambda: None
     first = app.state.get("sec") or 0

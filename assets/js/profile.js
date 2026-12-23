@@ -1151,6 +1151,7 @@ function robotMenuHtml() {
     };
 
     function renderPanel() {
+      if (window.OTP_GRAPH && !window.OTP_GRAPH.ready()) return;
       const iso = isoMonthOf(GS.period);
       const locationMonth = GS.period === "tomorrow" ? isoOf(addDays(today, 1)) : iso;
       const locationSchedule = SCHED.months[locationMonth];
@@ -1335,10 +1336,40 @@ function robotMenuHtml() {
         </div>`;
     }
 
+    const historyPanel = document.getElementById("gs-history")?.closest("details");
+    const extraMonths = {};
+    let historyRun = 0;
+    async function loadHistoryMonths() {
+      if (!window.OTP_GRAPH || !historyPanel?.open) return;
+      const run = ++historyRun;
+      const missing = [...new Set(myRequests().flatMap(r => [r.date, r.date2])
+        .map(date => String(date || "").slice(0,7))
+        .filter(m => /^\d{4}-\d{2}$/.test(m) && !SCHED.months[m] && !(m in extraMonths)))];
+      if (!missing.length) return;
+      try {
+        for (let i=0; i<missing.length; i+=3) {
+          const keys = missing.slice(i,i+3);
+          const res = await window.OTP_AUTH.scheduleView(window.OTP_GRAPH.slug,"me",keys,null);
+          if (run !== historyRun || !historyPanel.open) return;
+          if (!res?.ok || !res.payload?.schedule) throw Error();
+          for (const k of keys) extraMonths[k] = res.payload.schedule.months[k] || null;
+        }
+        renderHours();
+      } catch (_) {
+        const warning = document.createElement("p");
+        warning.textContent = "Не удалось обновить смены в истории. Откройте историю повторно.";
+        document.getElementById("gs-history").prepend(warning);
+      }
+    }
+    historyPanel?.addEventListener("toggle",loadHistoryMonths);
+    function requestDetails(r) {
+      return window.OTP_SHIFT_DETAILS.request(r,{...SCHED,months:{...extraMonths,...SCHED.months}},ME_FIO);
+    }
     function renderHours() {
       const box = document.getElementById("gs-hours");
       if (!box) return;
       const b = hoursBalance();
+      loadHistoryMonths();
       const reqs = myRequests();
       const pending = reqs.filter((r) => r.status === "pending").length;
       const ruleNote = `<div class="hr-rule"><i class="ph-bold ph-info"></i> Списывается ли увольнительная, решает руководитель при подтверждении — отдельной галкой «не списывать». От показателей это больше не зависит.</div>`;
@@ -1366,7 +1397,7 @@ function robotMenuHtml() {
             <span class="req-main">
               <b>${t.label}</b>
               <i>${r.type === "dayoff" ? `отгул ${r.date} · за смену ${r.date2 || "—"}` : `${r.date} · ${r.from}–${r.to} (${fmtH(hoursOf(r))})`}</i>
-              <i>${escHtml(window.OTP_SHIFT_DETAILS.request(r, SCHED, ME_FIO))}</i>
+              <i>${escHtml(requestDetails(r))}</i>
               ${r.reason ? `<em>${r.reason}</em>` : ""}
               ${r.status === "rejected" && r.reject ? `<em class="rej">Причина отказа: ${r.reject}</em>` : ""}
               ${r.status === "cancelled" ? `<em class="rej">Отменена${r.cancelledBy === "boss" ? " руководителем" : ""}${r.cancelReason ? ": " + r.cancelReason : ""}</em>` : ""}
@@ -1406,7 +1437,7 @@ function robotMenuHtml() {
           const text = `Заявка ОТП — ${t.label}\nСотрудник: ${r.empName || ME_FIO}\n`
             + (r.type === "dayoff" ? `Дата отгула: ${r.date}\nВыходная смена: ${r.date2}`
                                    : `Дата: ${r.date}, время ${r.from}–${r.to} (${fmtH(hoursOf(r))})`)
-            + `\n${window.OTP_SHIFT_DETAILS.request(r, SCHED, ME_FIO)}\nОснование: ${r.reason}`;
+            + `\n${requestDetails(r)}\nОснование: ${r.reason}`;
           if (navigator.clipboard) navigator.clipboard.writeText(text);
           b2.innerHTML = '<i class="ph-bold ph-check"></i>';
           setTimeout(() => { b2.innerHTML = '<i class="ph-bold ph-copy"></i>'; }, 1500);
@@ -1445,16 +1476,24 @@ function robotMenuHtml() {
       if (cnt) cnt.textContent = reqs.length ? `· ${reqs.length}` : "";
     }
 
+    function selectCalendar() {
+      if (!window.OTP_GRAPH) return renderPanel();
+      const last = GS.period === "week" ? 6 : GS.period === "tomorrow" ? 1 : 0;
+      const months = last ? [...new Set([isoOf(today),isoOf(addDays(today,last))])] : [isoMonthOf(GS.period)];
+      if (window.OTP_GRAPH.covers(GS.scope,months)) return renderPanel();
+      window.OTP_GRAPH.refresh(true,GS.scope,months);
+    }
+
     /* --- переключатели --- */
     document.querySelectorAll("#gs-period .gs-btn").forEach((b) => b.addEventListener("click", () => {
       GS.period = b.dataset.period;
       document.querySelectorAll("#gs-period .gs-btn").forEach((x) => x.classList.toggle("on", x === b));
-      renderPanel();
+      selectCalendar();
     }));
     document.querySelectorAll("#gs-scope .gs-btn").forEach((b) => b.addEventListener("click", () => {
       GS.scope = b.dataset.scope;
       document.querySelectorAll("#gs-scope .gs-btn").forEach((x) => x.classList.toggle("on", x === b));
-      renderPanel();
+      selectCalendar();
     }));
     const pastChk = document.getElementById("gs-past");
     if (pastChk) pastChk.addEventListener("change", () => { GS.showPast = pastChk.checked; renderVac(); });
@@ -1527,7 +1566,7 @@ function robotMenuHtml() {
     renderVac();
     renderHours();
     syncReqs().then((s) => { if (s.online) { renderHours(); renderPanel(); } });
-    window.addEventListener("otp:schedule", () => { renderPanel(); renderVac(); renderHours(); });
+    window.addEventListener("otp:schedule", () => { for (const k of Object.keys(extraMonths)) delete extraMonths[k]; renderPanel(); renderVac(); renderHours(); });
   }
 
   /* ---------- рендер раздела ---------- */
@@ -2616,9 +2655,10 @@ function robotMenuHtml() {
         .catch(local);
     };
     let events = [];
-    let remindersReady = false;
+    let remindersReady = false, marksLoaded = false, marksFailed = false;
     const statusActionsAllowed = () => window.OTP_SHIFT_REMINDERS?.isSmartphone(navigator) === false;
     const actionAllowed = (act, st) => {
+      if (!marksLoaded) return false;
       const ua = String(navigator.userAgent || "");
       const platform = String(navigator.userAgentData?.platform || "");
       const linux = !/Android|CrOS/i.test(ua) && !/^(?:Android|Chrome OS)$/i.test(platform)
@@ -2776,7 +2816,7 @@ function robotMenuHtml() {
         else resume.remove();
       }
       const st = stCalc(events, Date.now(), winsNow());
-      if (timerEl) timerEl.textContent = stHms(st.sec);
+      if (timerEl) timerEl.textContent = marksLoaded ? stHms(st.sec) : "—:—:—";
       if (barEl) barEl.style.width = (Math.min(1, st.sec / ST_NORM_SEC) * 100).toFixed(1) + "%";
       if (noteEl) noteEl.innerHTML = noteHtml(st.sec);
       /* живой таймер на кнопке активного перерыва: обновляем только текст, без перерисовки */
@@ -2837,12 +2877,14 @@ function robotMenuHtml() {
       else { icon = "ph-briefcase"; text = "Работа"; cls = "work"; }
       if (pending) { icon = "ph-hourglass"; cls = "pause"; text = `⏳ ${pendingLabel(pending)} через ${pendLeft(pending)} с — «Отмена» рядом или повторный клик`; }
       const waiting = stLocal().find(row => row.empSlug === ME_SLUG && row.day === today) || events.find(row => sendingIds.has(row.id));
-      if (statusEl && waiting) {
+      if (!marksLoaded) {
+        statusEl.textContent = marksFailed ? "Не удалось получить отметки. Повторяем проверку…" : "Проверяем отметки…";
+      } else if (statusEl && waiting) {
         statusEl.textContent = sendingIds.has(waiting.id)
           ? (waiting.type === "break_end" ? "Возвращение к работе — сохраняем отметку…" : "Сохраняем отметку…")
           : "Ожидаем подтверждения сервера";
       } else if (statusEl) statusEl.innerHTML = `<span class="st-si k-${cls}"><i class="ph-bold ${icon}"></i></span><span class="st-st-txt">${escHtml(text)}</span>`;
-      if (timerEl) timerEl.textContent = stHms(st.sec);
+      if (timerEl) timerEl.textContent = marksLoaded ? stHms(st.sec) : "—:—:—";
 
       /* кнопки */
       const btn = (opts) => {
@@ -3156,17 +3198,26 @@ function robotMenuHtml() {
       if (today !== currentDay) {
         today = currentDay;
         now = new Date(`${today}T12:00:00`);
-        events = []; remindersReady = false; pending = null; leaveWins = [];
+        events = []; remindersReady = marksLoaded = marksFailed = false; pending = null; leaveWins = [];
         shiftInfo = stShift(now); dayKind = stDayKind(now, shiftInfo); isWorkDay = dayKind.kind === "work";
         renderShift(); render();
         loadLeaveWins().then((w) => { leaveWins = w; render(); }).catch(() => {});
         window.OTP_LIVE_SCHEDULE?.refresh(true);
       }
       const generation = ++syncGeneration;
-      return stEvents(today, true).then((rows) => {
+      return stEvents(today, true, AbortSignal.timeout(6000)).then((rows) => {
         if (generation !== syncGeneration) return;
-        events = rows || []; remindersReady = true; render(); renderStOutbox();
-      }).catch(() => { if (generation === syncGeneration) remindersReady = false; });
+        events = rows || []; remindersReady = marksLoaded = true; marksFailed = false; render(); renderStOutbox();
+      }).catch(() => {
+        if (generation !== syncGeneration) return;
+        remindersReady = false;
+        if (!marksLoaded) {
+          marksFailed = true;
+          render();
+          window.OTP_START_ISSUE?.("events");
+          setTimeout(() => { if (!marksLoaded && generation === syncGeneration) stSync(); }, 2000);
+        }
+      });
     };
     stSync();
     window.addEventListener("otp:delivery", render);

@@ -56,11 +56,12 @@ class Messages(unittest.TestCase):
         app = fixtures.RemindersTest().app()
         app.api.url = "https://otp.test"
         app.api.token = "secret-test-token"
-        app.api.rpc.side_effect = [{"ok":True,"payload":{"name":"private"}}, TimeoutError(), {"ok":True}]
+        app.api.rpc.side_effect = [{"ok":True,"payload":{"name":"private"}}, TimeoutError(), {"ok":True,"payload":{"schedule":{}}}, {"ok":True}]
         with patch.object(fixtures.tray.socket, "getaddrinfo", return_value=[1]), \
                 patch.object(fixtures.tray.urllib.request, "urlopen"):
             text = fixtures.tray.connection_report(app)
         self.assertIn("График — истекло", text)
+        self.assertIn("Смена сегодня — успешно", text)
         self.assertIn("Уведомления — успешно", text)
         self.assertNotIn(app.api.token, text)
         self.assertNotIn("private", text)

@@ -31,7 +31,7 @@ async function run(browser, mode) {
         if (!file.startsWith(process.cwd()+path.sep) || !fs.existsSync(file)) return route.abort();
         return route.fulfill({path:file});
       }
-      if (url.endsWith("/otp_profile_get")) {
+      if (url.endsWith("/otp_schedule_view")) {
         reads++;
         if (mode === "deny") return route.fulfill({json:{ok:false,error:"forbidden"}});
         if (mode === "timeout" && reads === 1) return;

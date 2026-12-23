@@ -8,7 +8,7 @@ const root = process.env.OTP_QA_DATA_ROOT || process.cwd();
 const live = process.env.OTP_START_LIVE === "1";
 const base = "https://videoxiter.github.io/9a57a59df2fd/";
 const day = "2026-12-22";
-const employees = ["eliseev", "pospelova", "pestovsky", "melnikov"];
+const employees = ["agarov", "eliseev", "pospelova", "pestovsky", "melnikov"];
 const profiles = fs.readdirSync(path.join(root, "dist/profiles"))
   .filter(name => /^[a-f0-9]{12}\.json$/.test(name))
   .map(name => JSON.parse(fs.readFileSync(path.join(root, "dist/profiles", name))))
@@ -36,6 +36,8 @@ async function scenario(browser, data, mode) {
     }, slug);
     const errors = [], writes = [], issues = [];
     let reads = 0, events = [], scripts = 0, notices = 0;
+    let releaseMarks;
+    const marks = new Promise(resolve => { releaseMarks = resolve; });
     if (returning) events.push(
       {id:"board",type:"shift_start",day,empSlug:slug,at:day+"T06:03:58.367Z"},
       {id:"break",type:"break_start",slot:"tech1",day,empSlug:slug,at:day+"T07:45:10.378Z"});
@@ -83,6 +85,10 @@ async function scenario(browser, data, mode) {
       else if (rpc === "api") {
         json = [];
         if (body.path.startsWith("otp_time_events")) {
+          if (mode === "marks" && body.path.includes("select=*&day=eq.")) {
+            await marks;
+            events = [{id:"started",empSlug:slug,type:"shift_start",day,at:day+"T05:30:00Z"}];
+          }
           if (mode === "events" && reads > 1) return;
           if (mode === "duplicate" && reads > 1) events = [{ id:"existing", empSlug:slug,
             day, type:"shift_start", at:day + "T05:54:00Z" }];
@@ -104,6 +110,20 @@ async function scenario(browser, data, mode) {
       return route.fulfill({json});
     });
     await page.goto(base + "team/" + slug + "/start/", { waitUntil:"domcontentloaded" });
+    if (mode === "marks") {
+      const start = page.locator("[data-act=start]");
+      await page.getByText("Проверяем отметки…",{exact:true}).waitFor({timeout:8000});
+      assert.ok(await start.isDisabled());
+      assert.equal(await page.locator("#st-timer").textContent(),"—:—:—");
+      releaseMarks();
+      await page.locator("#st-status").filter({hasText:"Работа"}).waitFor({timeout:8000});
+      assert.ok(await start.isDisabled());
+      assert.match(await page.locator("#st-timer").textContent(),/00:25/);
+      assert.equal(writes.length,0);
+      assert.deepEqual(errors,[]);
+      console.log(data.employee.id,"отложенные отметки без повторного старта");
+      return;
+    }
     if (returning) {
       const button = page.locator("[data-act=slot-tech1].is-run");
       await button.click({timeout:18000});
@@ -171,7 +191,7 @@ async function scenario(browser, data, mode) {
     await Promise.all(["delayed","lostReply"].map(mode => scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode)));
     if (process.env.OTP_ONLY_BREAK) return;
     for (const mode of ["queue","mixed","race"]) await scenario(browser,profiles.find(p => p.employee.id === "melnikov"),mode);
-    for (const mode of (live ? ["normal"] : ["normal","retry","slow","duplicate"])) {
+    for (const mode of (live ? ["normal"] : ["marks","normal","retry","slow","duplicate"])) {
       await Promise.all(profiles.map(data => scenario(browser,data,mode)));
     }
     if (!live) await Promise.all(["timeout","broken","events","deny"].map(mode => scenario(browser,profiles.find(p => p.employee.id === 'eliseev'),mode)));

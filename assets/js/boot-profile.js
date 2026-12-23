@@ -148,10 +148,149 @@
     });
   }
 
+  // Храним только текст собственных смен. Ключ доступен при том же входе.
+  async function localShifts(slug, month, schedule) {
+    try {
+      const token = A.token(slug);
+      if (!token || !window.crypto?.subtle) return;
+      const name = "otp_shifts_55_" + slug + "_" + month;
+      const encode = s => new TextEncoder().encode(s);
+      const key = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256",
+        encode(name + "|" + token)), "AES-GCM", false, ["encrypt","decrypt"]);
+      if (A.token(slug) !== token) return;
+      if (!schedule) {
+        const saved = localStorage.getItem(name);
+        if (!saved) return;
+        const bytes = Uint8Array.from(atob(saved), c => c.charCodeAt(0));
+        const plain = await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)}, key, bytes.slice(12));
+        const item = JSON.parse(new TextDecoder().decode(plain));
+        if (Date.now() - item.at > 7 * 86400000) localStorage.removeItem(name);
+        else if (A.token(slug) === token) return item;
+        return;
+      }
+      const days = schedule.months[month]?.shifts?.[schedule.fio];
+      if (!days) { localStorage.removeItem(name); return; }
+      const lines = Object.entries(days).map(([num, sh]) =>
+        [num.padStart(2,"0") + "." + month.slice(5), sh?.title || sh?.sym, sh?.time,
+          sh?.role_codes?.join?.(" + ")].filter(Boolean).join(" · "));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const body = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key,
+        encode(JSON.stringify({at:Date.now(),lines})));
+      if (A.token(slug) === token) localStorage.setItem(name, btoa(String.fromCharCode(...iv, ...new Uint8Array(body))));
+    } catch (_) { /* Запрет хранилища не мешает загрузке календаря. */ }
+  }
+
+  function graphMonth() {
+    const current = new Intl.DateTimeFormat("sv-SE", { timeZone:"Europe/Moscow" }).format(new Date()).slice(0,7);
+    const requested = new URLSearchParams(location.search).get("month");
+    const date = new Date(current + "-01T00:00:00Z");
+    return [-1,0,1].map(offset => new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+offset,1))
+      .toISOString().slice(0,7)).includes(requested) ? requested : current;
+  }
+
+  async function showSaved(slug, month, node) {
+    const saved = await localShifts(slug, month);
+    if (!saved || !node?.isConnected) return;
+    const div = document.createElement("div");
+    div.style.cssText = "white-space:pre-line;padding:16px;line-height:1.75";
+    div.textContent = "Только просмотр · " + month + " · сохранено " +
+      new Date(saved.at).toLocaleString("ru-RU") + ". Возможны изменения.\n" + saved.lines.join("\n");
+    node.append(div);
+  }
+
+  function graphController(slug, first, month) {
+    let scope = "me", keys = [month], rev = first.revision, request = 0;
+    let checked = Date.now(), after = 0, failures = 0, loading = false;
+    const session = () => A.token(slug) || A.token("admin");
+    const initialSession = session();
+    const schedule = first.payload.schedule;
+    localShifts(slug, month, schedule);
+    function status(text, retry) {
+      let el = document.getElementById("gs-connection");
+      if (!el) {
+        el = document.createElement("div");
+        el.id = "gs-connection";
+        el.setAttribute("role","status");
+        document.getElementById("gs-panel")?.before(el);
+      }
+      el.textContent = text;
+      if (retry) {
+        const button = document.createElement("button");
+        button.className = "gs-btn";
+        button.textContent = "Повторить";
+        button.onclick = () => refresh(true);
+        el.append(" ",button);
+      }
+    }
+    async function refresh(force = false, next = scope, months = keys) {
+      const change = next !== scope || months.join() !== keys.join();
+      if (!force && (loading || document.hidden || Date.now() < after)) return false;
+      const id = ++request;
+      if (change) {
+        after = failures = 0;
+        scope = next; keys = months; rev = null; checked = 0;
+        document.getElementById("gs-panel").textContent = "";
+        document.getElementById("gs-north-summary").hidden = true;
+        document.getElementById("gs-workplaces").hidden = true;
+      }
+      if (!checked) status("Загружаем график…");
+      loading = true;
+      try {
+        const response = await A.scheduleView(slug,scope,keys,rev);
+        if (id !== request) return false;
+        if (session() !== initialSession) { root.replaceChildren(); location.reload(); return false; }
+        if (!response?.ok && ["auth","forbidden"].includes(response?.error)) {
+          root.replaceChildren();
+          location.reload();
+          return false;
+        }
+        if (!response?.ok || !(response.unchanged && rev || response.payload?.schedule?.months)) throw Error("response");
+        failures = after = 0;
+        checked = Date.now();
+        status("");
+        if (!response.unchanged) {
+          rev = response.revision;
+          for (const k of Object.keys(schedule)) delete schedule[k];
+          Object.assign(schedule,response.payload.schedule);
+          for (const m of keys) localShifts(slug,m,schedule);
+          window.dispatchEvent(new Event("otp:schedule"));
+        }
+        return true;
+      } catch (e) {
+        if (id !== request) return false;
+        after = Date.now() + Math.min(300000,30000 * 2 ** failures++);
+        diagnostic("graph",e.name === "TimeoutError" ? "timeout" : e.name === "SyntaxError" ? "response" : "network");
+        status("График не обновлён. " + (checked ? "Последняя проверка " + new Date(checked).toLocaleString("ru-RU") : ""),true);
+        if (!checked && scope === "me") {
+          const box = document.getElementById("gs-panel");
+          if (!box) return false;
+          box.replaceChildren();
+          const holder = document.createElement("div");
+          box.append(holder);
+          showSaved(slug,keys[0],holder);
+        }
+        return false;
+      } finally { if (id === request) loading = false; }
+    }
+    window.addEventListener("online",() => refresh(true));
+    return { refresh, slug, ready: () => !!checked,
+      covers: (view, months) => checked && view === scope && months.every(m => keys.includes(m)) };
+  }
+
   async function graphProfile(slug) {
+    const month = graphMonth();
     for (const [i, timeout] of [6000, 10000, 15000].entries()) {
       root.innerHTML = '<p class="muted" role="status" style="padding:60px 0">Загружаем график. Попытка ' + (i + 1) + ' из 3.</p>';
-      const res = await A.profileGet(slug, timeout);
+      let res;
+      try {
+        res = A.scheduleView ? await A.scheduleView(slug,"me",[month],null,timeout) : await A.profileGet(slug,timeout);
+        if (res?.ok && res.payload?.employee && res.payload.schedule?.months && res.revision) {
+          window.OTP_GRAPH = graphController(slug,res,month);
+        }
+      } catch (e) {
+        if (e.message === "HTTP 404") return A.profileGet(slug,timeout);
+        diagnostic("graph", e.name === "TimeoutError" ? "timeout" : e.name === "SyntaxError" ? "response" : "network");
+      }
       if (res?.ok && res.payload?.employee && res.payload.schedule?.months) return res;
       if (["auth", "forbidden", "empty"].includes(res?.error)) return res;
       if (i < 2) await new Promise(resolve => setTimeout(resolve, 500 * (i + 1)));
@@ -164,11 +303,11 @@
     try {
       await Promise.all([
         script("calendar", "20261222-north"),
-        script("live-schedule", "20261222-start"),
+        script("live-schedule", "20261223-55"),
         script("shift-reminders", "20261221-absence"),
         script("shift-details", "20261221-roles")
       ]);
-      await script("profile", "20261222-delivery");
+      await script("profile", "20261223-55");
       if (!document.querySelector("#gs-panel > *")) throw new Error("graph");
       script("shift-requests", "20261221-roles").catch(() => diagnostic("graph", "requests"));
     } catch (error) {
@@ -220,13 +359,13 @@
     try {
       await Promise.all([
         script("calendar", "20261216-north-visible"),
-        script("live-schedule", "20261222-start"),
+        script("live-schedule", "20261223-55"),
         script("shift-reminders", "20261221-absence"),
         script("status-delegate", "20261221-absence")
       ]);
       if (!window.OTP_CALENDAR || !window.OTP_LIVE_SCHEDULE || !window.OTP_SHIFT_REMINDERS ||
           !window.OTP_STATUS_DELEGATE || !window.otp?.MKEYS) throw new Error("init");
-      await script("profile", "20261222-delivery");
+      await script("profile", "20261223-55");
       if (!document.getElementById("st-actions")) throw new Error("init");
       setTimeout(() => {
         if (window.OTP_START_READY || document.querySelector(".auth-gate")) return;
@@ -271,8 +410,9 @@
       if (res && res.error === "auth") { showGate("Срок входа истёк. Войдите снова."); return; }
       if (res && res.error === "forbidden") { fail("Нет доступа к этой странице.", false); return; }
       if (res && res.error === "empty") { fail("Данные страницы ещё не загружены. Обратитесь к руководителю.", true); return; }
-      diagnostic("profile", res?.error === "net" ? "network" : "response");
+      if (!graph) diagnostic("profile", res?.error === "net" ? "network" : "response");
       fail("Не удалось получить профиль. Проверьте соединение и повторите загрузку.", true);
+      if (graph && res?.error === "net") showSaved(slug,graphMonth(),root);
     }).catch(function () {
       fail("Нет связи с сервером. Проверьте интернет и повторите.", true);
     });

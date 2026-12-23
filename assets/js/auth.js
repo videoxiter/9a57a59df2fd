@@ -45,9 +45,9 @@
     }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)); });
   }
 
-  async function readProfile(name, slug, timeout) {
+  async function readProfile(name, slug, timeout, extra = {}) {
     const own = tok(slug);
-    const read = token => rpc(name, {p_token: token, p_slug: slug}, AbortSignal.timeout(timeout));
+    const read = token => rpc(name, {p_token: token, p_slug: slug, ...extra}, AbortSignal.timeout(timeout));
     const result = await read(own || tok("admin"));
     if (result?.error === "auth" && own && tok("admin") && own === tok(slug)) {
       rejected.set(slug, own);
@@ -339,6 +339,11 @@
           if (error.message !== "HTTP 404") throw error;
           return rpc("otp_profile_get", { p_token: t, p_slug: slug }, signal);
         });
+    },
+    scheduleView: function (slug, view, months, revision, timeout = 8000) {
+      return readProfile("otp_schedule_view", slug, timeout, {
+        p_view: view, p_months: months, p_revision: revision || null
+      });
     },
     startProfile: function (slug) {
       return readProfile("otp_profile_get_start", slug, 6000);
