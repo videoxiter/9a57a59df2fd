@@ -61,13 +61,16 @@
       const custom = (name) => get("Пользовательское поле (" + name + ")");
       const key = get("Ключ проблемы");
       if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) throw new Error("Не найден ключ задачи Jira");
-      if (!get("Исполнитель")) throw new Error(key + ": не указан исполнитель");
+      if (kind === "tania" && !get("Исполнитель")) throw new Error(key + ": не указан исполнитель");
       const type = get("Тип задачи"), status = get("Статус");
       if (kind === "sale" && !/продаж/i.test(type)) throw new Error(key + ": это не продажа оборудования");
       if (kind === "tania" && !/тания/i.test(type + " " + (f.Метки || []).join(" "))) throw new Error(key + ": отсутствует признак «Тании»");
       if (kind === "sale" && !/^(?:завершени[ея] продажи|продан[ао]?|закрыт[ао]?)$/iu.test(status)) throw new Error(key + ": продажа ещё не завершена");
       if (kind === "tania" && !/^(?:закрыт[ао]?|выполнен[ао]?|реш[её]н[ао]?|заверш[её]н[ао]?|готово)$/iu.test(status)) throw new Error(key + ": задача «Тании» ещё не выполнена");
-      return { key, kind, assignee: get("Исполнитель"), title: get("Тема"), status,
+      const owner = kind === "sale"
+        ? { seller: custom("Продавший сотрудник") || get("Продавший сотрудник") }
+        : { assignee: get("Исполнитель") };
+      return { key, kind, ...owner, title: get("Тема"), status,
         resolved: get("Дата решения"), created: get("Cоздано") || get("Создано"),
         model: custom("Фактическая модель"), inventory: custom("Инвентарный номер"),
         price: Number.isFinite(number(custom("Цена"))) ? number(custom("Цена")) : null, minutes: minutes(custom("Затраченное время ОТП")),
@@ -188,6 +191,17 @@
     parts.push("", `ВСЕГО: ${duration(allMinutes)} = ${cash(allAmount, 2)}${incomplete ? " (расчёт не завершён)" : ""}`);
     return parts.join("\n");
   }
+  function sellerId(value, people) {
+    const normalize = (s) => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+    const seller = normalize(value);
+    if (!seller) return "";
+    const matches = people.filter((p) => [p.login, p.login?.split("@")[0], p.id, p.staffSlug, p.name]
+      .some((field) => normalize(field) === seller));
+    return matches.length === 1 ? matches[0].id : "";
+  }
+  function saleBonus(price, percent) {
+    return price != null && Number.isFinite(percent) ? Math.round(price * percent) / 100 : null;
+  }
   function makeRoster(employees, staff) {
     const active = employees.filter((person) => person.status !== "left");
     const boss = active.find((person) => /^руководитель(?:\s|$)/iu.test(person.role || ""));
@@ -206,7 +220,7 @@
     }
     return rows;
   }
-  const core = { csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
+  const core = { sellerId, saleBonus, csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
   if (typeof module !== "undefined") module.exports = core;
   scope.OTP_MONTHLY = core;
   if (typeof document === "undefined") return;
@@ -421,18 +435,47 @@
       const bytes = await file.arrayBuffer(); let text;
       try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) { text = new TextDecoder("windows-1251").decode(bytes); }
       const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((v) => v.toString(16).padStart(2, "0")).join("");
-      pending = parseJira(text, kind).map((x) => ({ ...x, employee: draft.aliases[x.assignee] || roster.find((p) => p.login.split("@")[0] === x.assignee || p.id === x.assignee)?.id || "", otherMonths: seenIssues[x.key] || [] }));
+      pending = parseJira(text, kind).map((x) => {
+        let employee;
+        if (kind === "sale") {
+          employee = sellerId(x.seller, draft.people);
+          const previous = draft.items.find((item) => item.key === x.key && item.kind === kind);
+          if (previous && previous.employee !== employee) employee = "";
+        } else {
+          employee = draft.aliases[x.assignee] || roster.find((p) => p.login.split("@")[0] === x.assignee || p.id === x.assignee)?.id || "";
+        }
+        return { ...x, employee, otherMonths: seenIssues[x.key] || [] };
+      });
       pending.file = { name: file.name, kind, hash, count: pending.length }; renderPending();
     }
     function renderPending() {
       if (!pending.length) return;
       const el = host.querySelector("#mr-import-preview");
-      el.innerHTML = `<p>Проверьте ${pending.length} задач перед добавлением за ${esc(period(activeMonth))}.</p>${pending.map((x, i) => `<div class="mr-import-row"><b>${esc(x.key)}</b><span>${esc(x.title)} (${esc(x.status)})</span><label>Исполнитель: ${esc(x.assignee)}<select data-mapping="${i}"><option value="">Выберите сотрудника</option>${draft.people.map((p) => `<option value="${esc(p.id)}" ${p.id === x.employee ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>${draft.items.some((old) => old.key === x.key && old.kind === x.kind) ? "<p>Задача уже добавлена. Обновятся сведения Jira; ручная сумма, исполнитель и текст сохранятся.</p>" : ""}${x.otherMonths.length ? `<label class="mr-error"><input type="checkbox" data-repeat="${i}"> Проверено повторное начисление: задача есть в ${esc(x.otherMonths.join(", "))}</label>` : ""}</div>`).join("")}<button class="btn btn-primary" id="mr-accept">Добавить проверенные задачи</button>`;
+      const rows = pending.map((x, i) => {
+        const previous = draft.items.find((item) => item.key === x.key && item.kind === x.kind);
+        const sale = x.kind === "sale";
+        const amount = previous ? previous.amount : saleBonus(x.price, draft.salePercent);
+        const details = sale ? `<span>Продавший сотрудник в Jira — ${esc(x.seller || "не указан")}</span>
+          <span>Стоимость оборудования — <b>${x.price == null ? "не указана" : rub(x.price)}</b></span>
+          <span>Премия${previous ? " (сохранённая)" : ` (${esc(draft.salePercent)}%)`} — <b>${amount == null ? "укажите вручную после добавления" : rub(amount)}</b></span>
+          ${previous?.included === false ? '<strong class="mr-error">Продажа исключена из итогов. Премия не начислится.</strong>' : ""}` : "";
+        const current = draft.people.find((p) => p.id === previous?.employee)?.name || "не назначен";
+        const repeat = sale
+          ? `Задача уже добавлена. Текущий получатель — ${esc(current)}. Сумма и текст сохранятся. Проверьте выбор получателя.`
+          : "Задача уже добавлена. Обновятся сведения Jira; ручная сумма, исполнитель и текст сохранятся.";
+        return `<div class="mr-import-row"><b>${esc(x.key)}</b><span>${esc(x.title)} (${esc(x.status)})</span>
+          ${details}${previous ? `<p>${repeat}</p>` : ""}
+          <label>${sale ? "Кому начислить премию" : "Исполнитель: " + esc(x.assignee)}
+            <select data-mapping="${i}"><option value="">Выберите сотрудника</option>${draft.people.map((p) => `<option value="${esc(p.id)}" ${p.id === x.employee ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+          </label>
+          ${x.otherMonths.length ? `<label class="mr-error"><input type="checkbox" data-repeat="${i}"> Проверено повторное начисление: задача есть в ${esc(x.otherMonths.join(", "))}</label>` : ""}</div>`;
+      });
+      el.innerHTML = `<p>Проверьте задачи за ${esc(period(activeMonth))} перед добавлением (${pending.length}).</p>${rows.join("")}<button class="btn btn-primary" id="mr-accept">Добавить проверенные задачи</button>`;
       el.querySelectorAll("[data-mapping]").forEach((s) => s.addEventListener("change", () => { pending[Number(s.dataset.mapping)].employee = s.value; }));
       el.querySelectorAll("[data-repeat]").forEach((s) => s.addEventListener("change", () => { pending[Number(s.dataset.repeat)].allowRepeat = s.checked; }));
       el.querySelectorAll(".mr-import-row").forEach((row, i) => {
         const previous = draft.items.find((item) => item.key === pending[i].key && item.kind === pending[i].kind);
-        if (!previous) return;
+        if (!previous || pending[i].kind === "sale") return;
         const label = document.createElement("label"), box = document.createElement("input"); box.type = "checkbox";
         box.addEventListener("change", () => { pending[i].reassign = box.checked; });
         label.append(box, document.createTextNode("Применить выбранного исполнителя к существующему начислению (сейчас: " + (draft.people.find((person) => person.id === previous.employee)?.name || "не назначен") + ")"));
@@ -443,14 +486,15 @@
         if (pending.some((x) => x.otherMonths.length && !x.allowRepeat)) { message("Проверьте повторное начисление задач из других месяцев", true); return; }
         let added = 0, updated = 0;
         for (const x of pending) {
-          draft.aliases[x.assignee] = x.employee;
+          if (x.kind === "tania") draft.aliases[x.assignee] = x.employee;
           const existing = draft.items.find((i) => i.key === x.key && i.kind === x.kind);
           if (existing) {
-            const manual = { id: existing.id, employee: x.reassign ? x.employee : existing.employee, amount: existing.amount, text: existing.text, textEdited: existing.textEdited, included: existing.included, minutesEdited: existing.minutesEdited,
+            const manual = { id: existing.id, employee: x.kind === "sale" || x.reassign ? x.employee : existing.employee, amount: existing.amount, text: existing.text, textEdited: existing.textEdited, included: existing.included, minutesEdited: existing.minutesEdited,
               ...(existing.minutesEdited ? { minutes: existing.minutes } : {}) };
+            if (x.kind === "sale") delete existing.assignee;
             Object.assign(existing, x, manual); updated++; continue;
           }
-          draft.items.push({ ...x, id: crypto.randomUUID(), amount: x.kind === "sale" && x.price != null ? Math.round(x.price * Number(draft.salePercent)) / 100 : null, text: "", included: true }); added++;
+          draft.items.push({ ...x, id: crypto.randomUUID(), amount: x.kind === "sale" ? saleBonus(x.price, draft.salePercent) : null, text: "", included: true }); added++;
         }
         if (!draft.imports.some((i) => i.hash === pending.file.hash)) draft.imports.push(pending.file);
         pending = []; changed(); message(`Добавлено задач: ${added}. Обновлено: ${updated}. Ручные суммы и тексты сохранены.`);

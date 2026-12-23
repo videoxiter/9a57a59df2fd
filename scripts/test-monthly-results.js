@@ -3,6 +3,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const C = require("../assets/js/monthly-results.js");
+const [sale] = C.parseJira("Ключ проблемы,Тип задачи,Статус,Продавший сотрудник\nHELP-2,Продажа,Продано,seller", "sale");
+assert.equal(sale.seller, "seller");
+assert.ok(!("assignee" in sale));
+const sellers = [{ id: "one", login: "Seller@example.test", name: "Тест Первый" }];
+assert.equal(C.sellerId(sale.seller, sellers), "one");
+assert.equal(C.sellerId("Тест  Первый", sellers), "one");
+assert.equal(C.sellerId("", sellers), "");
+assert.equal(C.sellerId("seller", [...sellers, { id: "two", login: "seller@test" }]), "");
+assert.equal(C.saleBonus(123.45, 10), 12.35);
+assert.equal(C.saleBonus(null, 10), null);
 assert.deepEqual(C.csv('Тема,Комментарий,Комментарий\r\n"текст, запятая","первая\nстрока","кавычки ""текст"""')[0],
   { Тема: ["текст, запятая"], Комментарий: ["первая\nстрока", 'кавычки "текст"'] });
 assert.throws(() => C.csv('a,b\n"не закрыто,b'));
