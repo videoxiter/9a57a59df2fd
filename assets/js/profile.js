@@ -2305,7 +2305,14 @@ function robotMenuHtml() {
         // Не повторять POST, пока не проверена предыдущая попытка.
         if (!stLocal().some(row => row.id === ev.id)) continue;
         traceEvent(ev,"retry");
-        const inserted = await stApi("otp_time_events", {method:"POST",body:[ev]});
+        let inserted;
+        try { inserted = await stApi("otp_time_events", {method:"POST",body:[ev]}); }
+        catch (error) {
+          if (error?.code !== "work_until" || ev.type !== "shift_stop") throw error;
+          stLocalSave(stLocal().filter(row => row.id !== ev.id));
+          renderStOutbox();
+          continue;
+        }
         const row = Array.isArray(inserted) && inserted.find(item => item.id === ev.id);
         if (!row && !(ev.type === "shift_start" && Array.isArray(inserted) && !inserted.length)) return;
         acknowledge(ev, row);
@@ -2363,7 +2370,7 @@ function robotMenuHtml() {
       traceEvent(ev, "pending");
       renderStOutbox();
       if (ev.type === "shift_start") window.OTP_START_ISSUE?.("send");
-      if (e?.code === "linux_action_unavailable") {
+      if (e?.code === "linux_action_unavailable" || e?.code === "work_until") {
         stLocalSave(stLocal().filter((x) => x.id !== ev.id));
         renderStOutbox();
         return { rejected: true };
@@ -2704,6 +2711,11 @@ function robotMenuHtml() {
         .catch(local);
     };
     let events = [];
+    const workUntil = rows => {
+      const row = rows.filter(e => e.type === "shift_start" || e.type === "shift_stop")
+        .sort((a,b) => Date.parse(b.at) - Date.parse(a.at))[0];
+      return row?.type === "shift_start" ? Date.parse(row.work_until || "") || 0 : 0;
+    };
     let remindersReady = false, marksLoaded = false, marksFailed = false;
     const cacheKey = "otp_marks_view_4_" + ME_SLUG;
     let snapshot, checkedAt = 0, slowRead = false;
@@ -2853,8 +2865,9 @@ function robotMenuHtml() {
         const start = stCalc(events, Date.now(), winsNow()).started;
         const read = () => {
           const st = stCalc(events, Date.now(), winsNow());
-          if (today !== day || !start || st.started !== start || st.stopped || st.active) return null;
-          return {plan: shiftInfo?.sh?.time, seconds: st.sec};
+          if (workUntil(events) > Date.now() || today !== day || !start || st.started !== start || st.stopped || st.active) return null;
+          const until = workUntil(events);
+          return {plan: until ? stHm(start) + "–" + stHm(until) : shiftInfo?.sh?.time, seconds: st.sec};
         };
         if (!read()) return;
         if (!window.OTP_STATUS_DELEGATE?.confirmStop) throw new Error("dialog");
@@ -2862,6 +2875,7 @@ function robotMenuHtml() {
         const at = new Date().toISOString();
         const latest = await stEvents(day, true);
         const live = stCalc(latest, Date.now(), winsNow());
+        if (workUntil(latest) > Date.parse(at)) { events = latest; render(); return; }
         if (!read() || live.started !== start || live.stopped || live.active || auth.token(user) !== token ||
             pending || !statusActionsAllowed() || day !== window.OTP_SHIFT_REMINDERS.moscowDay(Date.now())) return;
         const ev = {id:"t"+crypto.randomUUID(), empSlug:ME_SLUG, empName:emp.fullName, day,
@@ -2878,7 +2892,9 @@ function robotMenuHtml() {
         stSync();
       }
     }
+    let lockedUntil = 0;
     const tickLive = () => {
+      if (lockedUntil && Date.now() >= lockedUntil) render();
       const resume = box.querySelector('[data-act="undo-stop"]');
       if (resume) {
         const undo = undoInfo();
@@ -2946,6 +2962,9 @@ function robotMenuHtml() {
       } else if (!st.started) { icon = "ph-alarm"; text = "Ожидание начала смены"; cls = "wait"; }
       else { icon = "ph-briefcase"; text = "Работа"; cls = "work"; }
       if (pending) { icon = "ph-hourglass"; cls = "pause"; text = `⏳ ${pendingLabel(pending)} через ${pendLeft(pending)} с — «Отмена» рядом или повторный клик`; }
+      const until = workUntil(events);
+      lockedUntil = until > Date.now() ? until : 0;
+      if (until) text += " · Работает до " + stHm(until) + " МСК";
       const waiting = stLocal().find(row => row.empSlug === ME_SLUG && row.day === today) || events.find(row => sendingIds.has(row.id));
       syncNote.textContent = marksFailed || slowRead || (!marksLoaded && snapshot)
         ? [slowRead ? "Сервер отвечает дольше обычного" : marksFailed ? "Повторяем проверку" : "Проверяем отметки",
@@ -3002,7 +3021,7 @@ function robotMenuHtml() {
       }
       buttons.push(btn({
         act: "stop", icon: "ph-sign-out", label: "Завершить смену",
-        disabled: !canAct || !working || inPause, used: stopApplied,
+        disabled: until > Date.now() || !canAct || !working || inPause, used: stopApplied,
       }));
       const undo = stopApplied && statusActionsAllowed() && undoInfo();
       if (undo) buttons.push(btn({act:"undo-stop", icon:"ph-arrow-counter-clockwise", label:undo.label}));

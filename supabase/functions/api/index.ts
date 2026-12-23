@@ -233,7 +233,8 @@ Deno.serve(async (req: Request) => {
   };
   const eventsPost = table === "otp_time_events" && method === "POST";
   let body = p.body === undefined ? [] : p.body;
-  let target = path;
+  let target = table === "otp_time_events" && method === "GET" && path.startsWith("otp_time_events?select=*&day=eq.")
+    ? path.replace(/^otp_time_events/, "otp_events_with_end") : path;
   if (eventsPost) {
     const rows = Array.isArray(body) ? body : [body];
     const sources = Object.fromEntries(rows.map((row: any) => [row.id,
@@ -247,6 +248,9 @@ Deno.serve(async (req: Request) => {
     body: method === "GET" ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
+  if (eventsPost && r.status === 403 && text.includes('"work_until"')) {
+    return json({ok:false,error:"work_until"},403);
+  }
   if (r.ok && table === "otp_time_events" && method === "GET" && s.admin) {
     const rows = JSON.parse(text);
     if (Array.isArray(rows) && rows.length) {

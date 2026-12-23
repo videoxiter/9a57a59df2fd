@@ -45,7 +45,7 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
       const table = new URL(url).pathname.split("/").at(-1);
       let value = [];
       if (table === "otp_schedule_cache") value = [{ doc: { team: [{ fio: name }], schedule: { months: {} } } }];
-      if (table === "otp_time_events") {
+      if (table === "otp_time_events" || table === "otp_events_with_end") {
         const query = new URL(url).searchParams;
         value = events.filter(event => (!query.get("id") || query.get("id") === "eq." + event.id)
           && (!query.get("type") || query.get("type") === "eq." + event.type)
@@ -93,6 +93,13 @@ function fixture({ slot = "tech1", minutes = 16, login = "test-login", extraLogi
   } };
 }
 (async () => {
+  for (const seconds of [-3600,0,299,300]) {
+    const f = fixture({start:true});
+    f.events[0].work_until = new Date(now - seconds*1000).toISOString();
+    await f.run(); await f.run();
+    assert.equal(f.messages.length, seconds === 300 ? 1 : 0);
+    if (seconds === 300) assert.match(f.messages[0].text,/5 мин/);
+  }
   for (const [begin, early, late] of [
     ["10:02:52.807", "11:01:09.533", "11:03:02"],
     ["10:01:24.842", "10:59:38.846", "11:01:27"],

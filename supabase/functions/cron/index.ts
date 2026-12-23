@@ -128,7 +128,7 @@ Deno.serve(async (req?: Request) => {
     // пока дашборд не зеркалил график в otp_schedule_cache.
     const month = (sched.months || {})[monthKey] || {};
 
-    const rawEvents = await sb(`otp_time_events?select=*&day=eq.${today}&order=at.asc`) || [];
+    const rawEvents = await sb(`otp_events_with_end?select=*&day=eq.${today}&order=at.asc`) || [];
     const sent = new Set((await sb(`otp_time_notices?select=id&day=eq.${today}`) || []).map((n: any) => n.id));
     /* ключи без хвоста с ФИО: защита от дублей, если имя в ключе разошлось */
     const sentEventPrefix = new Set<string>(
@@ -276,6 +276,19 @@ Deno.serve(async (req?: Request) => {
       out.push(`${e.type}: ${fio} (канал)`);
     }
 
+    // Ручное время действует и при недоступном месячном графике.
+    const manual = new Map<string, number>();
+    for (const [fio, list] of byEmp) {
+      const current = list.filter(e => e.type === "shift_start" || e.type === "shift_stop").at(-1);
+      const end = Date.parse(current?.work_until || "");
+      if (current?.type !== "shift_start" || !Number.isFinite(end)) continue;
+      manual.set(fio, end);
+      const minutes = Math.floor((nowMs - end) / 60000);
+      if (minutes >= 5) await notifyOnce("shift_late_end", fio,
+        `⏰ Назначенное время окончания смены прошло ${minutes} мин назад — не забудь нажать «Завершить смену».`,
+        true, undefined, current.id + ":" + end);
+    }
+
     // 1. опоздание: смена по графику началась, а «Начало» не нажато
     for (const [fio, days] of Object.entries(month.shifts || {})) {
       if (!onlyTeam(fio)) continue;
@@ -293,7 +306,7 @@ Deno.serve(async (req?: Request) => {
       }
       // 3. напоминание о конце смены — через 5 минут после её окончания
       const endM = /[–-]\s*(\d{1,2}):(\d{2})/.exec(String(sh.time || ""));
-      if (endM && started) {
+      if (endM && started && !manual.has(fio)) {
         const endMs = new Date(`${today}T${String(endM[1]).padStart(2, "0")}:${endM[2]}:00+03:00`).getTime();
         const passed = nowMs - endMs;
         const stopped = list.some((e) => e.type === "shift_stop");
@@ -426,7 +439,7 @@ Deno.serve(async (req?: Request) => {
       for (const [emp, list] of byEmp.entries()) {
         const started = list.some((e) => e.type === "shift_start");
         const stopped = list.some((e) => e.type === "shift_stop");
-        if (!started || stopped) continue;
+        if (!started || stopped || (manual.get(emp) || 0) + 5 * 60000 >= nowMs) continue;
         const id = `${today}:auto_stop:${emp}`;
         if (sent.has(id)) continue;
         const first = list.find((e) => e.type === "shift_start");

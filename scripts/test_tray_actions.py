@@ -155,6 +155,16 @@ def check_duplicate_return():
 
 if __name__ == "__main__":
     check_duplicate_return()
+    from unittest.mock import patch
+    from types import SimpleNamespace
+    end = "2026-12-23T15:54:00Z"
+    state = tray.compute_state([{"type":"shift_start", "at":"2026-12-23T06:18:00Z", "work_until":end}])
+    employee = SimpleNamespace(is_manager=lambda: False, state=state)
+    assert "18:54" in state["label"]
+    with patch.object(tray.time, "time", return_value=tray.parse_at(end)-1):
+        assert not tray.App.can_finish(employee)
+    with patch.object(tray.time, "time", return_value=tray.parse_at(end)):
+        assert tray.App.can_finish(employee)
     result = exercise("--window" in sys.argv)
     print(json.dumps(result, ensure_ascii=False) if "--packets" in sys.argv else
           f"Проверены {len(result)} действий приложения: смена, три перерыва, отсутствие и возврат.")

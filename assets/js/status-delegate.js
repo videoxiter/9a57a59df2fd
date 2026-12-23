@@ -74,6 +74,7 @@
   }
   const slots = { tech1: "техперерыв №1", lunch: "обед", tech2: "техперерыв №2" };
   const labels = {
+    set_end: "Указать, до скольки работает", clear_end: "Снять ограничение по времени",
     shift_start: "Начать смену", shift_stop: "Завершить смену", shift_reopen: "Возобновить смену",
     "break_start:tech1": "Начать техперерыв №1", "break_start:lunch": "Начать обед",
     "break_start:tech2": "Начать техперерыв №2", absence_start: "Отметить временное отсутствие",
@@ -99,6 +100,8 @@
       dialog.innerHTML = `<form>
         <h3>Изменить статус</h3>
         <p data-employee></p>
+        <p data-deadline hidden></p>
+        <label data-time hidden>Работает до (МСК, сегодня) <input name="until" type="time" step="60"></label>
         <label data-action-wrap hidden>Действие <select name="action"></select></label>
         <div data-reason hidden>
           <label>Причина <select name="reason"><option value="" disabled selected>Выберите причину</option>${reasonOptions.map((item) => `<option>${esc(item)}</option>`).join("")}</select></label>
@@ -119,6 +122,8 @@
       const reason = form.querySelector("[data-reason]");
       let revision = "", status, received;
       const syncReason = () => {
+        form.querySelector("[data-time]").hidden = picker.value !== "set_end";
+        form.elements.until.required = picker.value === "set_end";
         reason.hidden = picker.value !== "absence_start";
         form.elements.reason.required = !reason.hidden;
         const ticket = !reason.hidden && form.elements.reason.value === "По заявке";
@@ -156,6 +161,10 @@
         form.querySelector("[data-employee]").textContent = data.name;
         revision = data.revision;
         status = data;
+        form.elements.until.value = data.until || "";
+        const deadline = form.querySelector("[data-deadline]");
+        deadline.hidden = !data.until;
+        deadline.textContent = data.until ? "Работает до " + data.until + " МСК" : "";
         received = Date.now();
         const options = data.actions.filter((action) => action === "break_end" || Object.hasOwn(labels, action));
         picker.replaceChildren(...options.map((action) => new Option(
@@ -186,7 +195,7 @@
         }
         feedback.textContent = "Сохраняю статус…";
         const result = await request({ target, action, revision, id: "board-" + crypto.randomUUID(),
-          reason: action === "absence_start" ? text : null }).catch(() => null);
+          reason: action === "set_end" ? form.elements.until.value : action === "absence_start" ? text : null }).catch(() => null);
         picker.disabled = close.disabled = false;
         if (result?.ok) {
           dialog.close();
@@ -195,7 +204,7 @@
           await load(true);
           refresh();
         } else {
-          feedback.textContent = "Сохранение не подтверждено. Проверьте текущий статус перед повтором.";
+          feedback.textContent = result?.error === "invalid_time" ? "Укажите время позже текущего, до конца сегодняшнего дня по Москве." : "Сохранение не подтверждено. Проверьте текущий статус перед повтором.";
           send.disabled = false;
         }
       });
