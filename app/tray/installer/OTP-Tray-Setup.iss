@@ -4,7 +4,7 @@
 
 #define AppName "ОТП — учёт рабочего времени"
 #define AppShort "OTP Tray"
-#define AppVersion "4.1.1"
+#define AppVersion "4.1.2"
 #define AppInstallDir "C:\Scripts"
 #define AppPublisher "Яковлев Евгений Евгеньевич"
 #define AppExe "OtpTray.exe"

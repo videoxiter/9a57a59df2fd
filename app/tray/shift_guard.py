@@ -34,7 +34,6 @@ def confirm(name, details):
     root = tk.Tk()
     root.withdraw()
     root.title("ОТП · Завершение смены")
-    root.attributes("-topmost", True)
     root.resizable(False, False)
     root.configure(bg="white", padx=24, pady=20)
     opened = time.monotonic()
@@ -114,7 +113,7 @@ def confirm(name, details):
     root.geometry(f"+{max(0,(root.winfo_screenwidth()-root.winfo_reqwidth())//2)}"
                   f"+{max(0,(root.winfo_screenheight()-root.winfo_reqheight())//2)}")
     root.deiconify()
-    no.focus_force()
+    no.focus_set()
     root.bind("<FocusOut>", lambda _: root.after_idle(lambda: cancel() if not root.focus_displayof() else None))
     root.mainloop()
     return result
@@ -126,7 +125,6 @@ def manage(api, clock):
     people = {s["fio"]: s["slug"] for s in staff if s.get("fio") and s["slug"] != "admin"}
     root = Tk()
     root.title("ОТП · Смена сотрудника")
-    root.attributes("-topmost", True)
     selected = StringVar(root)
     Label(root, text="Выберите сотрудника").pack(pady=10)
     picker = ttk.Combobox(root, textvariable=selected, values=sorted(people), state="readonly", width=44)

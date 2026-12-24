@@ -32,7 +32,8 @@ def check(slug):
                 assert not app.next_message()
                 app.cfg["notice_later"].clear()
             if n == 2:
-                assert root.state() == "normal"
+                assert root.state() == "iconic"
+                root.deiconify()
                 panel = root.winfo_children()[0]
                 next(b for b in panel.winfo_children() if isinstance(b, tk.Button)
                      and b["text"] == "Ознакомлен(а)").invoke()

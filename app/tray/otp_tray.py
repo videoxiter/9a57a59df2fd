@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 APP_NAME = "OtpTray"
-VERSION = "4.1.1"
+VERSION = "4.1.2"
 try:
     from changelog import CHANGELOG
 except Exception:      # запуск из другого каталога — истории просто не будет
@@ -1484,11 +1484,7 @@ class App:
                 if getattr(self, "_win_show", False):
                     self._win_show = False
                     root.deiconify()
-                    root.lift()
-                    try:
-                        root.focus_force()
-                    except Exception:
-                        pass
+                    root.focus_set()
             except Exception:
                 pass
             try:
@@ -2603,8 +2599,12 @@ class App:
         root = tk.Tk()
         root.withdraw()
         root.title("ОТП — обязательный статус")
-        root.overrideredirect(True)
-        root.attributes("-topmost", True)
+        icon = icons_dir() / "app.ico"
+        if sys.platform == "win32" and icon.is_file():
+            try:
+                root.iconbitmap(str(icon))
+            except tk.TclError as exc:
+                log("Значок напоминания: %r" % (exc,))
         root.configure(bg="#193449")
         panel = tk.Frame(root, bg="#ffffff", padx=28, pady=24)
         panel.pack(fill="both", expand=True, padx=3, pady=3)
@@ -2647,6 +2647,8 @@ class App:
                     error.configure(text=problem)
                 else:
                     root.withdraw()
+            elif current:
+                root.iconify()
             return "break"
 
         later = tk.Button(panel, text="Напомнить через 30 минут", command=postpone,
@@ -2679,15 +2681,13 @@ class App:
                 soft = current["type"] == "notice" and current["kind"] != "poll"
                 if current != previous:
                     root.withdraw()
-                    root.overrideredirect(not soft)
-                    root.attributes("-topmost", not soft)
-                    root.title("ОТП — график" if soft else "ОТП — обязательный статус")
+                    root.title("ОТП — " + current["title"])
                     if soft:
                         later.pack(before=hint, fill="x", pady=(8, 0))
                     else:
                         later.pack_forget()
                     hint.configure(text="Можно отложить и продолжить работу." if soft
-                                   else "Окно закроется после подтверждения.")
+                                   else "Окно можно свернуть. Действие подтвердите кнопкой.")
                 self._reminder_visible = not soft
                 if current["type"] == "notice":
                     poll = current.get("kind") == "poll"
@@ -2702,16 +2702,14 @@ class App:
                 body.configure(text=current["body"])
                 if not busy:
                     button.configure(text=current["button"], state="normal")
-                if (not soft or current != previous) and (root.state() != "normal" or root.winfo_reqheight() != root.winfo_height()):
+                if current != previous:
                     root.update_idletasks()
                     width = min(510, root.winfo_screenwidth())
                     height = root.winfo_reqheight()
                     root.geometry(f"{width}x{height}+{max(0, (root.winfo_screenwidth()-width)//2)}"
                                   f"+{max(0, (root.winfo_screenheight()-height)//2)}")
-                    root.deiconify()
-                    button.focus_set()
-                if not soft or current != previous:
-                    root.lift()
+                    # Не активировать окно при получении нового напоминания.
+                    root.iconify()
             else:
                 self._reminder_visible = False
                 root.withdraw()

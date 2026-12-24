@@ -1,4 +1,4 @@
-"""Настоящее окно Tk: верхний слой, запрет закрытия, ошибка и немедленный возврат.
+"""Настоящее окно Tk: сворачивание без отметки, ошибка и немедленный возврат.
 
 Без входа, сети, изменения автозапуска и завершения рабочих процессов.
 """
@@ -33,35 +33,47 @@ def main():
     def stage(number):
         try:
             if number == 0:
-                assert root.state() == "normal"
-                assert root.attributes("-topmost")
-                assert root.overrideredirect()
+                assert root.state() == "iconic"
+                assert not root.attributes("-topmost")
+                assert not root.overrideredirect()
+                if sys.platform == "win32":
+                    import ctypes
+                    user32 = ctypes.windll.user32
+                    hwnd = user32.GetAncestor(root.winfo_id(), 2)
+                    assert user32.IsWindowVisible(hwnd) and user32.IsIconic(hwnd)
+                    assert not user32.GetWindowLongW(hwnd, -20) & 0x8  # WS_EX_TOPMOST
+                    assert user32.GetForegroundWindow() != hwnd
+                root.deiconify()
                 assert button()["text"] == "Начать смену"
                 root.tk.call(root.protocol("WM_DELETE_WINDOW"))
-                assert root.winfo_exists()
-                root.event_generate("<Escape>")
-                button().invoke()
+                assert root.state() == "iconic"
+                app.api.add_event.assert_not_called()
             elif number == 1:
+                assert root.state() == "iconic"
+                root.deiconify()
+                button().invoke()
+            elif number == 2:
                 assert root.state() == "normal"
                 assert app.state["kind"] == "idle"
                 assert any("Тест: нет связи" in str(w.cget("text")) for w in widgets(root) if isinstance(w, tk.Label))
                 button().invoke()
-            elif number == 2:
+            elif number == 3:
                 assert app.state["kind"] == "work"
                 assert root.state() == "withdrawn"
                 app.events[0]["at"] = datetime.fromtimestamp(tray.time.time() - 3600, tray.TZ).isoformat()
                 app.events.append({"type": "break_start", "slot": "tech1",
                                    "at": datetime.fromtimestamp(tray.time.time() - 901, tray.TZ).isoformat()})
                 app.state = tray.compute_state(app.events)
-            elif number == 3:
-                assert root.state() == "normal"
+            elif number == 4:
+                assert root.state() == "iconic"
+                root.deiconify()
                 assert button()["text"] == "Вернуться к работе"
                 button().invoke()
-            elif number == 4:
+            elif number == 5:
                 assert app.state["kind"] == "work"
                 assert root.state() == "withdrawn"
                 assert app.api.add_event.call_count == 3
-                print("Окно: верхний слой, крестик/Escape, ошибка связи, начало смены и возврат проверены.")
+                print("Окно: панель задач, сворачивание, ошибка связи, начало смены и возврат проверены.")
                 app._alive = False
                 return
             root.after(1200, lambda: stage(number + 1))
