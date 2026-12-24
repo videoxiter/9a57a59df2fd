@@ -21,7 +21,10 @@
 
   /* ---------- общие данные ---------- */
   const RULES = D.rules || {};
-  const RULE_LEVELS = RULES.levels || [];
+  // Поддержать ранее опубликованные профили до следующего штатного обновления данных.
+  const RULE_LEVELS = (RULES.levels || []).map(level => ({ ...level, perks: (level.perks || []).map(text =>
+    level.lvl === 5 && text.includes("L1") ? "Раз в месяц можно запросить удобную смену и роль в разделе «Мои привилегии»" :
+    level.lvl === 10 && text === "Участник L3" ? "Возможность возглавить согласованный пилотный проект отдела" : text) }));
   const LVL_STEP = RULES.lvlStep || 10;
   const HOLD = RULES.hold || 9;
   const DROP = RULES.drop || 1;
@@ -3496,13 +3499,13 @@ function robotMenuHtml() {
 
   /* «Пожелания по графику» — карточка на «Стартовой», если руководитель
      открыл опрос на следующий месяц (v21). Вопросы те же, что в WebAsk. */
-  function initPollCard(hostEl) {
+  function initPollCard(hostEl, revision) {
     const A = window.OTP_AUTH;
-    if (!A || !A.pollMy) return;
+    if (!revision && !A?.pollMy) return;
     const host = hostEl || document.getElementById("st-actions");
     if (!host) return;
-    const sec = host.closest(".st-card") || host.parentNode;
-    A.pollMy(String(emp.id)).then((res) => {
+    const sec = revision ? host : host.closest(".st-card") || host.parentNode;
+    return (revision ? Promise.resolve(revision) : A.pollMy(String(emp.id))).then((res) => {
       if (!res || !res.ok || !res.poll) return;
       const poll = res.poll;
       const saved = res.answers || {};
@@ -3685,6 +3688,12 @@ function robotMenuHtml() {
           <button class="btn btn-primary" id="poll-save" type="button"><i class="ph-bold ph-check"></i> Сохранить пожелания</button>
           <span class="staff-hint" id="poll-msg">${Object.keys(saved).length ? "Ответ сохранён — можно поправить до срока." : ""}</span>
         </div>`;
+      if (revision) {
+        box.querySelector(".poll-head-l p").textContent = monthName + " · правка после закрытия";
+        box.querySelector(".poll-due").textContent = "После согласования";
+        box.querySelector("#poll-save").textContent = "Отправить правку на согласование";
+        box.querySelector("#poll-msg").textContent = "До одобрения остаётся прежний ответ.";
+      }
       sec.appendChild(box);
 
       /* клик по дню календаря = отметить/снять */
@@ -3761,7 +3770,7 @@ function robotMenuHtml() {
           return;
         }
         save.disabled = true;
-        const r = await A.pollSave(String(emp.id), poll.id, {
+        const proposal = {
           weekend_dates: pick("weekend"),
           weekend_time: (pick("weekend").map((d) => wtimes[String(d)]).filter(Boolean)[0]) || "05:00",
           weekend_times: (() => {
@@ -3776,13 +3785,19 @@ function robotMenuHtml() {
           third_none: !!(box.querySelector("#poll-third-none") || {}).checked,
           tania: tania ? tania.value === "1" : null,
           comment: (box.querySelector("#poll-comment") || {}).value || "",
-        });
+        };
+        if (revision) {
+          try { await revision.submit(proposal); } finally { save.disabled = false; }
+          return;
+        }
+        const r = await A.pollSave(String(emp.id), poll.id, proposal);
         save.disabled = false;
         const msg = box.querySelector("#poll-msg");
         if (msg) msg.textContent = r && r.ok ? "Сохранено. Можно поправить до срока." : "Не удалось сохранить — попробуйте ещё раз.";
       });
-    }).catch(() => {});
+    }).catch(error => { if (revision) throw error; });
   }
+  if (["lvl", "awards"].includes(SECTION)) window.otpPerkPoll = initPollCard;
 
   /* «Ознакомлен»: показывает опубликованный график и отметку о подтверждении */
   function initScheduleAckCard() {

@@ -39,7 +39,13 @@
     A.dataGet().then(function (res) {
         if (res && res.ok && res.payload) {
           window.OTP_DATA = res.payload;
-          loadScripts(["common.js", "cloud.js", "shift-details.js", "hr.js", "live-schedule.js", "publication.js", "status-delegate.js", "main.js", "monthly-results.js", "shift-requests.js"]);
+          loadScripts(["common.js", "cloud.js", "shift-details.js", "hr.js", "live-schedule.js", "publication.js", "status-delegate.js", "main.js", "monthly-results.js", "shift-requests.js"], function () {
+            if (document.getElementById("hr-sec")) {
+              var perks = document.createElement("script");
+              perks.src = PREFIX + "assets/js/perks.js?v=20261224-1";
+              document.body.appendChild(perks);
+            }
+          });
           return;
         }
         if (res && (res.error === "auth" || res.error === "forbidden")) {

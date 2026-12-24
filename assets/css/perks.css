@@ -1,0 +1,27 @@
+.otp-perks{margin-block:24px;padding:clamp(16px,2.4vw,32px);border:1px solid var(--border,#40536b);border-radius:18px;background:var(--card,rgba(117,149,184,.07));overflow-wrap:anywhere;line-height:1.55}
+.otp-perks h2,.otp-perks h3,.otp-perks p{margin:0}
+.otp-perks h2{font-size:clamp(1.3rem,2vw,1.65rem)}
+.otp-perks h3{font-size:1.12rem}
+.otp-perks p:not(:empty),.otp-perks details,.pk-line{margin-block:12px}
+.otp-perks [role=status]:empty,.otp-perks [role=alert]:empty{display:none}
+.otp-perks [role=alert]{color:var(--danger,#d65353)}
+.pk-grid,.pk-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin:18px 0}
+.pk-card,.pk-row,.pk-review,#pk-editor:not(:empty){border:1px solid var(--border,#40536b);padding:18px;border-radius:14px;min-width:0}
+.pk-card{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.pk-card small,.pk-note,.pk-tag,.perk-badge{font-weight:600;font-size:.86rem}
+.pk-card i{font-size:1.2rem;vertical-align:middle;margin-right:5px}
+.pk-card p{flex:1}
+.pk-note,.pk-tag,.perk-badge{border-radius:9px;padding:5px 10px;background:rgba(78,182,193,.15)}
+.pk-card[data-locked]{border-style:dashed}
+.pk-line,.pk-fav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pk-fav{align-items:flex-end;padding:16px;background:rgba(214,166,55,.1);border-radius:14px}
+.pk-fav label{flex:1 1 230px;min-width:0}
+.otp-perks label{display:grid;gap:6px;font-weight:600;min-width:0}
+.otp-perks :is(input:not([type=checkbox],[type=radio]),select,textarea){background:var(--bg,#152539);color:inherit;border:1px solid var(--border,#63798e);width:100%;padding:11px;border-radius:9px;min-width:0;font:inherit;box-sizing:border-box}
+.otp-perks summary{cursor:pointer;font-weight:700}
+.pk-wide{grid-column:1/-1}
+.pk-row{margin-top:12px}
+#pk-editor:not(:empty){margin-top:20px;scroll-margin-top:96px}
+.otp-perks[aria-busy=true]{opacity:.75;pointer-events:none}
+.otp-perks .btn{white-space:normal;max-width:100%;min-height:42px}
+@media(max-width:540px){.otp-perks .btn{width:100%}.pk-review,.pk-row{padding:10px}.otp-perks .poll-ui{padding:4px}}

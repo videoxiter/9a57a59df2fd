@@ -288,6 +288,8 @@ def main():
                     .replace("__FULLNAME__", e["fullName"]))
             if key == "start":
                 html = start_markup(html)
+            elif key in ("lvl", "awards", "hours", "bonus", "rules"):
+                html = html.replace("boot-profile.js?v=20261222-delivery", "boot-profile.js?v=20261224-perks")
             elif key == "graph":
                 html = html.replace('<div id="root"></div>', '<div id="root"><p class="muted" role="status" style="padding:60px 0">Загружаем график…</p></div>')
                 html = html.replace("boot-profile.js?v=20261222-delivery", "boot-profile.js?v=20261222-graph")

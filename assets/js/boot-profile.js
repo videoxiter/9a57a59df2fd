@@ -116,8 +116,15 @@
     s.src = PREFIX + "assets/js/calendar.js?v=20261216-north-visible";
     s.onload = function () {
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261222-delivery";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261224-perks";
       profile.onload = function () {
+        if (["lvl","awards","bonus"].includes(window.OTP_SECTION) || (window.OTP_SECTION==="hours" && window.OTP_EMP.employee.id==="frolov")) {
+          script("perks", "20261224-1").catch(() => {
+            var tip = document.createElement("p");
+            tip.textContent = "Привилегии не загрузились. Обновите страницу.";
+            root.before(tip);
+          });
+        }
         var shifts = document.createElement("script");
         shifts.src = PREFIX + "assets/js/shift-requests.js?v=20261221-roles";
         document.body.appendChild(shifts);
