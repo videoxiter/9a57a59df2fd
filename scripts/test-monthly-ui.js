@@ -161,6 +161,10 @@ async function run() {
       await page.locator("#mr-weekend-reset").click();
       await page.waitForFunction(() => document.querySelector('[data-field="weekend_count"]').value === "3");
       assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "3");
+      await page.locator("#mr-preview > summary").click();
+      assert.equal(await page.locator("#mr-preview .mr-reward").count(), 2);
+      await page.locator('[data-reward-id="melnikov"]').click();
+      assert.match(await page.locator("#mr-person-preview").innerText(), /Нужны пять оценок/);
       await page.getByText("Звёзды и дополнительные награды руководителя", { exact: true }).click();
       await page.getByText("Что означает каждая награда", { exact: true }).click();
       assert.equal(await page.locator("#mr-award optgroup").last().getAttribute("label"), "Ежегодное «Признание»");
@@ -174,6 +178,13 @@ async function run() {
       await page.waitForFunction(() => document.querySelector('[data-field="awardsText"]').value === "Профи");
       assert.equal(await page.locator('[data-field="awardsText"]').inputValue(), "Профи");
       assert.equal(await page.locator('.mr-award-help').evaluate((el) => el.open), true, "Справочник закрылся после изменения");
+      for (const name of ["quality", "learnability", "initiative", "engagement", "discipline"]) await field(name, 10);
+      for (const name of ["quality", "learnability", "initiative", "engagement", "discipline"]) await field(name, 8);
+      await page.locator("#mr-person-preview .mr-overlap").waitFor({timeout:4000});
+      assert.match(await page.locator("#mr-preview").innerText(), /Уже начисляется автоматически/);
+      await page.locator("#mr-award").selectOption("0");
+      assert.ok(await page.locator("#mr-award-add").isDisabled());
+      assert.equal(await page.locator('[data-field="awardsText"]').inputValue(), "Профи");
       for (const name of ["quality", "learnability", "initiative", "engagement", "discipline"]) await field(name, 10);
       await page.locator('[data-field="quality"]').fill("9");
       await page.locator('[data-field="quality"]').press("Tab");

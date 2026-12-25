@@ -60,6 +60,24 @@ const roster = C.makeRoster([{ id: "head-page", slug: "head-page", fullName: "Т
 assert.equal(roster.length, 1); assert.equal(roster[0].id, "head-page"); assert.equal(roster[0].mode, "manual"); assert.equal(roster[0].login, "head@example.test");
 assert.equal(C.itemText({ amount: 200, textEdited: true, text: "+100 - Исправлено" }), "+200 - Исправлено");
 assert.equal(C.calculation({ id: "one", mode: "none", night_count: 0, day_count: 0, kpi_override: 6.09, sla_override: 0 }, { items: [], shiftRate: 0, sla: 0, divisor: 0.87 }).gross, 7);
+{
+  const metrics = n => ({quality:n, learnability:n, initiative:n, engagement:n, discipline:n});
+  const data = {awardsCatalog:[{id:"pro",title:"Профи"},{id:"manual",title:"Ручная"}],
+    employees:[{id:"qa", history:[{key:"2026-10", ...metrics(7)}, {key:"2026-11", ...metrics(7)},
+      {key:"2026-12", ...metrics(8), awards:[{id:"pro"}]}],
+      starLog:[{key:"2026-11", total:9}, {key:"2026-12", total:90}]}]};
+  const p = {id:"qa", mode:"auto", ...metrics(8), awardsText:"Профи", stars_ot:2};
+  const preview = () => C.awardPreview({month:"2026-12",people:[p]}, data).rows[0];
+  const r = preview();
+  assert.deepEqual(r.auto, ["pro","top","breakthrough","stability"]);
+  assert.deepEqual(r.duplicates, ["pro"]);
+  assert.deepEqual([r.automatic,r.before,r.after,r.from,r.to], [5,9,16,1,2]);
+  p.mode = "none"; p.stars_ot = -12; p.awardsText = "Ручная";
+  assert.equal(preview().after, 0);
+  p.mode = "manual"; p.stars_ot = 0;
+  data.employees[0].history[0].awards = Array.from({length:9}, () => ({id:"manual"}));
+  assert.equal(preview().automatic, 1);
+}
 const source = process.env.OTP_MONTHLY_SOURCE;
 if (source) {
   for (const [kind, prefix] of [["sale", "Продажи"], ["tania", "Тания -"]]) {

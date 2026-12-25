@@ -233,7 +233,95 @@
     }
     return rows;
   }
-  const core = { sellerId, saleBonus, csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
+  // Правила awards_for_row и compute_stars из scripts/generate_data.py.
+  function awardPreview(draft, data) {
+    const catalog = data.awardsCatalog || [];
+    const byTitle = new Map(catalog.map(a => [a.title.toLowerCase(), a.id]));
+    const title = id => catalog.find(a => a.id === id)?.title || id;
+    const employees = new Map(data.employees.map(e => [e.id, e]));
+    const level = stars => Math.min(10, 1 + Math.floor(stars / 10));
+    const tier = id => ["starter", "growing", "pro", "legend"].indexOf(id) + 1;
+    const mean = p => p && keys.every(k => Number.isInteger(p[k]) && p[k] >= 0 && p[k] <= 10)
+      ? keys.reduce((s, k) => s + p[k], 0) / 5 : null;
+    const rated = draft.people.filter(p => p.mode === "auto" && mean(p) != null && employees.get(p.id)?.status !== "left");
+    rated.sort((a,b) => mean(b) - mean(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const provisional = draft.people.some(p => p.mode === "auto" && mean(p) == null);
+    const periods = [...new Set(data.employees.flatMap(e => (e.history || []).map(h => h.key)))]
+      .filter(m => m < draft.month).sort();
+    const rows = draft.people.map(p => {
+      const employee = employees.get(p.id);
+      if (!employee) return { p, error: "Нет профиля для расчёта" };
+      const history = (employee.history || []).filter(h => h.key < draft.month).sort((a,b) => a.key.localeCompare(b.key));
+      const avg = p.mode === "auto" ? mean(p) : null;
+      if (p.mode === "auto" && avg == null) return { p, error: "Нужны пять оценок KPI" };
+      const auto = [];
+      if (avg != null) {
+        auto.push(avg >= 9 ? "legend" : avg >= 8 ? "pro" : avg >= 7 ? "growing" : "starter");
+        if (rated[0] === p) auto.push("top");
+        keys.forEach(k => { if (p[k] === 10) auto.push(k === "learnability" ? "learning" : k); });
+        if (avg === 10) auto.push("perfect");
+        const previous = n => mean(history.find(h => h.key === periods.at(-n)));
+        const prev = previous(1), earlier = previous(2);
+        if (prev != null && avg - prev >= 1) auto.push("breakthrough");
+        if (earlier != null && prev != null && earlier <= prev && prev <= avg) auto.push("stability");
+      }
+      const manual = new Set((p.awardsText || "").split("\n").map(t => t.trim().toLowerCase()).filter(Boolean).map(t => byTitle.get(t)));
+      const duplicates = auto.filter(id => manual.has(id));
+      const row = { p, auto, duplicates, manual: [...manual].filter(id => id && !auto.includes(id)) };
+      if (manual.has(undefined)) return { ...row, error: "Проверьте название ручной награды" };
+      if (!Number.isInteger(p.stars_ot ?? 0)) return { ...row, error: "Укажите целое число звёзд" };
+      const log = (employee.starLog || []).filter(x => x.key < draft.month).sort((a,b) => a.key.localeCompare(b.key));
+      const before = log.at(-1)?.total ?? 0;
+      if (!log.length && history.some(h => mean(h) != null || h.awards?.length || h.stars_ot != null))
+        return { ...row, error: "Нет истории звёзд" };
+      const reasons = [];
+      const last = history.map(mean).filter(v => v != null).at(-1);
+      if (avg != null && last != null) {
+        const change = Math.round((avg - last) * 100) / 100;
+        if (change > 0) reasons.push([1, "Рост KPI"]);
+        if (change <= -1) reasons.push([-1, "Снижение KPI на 1 и более"]);
+        if (avg >= 9) reasons.push([1, "Средний KPI от 9"]);
+        if (avg < 5) reasons.push([-1, "Средний KPI ниже 5"]);
+      }
+      const counts = new Map();
+      let best = 0;
+      for (const h of history) for (const a of h.awards || []) {
+        counts.set(a.id, (counts.get(a.id) || 0) + 1);
+        best = Math.max(best, tier(a.id));
+      }
+      for (const id of new Set([...auto, ...manual])) {
+        const count = counts.get(id) || 0;
+        if (id !== "starter") {
+          if (!count && (!tier(id) || tier(id) > best)) reasons.push([1, "Впервые · " + title(id)]);
+          if ((count + 1) % 10 === 0) reasons.push([1, (count + 1) + " раз · " + title(id)]);
+        }
+        best = Math.max(best, tier(id));
+      }
+      const automatic = reasons.reduce((sum,[n]) => sum + n, 0);
+      if (p.stars_ot) reasons.push([p.stars_ot, "Решение руководителя"]);
+      const after = Math.max(0, before + automatic + (p.stars_ot || 0));
+      return { ...row, reasons, before, after, automatic, from: level(before), to: level(after) };
+    });
+    return { rows, provisional, title };
+  }
+
+  const signed = n => n > 0 ? "+" + n : String(n);
+  function rewardLine(row, preview, personal = false) {
+    const labels = ids => ids.map(id => `<span class="mr-medal">${esc(preview.title(id))}</span>`).join(" ");
+    const { p, auto, duplicates, manual, reasons, before, after, from, to } = row;
+    const stars = row.error ? "" : `<div class="mr-star-result"><strong>★ ${before} → ${after} (${signed(after - before)})</strong>
+      <span class="${from !== to ? "mr-pub-ok" : ""}">LVL ${from} → ${to}</span></div>`;
+    return `<div class="mr-reward">
+      <div>${personal ? "<b>Прогноз за месяц</b>" : `<button type="button" class="mr-jump" data-reward-id="${esc(p.id)}">${esc(p.name)}</button>`}
+      ${row.error ? `<div class="staff-hint">${esc(row.error)}</div>` : stars}</div>
+      <div>${auto ? `<div>Автоматически · ${auto.length ? labels(auto) : "нет наград"}</div>
+      ${manual.length ? `<div>Вручную · ${labels(manual)}</div>` : ""}
+      ${duplicates.length ? `<div class="mr-overlap">Уже начисляется автоматически · ${esc(duplicates.map(preview.title).join(", "))}. Учтём один раз.</div>` : ""}` : ""}
+      ${reasons ? `<div class="staff-hint">Звёзды автоматически ${signed(row.automatic)} · вручную ${signed(p.stars_ot || 0)}</div>
+      ${reasons.length ? `<details><summary>За что начислены звёзды · ${esc(p.name)}</summary>
+      ${reasons.map(([n,why]) => `<div>${signed(n)} · ${esc(why)}</div>`).join("")}</details>` : ""}` : ""}</div></div>`;
+  }
+  const core = { awardPreview, sellerId, saleBonus, csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
   if (typeof module !== "undefined") module.exports = core;
   scope.OTP_MONTHLY = core;
   if (typeof document === "undefined") return;
@@ -359,6 +447,10 @@
       const selection = active && (active.tagName === "TEXTAREA" || ["text", "search"].includes(active.type)) ? [active.selectionStart, active.selectionEnd] : null;
       const p = draft.people.find((x) => x.id === selected) || draft.people[0]; selected = p.id;
       const c = calculation(p, draft), errors = checks();
+      const preview = awardPreview(draft, D);
+      const personal = preview.rows.find(row => row.p === p);
+      const overlaps = preview.rows.reduce((sum,row) => sum + (row.duplicates?.length || 0), 0);
+      const provisional = preview.provisional ? '<p class="staff-hint">Пока заполнены не все оценки, «Топ месяца», звёзды и LVL могут измениться.</p>' : "";
       const published = job?.status === "published" && job.draft_version === version && !dirty;
       const legacyPublished = Number(draft.rulesVersion || 1) === 1 && job?.status === "published" && job.draft_version === version;
       host.innerHTML = `<div class="mr-toolbar card"><label>Месяц<input type="month" id="mr-month" value="${esc(activeMonth)}"></label>
@@ -368,6 +460,12 @@
         <div id="mr-publication" role="status" aria-live="polite" aria-atomic="true">${publicationInfo()}</div></div>
         <p id="mr-message" class="${lastMessageBad ? "mr-error" : ""}" role="status" aria-live="polite">${esc(lastMessage)}</p>
         ${legacyPublished ? '<div class="card"><p>Этот месяц опубликован по прежним правилам смен. Файлы сохранены. Для изменения расчёта перейдите на единые выходные смены; после правок потребуется новая публикация.</p><button class="btn btn-ghost" id="mr-upgrade">Перейти на единый расчёт смен</button></div>' : ""}
+        <section class="card mr-preview">
+          <details id="mr-preview"><summary>Предпросмотр наград, звёзд и LVL</summary>
+          <p class="staff-hint">До и после выбранного месяца. Нажмите на имя, чтобы открыть карточку сотрудника.</p>
+          ${provisional}${preview.rows.map(row => rewardLine(row, preview)).join("")}</details>
+          ${overlaps ? `<div class="mr-overlap">Совпадений с ручными наградами · ${overlaps}. Каждую награду учтём один раз.</div>` : ""}
+        </section>
         <details class="card mr-settings"><summary>Правила расчёта и служебная записка</summary><div class="mr-grid" data-scope="draft">
         ${input("SLA команды, %", "sla", draft.sla, 'type="number" min="0" max="100" step="0.01"')}
         ${input("Ставка выходной смены, ₽", "shiftRate", draft.shiftRate, 'type="number" min="0" step="0.01"')}
@@ -393,6 +491,7 @@
         <p class="staff-hint">Пустое ручное поле — расчёт по правилу. Ноль — назначенная нулевая выплата.</p>
         <details><summary>Изменить основания основных выплат</summary><div class="mr-grid">${[["Выходные смены", "weekend_reason"], ["Выплата KPI", "kpi_reason"], ["Выплата SLA", "sla_reason"]].map(([label, key]) => input(label, key, p[key], 'type="text" maxlength="2000"')).join("")}</div><p class="staff-hint">Пустое поле оставляет стандартное основание. Изменённый текст попадёт на сайт и в комментарий таблицы.</p></details>
         ${[["Достижения (по одному на строку)", "positives"], ["Зоны роста (по одной на строку)", "negatives"], ["Рекомендации и план на следующий месяц", "recommendations"], ["Напутствие", "mentor"], ["Служебная заметка (только руководителю)", "privateNote"]].map(([l, k]) => `<label class="mr-text">${l}<textarea data-field="${k}" rows="3">${esc(p[k])}</textarea></label>`).join("")}
+        <div id="mr-person-preview">${rewardLine(personal, preview, true)}${provisional}</div>
         ${p.id !== "admin" ? `<details class="mr-text"><summary>Звёзды и дополнительные награды руководителя</summary><div class="mr-grid">${input("Звёзды (+ или −)", "stars_ot", p.stars_ot, 'type="number" step="1"')}${input("За что", "stars_reason", p.stars_reason, 'type="text" maxlength="2000"')}</div><label>Названия наград, по одному на строку<textarea data-field="awardsText" rows="3">${esc(p.awardsText)}</textarea></label><details class="mr-award-help"><summary>Что означает каждая награда</summary><label>Награда<select id="mr-award"><option value="">Выберите награду</option>${[false,true].map(annual => {
           const options = (D.awardsCatalog || []).map((a,i) => !!a.annual === annual ? `<option value="${i}">${esc(a.title)}</option>` : "").join("");
           return options ? `<optgroup label="${annual ? "Ежегодное «Признание»" : "Награды"}">${options}</optgroup>` : "";
@@ -408,7 +507,7 @@
         <section class="card"><h3>Общий текст по «Тании»</h3><textarea id="mr-tania-text" rows="12" readonly>${esc(taniaText(draft))}</textarea><button class="btn btn-ghost" id="mr-copy">Копировать текст</button></section>
         <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? published ? "Результаты опубликованы" : "Изменения не опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
         <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
-      wire(); renderPending();
+      wire(personal); renderPending();
       host.querySelectorAll("details").forEach((el) => { if (openDetails.has(el.querySelector("summary")?.textContent)) el.open = true; });
       if (legacyPublished) host.querySelectorAll('[data-field], [data-item-field], #mr-adaptation, #mr-sale, #mr-tania, #mr-add, #mr-up, #mr-down, #mr-remove, #mr-roster, #mr-save, #mr-publish, #mr-weekend-reset, #mr-award, #mr-award-add').forEach((el) => { el.disabled = true; });
       if (busy || submitting) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
@@ -429,7 +528,13 @@
     host.addEventListener("pointerdown", () => { pointerDown = true; });
     document.addEventListener("pointerup", () => { pointerDown = false; if (redrawPending) requestRender(); });
     document.addEventListener("pointercancel", () => { pointerDown = false; if (redrawPending) requestRender(); });
-    function wire() {
+    function wire(personal) {
+      host.querySelectorAll("[data-reward-id]").forEach(button => button.addEventListener("click", () => {
+        selected = button.dataset.rewardId;
+        render();
+        host.querySelector("#mr-person").focus({preventScroll:true});
+        host.querySelector("#mr-person").scrollIntoView({block:"center"});
+      }));
       host.querySelector("#mr-adaptation").addEventListener("change", (event) => {
         setAdaptation(draft.people.find((p) => p.id === selected), event.target.checked);
         changed();
@@ -464,12 +569,14 @@
       host.querySelector("#mr-award")?.addEventListener("change", (e) => {
         const award = e.target.value === "" ? null : D.awardsCatalog?.[Number(e.target.value)];
         host.querySelector("#mr-award-description").textContent = award ? [award.desc, award.motiv].filter(Boolean).join(" ") || "Описание награды пока не заполнено." : "Выберите название, чтобы увидеть условие получения.";
-        host.querySelector("#mr-award-add").disabled = !award;
+        const automatic = personal.auto?.includes(award?.id);
+        if (automatic) host.querySelector("#mr-award-description").textContent += " Уже начисляется автоматически. Добавлять вручную не нужно.";
+        host.querySelector("#mr-award-add").disabled = !award || automatic;
       });
       host.querySelector("#mr-award-add")?.addEventListener("click", () => {
         const value = host.querySelector("#mr-award").value;
         const award = value === "" ? null : D.awardsCatalog?.[Number(value)];
-        if (!award) return;
+        if (!award || personal.auto?.includes(award.id)) return;
         const person = draft.people.find((x) => x.id === selected), titles = (person.awardsText || "").split("\n").map((s) => s.trim()).filter(Boolean);
         if (!titles.some((title) => title.toLowerCase() === award.title.toLowerCase())) titles.push(award.title);
         person.awardsText = titles.join("\n"); changed();
