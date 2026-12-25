@@ -112,6 +112,31 @@ async function run() {
       assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "2");
       assert.equal(await page.locator('[data-field="night_count"]').count(), 0);
       await field("weekend_count", 0);
+      const adaptation = page.getByRole("checkbox", { name: "Специалист проходит обучение и адаптацию" });
+      const publish = page.locator("#mr-publish");
+      assert.ok(await publish.isDisabled());
+      await adaptation.check();
+      await page.locator('[data-field="quality"]').waitFor({ state: "detached" });
+      assert.match(await page.locator(".mr-calculation").innerText(), /без оценки.*0 ₽/);
+      assert.ok(await publish.isEnabled());
+      await page.locator("#mr-save").click();
+      await page.waitForFunction(() => document.getElementById("mr-save-state").textContent === "Черновик сохранён");
+      const trainee = await page.evaluate(() => JSON.parse(localStorage.getItem("monthly-qa")).draft.people.find((p) => p.id === "melnikov"));
+      assert.equal(trainee.mode, "none");
+      assert.equal(trainee.noKpiReason, "Обучение и адаптация");
+      assert.equal(trainee.quality, undefined);
+      assert.equal(trainee.percent, undefined);
+      await page.reload();
+      await page.locator("#mr-person").selectOption("admin");
+      assert.ok(!await adaptation.isChecked());
+      await page.locator("#mr-person").selectOption("melnikov");
+      assert.ok(await adaptation.isChecked());
+      await publish.click();
+      await page.waitForFunction(() => !document.getElementById("mr-xlsx").disabled, undefined, { timeout: 10000 });
+      await adaptation.uncheck();
+      await page.locator('[data-field="quality"]').waitFor();
+      assert.ok(await publish.isDisabled());
+      assert.ok(await page.locator("#mr-xlsx").isDisabled());
       await page.evaluate(() => { const m = Object.values(OTP_DATA.schedule.months)[0]; m.shifts[OTP_DATA.employees[0].fullName][8] = { sym: "I" }; dispatchEvent(new Event("otp:schedule")); });
       assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "0", "Обновление графика стёрло ручной ноль");
       await page.locator("#mr-weekend-reset").click();
@@ -136,6 +161,11 @@ async function run() {
       await page.waitForTimeout(100);
       assert.equal(await page.evaluate(() => document.activeElement.dataset.field), "learnability", "Tab теряет фокус при пересчёте");
       await field("quality", 10);
+      await adaptation.check();
+      await page.locator('[data-field="quality"]').waitFor({ state: "detached" });
+      assert.match(await page.locator(".mr-calculation").innerText(), /Среднее: —/);
+      await adaptation.uncheck();
+      assert.equal(await page.locator('[data-field="quality"]').inputValue(), "10");
       if (source) {
         for (const [kind, prefix] of [["sale", "Продажи"], ["tania", "Тания -"]]) {
           const file = fs.readdirSync(source).find((name) => name.startsWith(prefix) && name.endsWith(".csv"));
@@ -212,6 +242,7 @@ async function run() {
       await page.reload(); await page.locator("#mr-upgrade").waitFor();
       assert.equal(await page.locator("#mr-xlsx").isDisabled(), false, "Прежняя публикация потеряла экспорт");
       assert.equal(await page.locator('[data-field="weekend_count"]').isDisabled(), true);
+      assert.ok(await adaptation.isDisabled());
       await page.locator("#mr-upgrade").click();
       await page.waitForFunction(() => !document.getElementById("mr-upgrade"));
       assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "2");

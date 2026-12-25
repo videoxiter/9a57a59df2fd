@@ -134,9 +134,20 @@
     syncWeekendCounts(draft, data);
     return draft;
   }
+  function setAdaptation(person, enabled) {
+    if (enabled && !person.beforeAdaptation) {
+      person.beforeAdaptation = { mode: person.mode, reason: person.noKpiReason };
+      person.mode = "none";
+      person.noKpiReason = "Обучение и адаптация";
+    } else if (!enabled && person.beforeAdaptation) {
+      person.mode = person.beforeAdaptation.mode;
+      person.noKpiReason = person.beforeAdaptation.reason;
+      delete person.beforeAdaptation;
+    }
+  }
   function calculation(person, draft) {
     const scores = keys.map((k) => number(person[k]));
-    const avg = scores.every((v) => v != null) ? scores.reduce((s, v) => s + v, 0) / 5 : null;
+    const avg = person.mode === "auto" && scores.every((v) => v != null) ? scores.reduce((s, v) => s + v, 0) / 5 : null;
     const pct = person.mode === "none" ? null : person.mode === "manual" ? number(person.percent) : avg == null ? null : 50 + avg * 10;
     const override = (key, value) => person[key] == null || person[key] === "" ? value : number(person[key]);
     const unified = Number(draft.rulesVersion || 1) === 2;
@@ -210,9 +221,11 @@
     const rows = active.map((person) => {
       const account = staff.find((s) => s.slug === person.id || s.page_hash && s.page_hash === person.slug) || (person === boss ? admin : null);
       if (account) used.add(account.slug);
-      return { id: person.id, name: person.fullName, scheduleName: person.fullName, login: account?.login || "", staffSlug: account?.slug || person.id,
-        mode: person === boss || person.id === "frolov" ? "manual" : person.status === "adaptation" ? "none" : "auto",
+      const row = { id: person.id, name: person.fullName, scheduleName: person.fullName, login: account?.login || "", staffSlug: account?.slug || person.id,
+        mode: person === boss || person.id === "frolov" ? "manual" : "auto",
         weekend_count: null, weekend_count_manual: false };
+      if (row.mode === "auto" && person.status === "adaptation") setAdaptation(row, true);
+      return row;
     });
     for (const account of staff.filter((s) => s.active !== false && !used.has(s.slug))) {
       rows.push({ id: account.slug, name: account.fio || account.slug, scheduleName: account.fio || "", login: account.login || "", staffSlug: account.slug,
@@ -312,9 +325,13 @@
         <div class="mr-editor"><section class="card"><label>Сотрудник<select id="mr-person">${draft.people.map((x) => `<option value="${esc(x.id)}" ${x.id === selected ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
         <div class="mr-actions"><button class="btn btn-ghost" id="mr-up">Выше в таблице</button><button class="btn btn-ghost" id="mr-down">Ниже в таблице</button><button class="btn btn-ghost" id="mr-remove">Убрать из месяца</button></div>
         ${roster.some((person) => !draft.people.some((x) => x.id === person.id)) ? `<label>Добавить в месяц<select id="mr-roster"><option value="">Выберите сотрудника</option>${roster.filter((person) => !draft.people.some((x) => x.id === person.id)).map((person) => `<option value="${esc(person.id)}">${esc(person.name)}</option>`).join("")}</select></label>` : ""}
-        <div data-scope="person">${input("ФИО для таблицы и СЗ", "name", p.name, 'type="text" maxlength="200"')}<div class="mr-grid"><label>Оценка KPI<select data-field="mode"><option value="auto" ${p.mode === "auto" ? "selected" : ""}>Пять оценок</option><option value="manual" ${p.mode === "manual" ? "selected" : ""}>Процент вручную</option><option value="none" ${p.mode === "none" ? "selected" : ""}>Без оценки / испытательный срок</option></select></label>
+        <div data-scope="person">${input("ФИО для таблицы и СЗ", "name", p.name, 'type="text" maxlength="200"')}
+        <div class="mr-grid"><label><input id="mr-adaptation" type="checkbox" ${p.beforeAdaptation ? "checked" : ""}> Специалист проходит обучение и адаптацию</label></div>
+        ${p.beforeAdaptation ? `<p class="staff-hint">В этом месяце оценки и процент KPI не требуются. Смены, SLA и ручные выплаты учитываются как обычно.</p>` : `
+        <div class="mr-grid"><label>Оценка KPI<select data-field="mode"><option value="auto" ${p.mode === "auto" ? "selected" : ""}>Пять оценок</option><option value="manual" ${p.mode === "manual" ? "selected" : ""}>Процент вручную</option><option value="none" ${p.mode === "none" ? "selected" : ""}>Без оценки / испытательный срок</option></select></label>
         ${p.mode === "auto" ? keys.map((k, i) => input(labels[i], k, p[k], 'type="number" min="0" max="10" step="1"')).join("") : p.mode === "manual" ? input("KPI, %", "percent", p.percent, 'type="number" min="0" max="1000" step="1"') : input("Причина отсутствия оценки", "noKpiReason", p.noKpiReason || "На испытательном сроке")}
-        </div><p class="mr-calculation">Среднее: ${c.avg ?? "—"}. KPI: ${c.pct == null ? "без оценки" : c.pct + "%"}. Начисление: ${rub(c.kpi)}.</p>
+        </div>`}
+        <p class="mr-calculation">Среднее: ${c.avg ?? "—"}. KPI: ${c.pct == null ? "без оценки" : c.pct + "%"}. Начисление: ${rub(c.kpi)}.</p>
         <div class="mr-grid">${input("Количество выходных смен", "weekend_count", legacyPublished ? (number(p.night_count) || 0) + (number(p.day_count) || 0) : p.weekend_count, 'type="number" min="0" max="62" step="1"')}
         ${[["Выходные смены, ₽", "weekend_override", c.weekend], ["KPI, ₽", "kpi_override", c.kpi], ["SLA, ₽", "sla_override", c.sla]].map(([l, k, v]) => input(l + " (вручную)", k, p[k], 'type="number" step="0.01"', `placeholder="${esc(rub(v))}"`)).join("")}</div>
         <p id="mr-weekend-source" class="staff-hint">${p.weekend_auto_count == null ? "Нет строки графика за этот месяц — укажите количество вручную." : `По графику: ${esc(p.weekend_auto_count)} смен. ${p.weekend_days?.length ? "Даты: " + p.weekend_days.map((day) => String(day).padStart(2, "0") + "." + activeMonth.slice(5)).join(", ") + "." : ""}`} ${p.weekend_count_manual ? "Количество исправлено вручную." : "Количество взято из графика."}</p><button class="btn btn-ghost" type="button" id="mr-weekend-reset">Взять количество из графика</button>
@@ -338,7 +355,7 @@
         <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
       wire(); renderPending();
       host.querySelectorAll("details").forEach((el) => { if (openDetails.has(el.querySelector("summary")?.textContent)) el.open = true; });
-      if (legacyPublished) host.querySelectorAll('[data-field], [data-item-field], #mr-sale, #mr-tania, #mr-add, #mr-up, #mr-down, #mr-remove, #mr-roster, #mr-save, #mr-publish, #mr-weekend-reset, #mr-award, #mr-award-add').forEach((el) => { el.disabled = true; });
+      if (legacyPublished) host.querySelectorAll('[data-field], [data-item-field], #mr-adaptation, #mr-sale, #mr-tania, #mr-add, #mr-up, #mr-down, #mr-remove, #mr-roster, #mr-save, #mr-publish, #mr-weekend-reset, #mr-award, #mr-award-add').forEach((el) => { el.disabled = true; });
       if (busy) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
       const target = focus && host.querySelector(focus);
       if (target && !target.disabled) { target.focus({ preventScroll: true }); if (selection) target.setSelectionRange(...selection); }
@@ -357,6 +374,10 @@
     document.addEventListener("pointerup", () => { pointerDown = false; if (redrawPending) requestRender(); });
     document.addEventListener("pointercancel", () => { pointerDown = false; if (redrawPending) requestRender(); });
     function wire() {
+      host.querySelector("#mr-adaptation").addEventListener("change", (event) => {
+        setAdaptation(draft.people.find((p) => p.id === selected), event.target.checked);
+        changed();
+      });
       host.querySelectorAll("[data-field]").forEach((el) => {
         const update = () => {
         const obj = el.closest("[data-scope]").dataset.scope === "draft" ? draft : draft.people.find((p) => p.id === selected);
