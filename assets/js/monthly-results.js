@@ -295,6 +295,60 @@
       }
       return [...new Set(errors)];
     }
+    let lastPublished = null, disconnected = false, submitting = false;
+    function receiveStatus(response) {
+      disconnected = false;
+      job = response.job || null;
+      lastPublished = response.lastPublished || (job?.status === "published" ? job : null);
+    }
+    function publicationInfo() {
+      const queued = job?.status === "queued", working = job?.status === "working";
+      const pendingJob = queued || working;
+      const failed = job?.status === "error";
+      const current = job?.status === "published" && job.draft_version === version && !dirty;
+      const date = lastPublished?.updated_at && new Date(lastPublished.updated_at);
+      const time = date && Number.isFinite(date.getTime()) ? date.toLocaleString("ru-RU", {
+        timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short"
+      }) + " МСК" : "";
+      const stamp = lastPublished ? "Последняя публикация · " + (time || "время неизвестно") + " · редакция №" + lastPublished.draft_version
+        : "Успешных публикаций за этот месяц пока нет";
+      const state = submitting ? "Отправляем на публикацию" : disconnected ? "Проверяем связь с сервером"
+        : queued ? "В очереди на публикацию" : working ? "Идёт публикация"
+        : failed ? "Ошибка публикации" : current ? "Результаты опубликованы"
+        : lastPublished ? "Изменения не опубликованы" : "Черновик не опубликован";
+      const detail = disconnected ? "Статус временно недоступен. Повторяем проверку."
+        : submitting ? "" : failed || working ? job.message : "";
+      const newer = (pendingJob || failed) && (dirty || job.draft_version !== version);
+      const step = current ? 3 : submitting ? 0 : working ? 2 : queued ? 1 : 0;
+      return `<div class="mr-pub-row"><strong class="${current && !submitting ? "mr-pub-ok" : failed ? "mr-error" : ""}">${state}</strong>
+        <span>${esc(stamp)}</span></div>
+        ${pendingJob || submitting || current ? `<progress max="3" value="${step}" aria-label="Этап публикации" aria-valuetext="${state}"></progress>` : ""}
+        ${detail ? `<div>${esc(detail)}</div>` : ""}
+        ${newer ? "<div>В эту попытку не входят последние изменения черновика.</div>" : ""}`;
+    }
+    function updatePublication() {
+      host.querySelector("#mr-publication").innerHTML = publicationInfo();
+    }
+    async function submitPublication(action) {
+      if (busy || submitting) return;
+      submitting = true;
+      try {
+        if (action === "publish") await save();
+        busy = true;
+        render();
+        const response = await A.monthly(action, activeMonth, version);
+        job = response.job;
+        if (job?.status === "published") lastPublished = job;
+        lastMessage = "";
+        poll();
+      } catch (error) {
+        message(error.message, true);
+        poll();
+      } finally {
+        submitting = busy = false;
+        render();
+      }
+    }
     function render() {
       redrawPending = false; clearTimeout(renderTimer);
       const openDetails = new Set([...host.querySelectorAll("details[open]")].map((el) => el.querySelector("summary")?.textContent));
@@ -310,7 +364,8 @@
       host.innerHTML = `<div class="mr-toolbar card"><label>Месяц<input type="month" id="mr-month" value="${esc(activeMonth)}"></label>
         <span id="mr-save-state">${dirty ? "Есть несохранённые изменения" : version ? "Черновик сохранён" : "Новый черновик"}</span>
         <button class="btn btn-ghost" id="mr-save" ${busy ? "disabled" : ""}>Сохранить черновик</button>
-        <button class="btn btn-primary" id="mr-publish" ${busy || errors.length || job?.status === "working" || job?.status === "queued" ? "disabled" : ""}>Опубликовать результаты</button></div>
+        <button class="btn btn-primary" id="mr-publish" ${busy || errors.length || job?.status === "working" || job?.status === "queued" ? "disabled" : ""}>Опубликовать результаты</button>
+        <div id="mr-publication" role="status" aria-live="polite" aria-atomic="true">${publicationInfo()}</div></div>
         <p id="mr-message" class="${lastMessageBad ? "mr-error" : ""}" role="status" aria-live="polite">${esc(lastMessage)}</p>
         ${legacyPublished ? '<div class="card"><p>Этот месяц опубликован по прежним правилам смен. Файлы сохранены. Для изменения расчёта перейдите на единые выходные смены; после правок потребуется новая публикация.</p><button class="btn btn-ghost" id="mr-upgrade">Перейти на единый расчёт смен</button></div>' : ""}
         <details class="card mr-settings"><summary>Правила расчёта и служебная записка</summary><div class="mr-grid" data-scope="draft">
@@ -351,12 +406,12 @@
         <section class="card"><h3>Проверка итоговой таблицы</h3><div class="mr-table-wrap"><table class="mr-table"><thead><tr>${["Сотрудник", "Вых. смен", "Смены, ₽", "KPI, %", "KPI, ₽", "SLA, ₽", "Продажи, ₽", "Допы, ₽", "Итого, ₽", "СЗ, ₽"].map((s) => `<th>${s}</th>`).join("")}</tr></thead><tbody>${draft.people.map((x) => { const r = calculation(x, draft); return `<tr><th>${esc(x.name)}</th>${[legacyPublished ? (number(x.night_count) || 0) + (number(x.day_count) || 0) : x.weekend_count, r.weekend, r.pct, r.kpi, r.sla, r.sale, r.extra, r.total, r.gross].map((v) => `<td>${v == null ? "—" : esc(new Intl.NumberFormat("ru-RU").format(v))}</td>`).join("")}</tr>`; }).join("")}</tbody></table></div>
         ${errors.length ? `<ul class="mr-error">${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "<p>Расчёты заполнены. Можно публиковать.</p>"}</section>
         <section class="card"><h3>Общий текст по «Тании»</h3><textarea id="mr-tania-text" rows="12" readonly>${esc(taniaText(draft))}</textarea><button class="btn btn-ghost" id="mr-copy">Копировать текст</button></section>
-        <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? "Результаты опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
+        <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? published ? "Результаты опубликованы" : "Изменения не опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
         <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
       wire(); renderPending();
       host.querySelectorAll("details").forEach((el) => { if (openDetails.has(el.querySelector("summary")?.textContent)) el.open = true; });
       if (legacyPublished) host.querySelectorAll('[data-field], [data-item-field], #mr-adaptation, #mr-sale, #mr-tania, #mr-add, #mr-up, #mr-down, #mr-remove, #mr-roster, #mr-save, #mr-publish, #mr-weekend-reset, #mr-award, #mr-award-add').forEach((el) => { el.disabled = true; });
-      if (busy) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
+      if (busy || submitting) host.querySelectorAll("input,select,textarea,button").forEach((el) => { el.disabled = true; });
       const target = focus && host.querySelector(focus);
       if (target && !target.disabled) { target.focus({ preventScroll: true }); if (selection) target.setSelectionRange(...selection); }
     }
@@ -366,6 +421,7 @@
     }
     function markDirty() {
       dirty = true;
+      updatePublication();
       const el = host.querySelector("#mr-save-state"); if (el) el.textContent = "Есть несохранённые изменения";
       for (const id of ["mr-xlsx", "mr-docx"]) { const button = host.querySelector("#" + id); if (button) button.disabled = true; }
     }
@@ -432,13 +488,10 @@
       });
       host.querySelector("#mr-add").addEventListener("click", () => { draft.items.push({ id: crypto.randomUUID(), kind: "extra", employee: selected, amount: null, text: "", included: true }); changed(); });
       host.querySelector("#mr-save").addEventListener("click", () => save().catch((e) => message(e.message, true)));
-      host.querySelector("#mr-publish").addEventListener("click", async () => {
-        try { if (checks().length) return; await save(); const r = await A.monthly("publish", activeMonth, version); job = r.job; render(); poll(); }
-        catch (e) { message(e.message, true); }
+      host.querySelector("#mr-publish").addEventListener("click", () => {
+        if (!checks().length) submitPublication("publish");
       });
-      host.querySelector("#mr-retry")?.addEventListener("click", async () => {
-        try { const r = await A.monthly("retry", activeMonth, version); job = r.job; render(); poll(); } catch (e) { message(e.message, true); }
-      });
+      host.querySelector("#mr-retry")?.addEventListener("click", () => submitPublication("retry"));
       for (const kind of ["sale", "tania"]) host.querySelector("#mr-" + kind).addEventListener("change", (e) => importFile(e.target.files[0], kind).catch((err) => message(err.message, true)));
       host.querySelector("#mr-copy").addEventListener("click", async () => {
         try { await navigator.clipboard.writeText(taniaText(draft)); message("Текст по «Тании» скопирован"); }
@@ -535,7 +588,7 @@
     async function load(month) {
       clearTimeout(timer); pending = []; const sequence = ++loadSequence;
       const r = await A.monthly("get", month); if (sequence !== loadSequence) return;
-      activeMonth = month; seenIssues = r.seenIssues || {}; draft = r.draft || fresh(month); version = r.version || 0; job = r.job || null; dirty = false; lastMessage = "";
+      activeMonth = month; seenIssues = r.seenIssues || {}; draft = r.draft || fresh(month); version = r.version || 0; receiveStatus(r); dirty = false; lastMessage = "";
       if (!(job?.status === "published" && job.draft_version === version)) {
         const before = JSON.stringify(draft); draft = unifyDraft(draft, D, roster); dirty = before !== JSON.stringify(draft);
         if (dirty && r.draft) lastMessage = "Количество выходных смен обновлено в черновике. Проверьте значения и сохраните изменения.";
@@ -544,13 +597,25 @@
     }
     function poll() {
       clearTimeout(timer);
+      const sequence = loadSequence, month = activeMonth;
       timer = setTimeout(async () => {
         try {
-          const r = await A.monthly("get", activeMonth); job = r.job || null;
-          if (!dirty) render(); else { const el = host.querySelector("#mr-job"); if (el) el.textContent = job?.message || "Нет задания"; }
-          if (["queued", "working"].includes(job?.status)) poll();
-        } catch (_) { message("Нет связи со статусом публикации. Проверяем повторно…", true); poll(); }
-      }, 5000);
+          const response = await A.monthly("get", month);
+          if (sequence !== loadSequence || month !== activeMonth || submitting) return;
+          receiveStatus(response);
+          if (["queued", "working"].includes(job?.status)) {
+            updatePublication();
+            poll();
+          } else {
+            render();
+          }
+        } catch (_) {
+          if (sequence !== loadSequence || month !== activeMonth || submitting) return;
+          disconnected = true;
+          updatePublication();
+          poll();
+        }
+      }, 3000);
     }
     scope.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
     scope.addEventListener("otp:schedule", () => {

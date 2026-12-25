@@ -160,7 +160,7 @@ def build_pages():
         if path == "schedule":
             page_head = re.sub(r'main\.css\?v=[^&"]+', "main.css?v=20261210-role-absence", page_head)
         if path == "results":
-            page_head = head.replace('</head>', f'<link rel="stylesheet" href="{prefix}assets/css/monthly-results.css?v={V}&monthly=2"></head>')
+            page_head = head.replace('</head>', f'<link rel="stylesheet" href="{prefix}assets/css/monthly-results.css?v={V}&monthly=3"></head>')
         body = [page_head, '<body class="otp-shell" data-page="%s">' % (path or "home"), '<div class="bg-stage"></div>', '<div class="bg-grid"></div>']
         # шапка с разделами
         nav = []
@@ -202,7 +202,7 @@ def build_pages():
         body.append(f'  <script>window.OTP_BOOT = {{"prefix": "{prefix}", "v": "{V}"}};</script>')
         boot_version = "20261225-annual" if path == "development" else "20261222-all-roles" if path == "schedule" else "20261221-absence" if path else "20261224-perks"
         if path == "results":
-            boot_version = "20261225-adaptation-sla"
+            boot_version = "20261225-publication"
         body.append(f'  <script src="{prefix}assets/js/boot-dashboard.js?v={boot_version}&live=20261130&l12=1&publication=1&monthly=2&shifts=20261201&exchange=20261221-roles"></script>')
         body.append("</body>\n</html>\n")
 

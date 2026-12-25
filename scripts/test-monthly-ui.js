@@ -22,8 +22,13 @@ const fake = () => {
     staffList: async () => staff,
     monthly: async (action, month, version, input) => {
       if (action === "get") {
-        if (state.job?.status === "queued") { state.job.status = "published"; persist(); }
-        return { ok: true, draft: state.draft, version: state.version, job: state.job, seenIssues: {} };
+        if (state.job?.status === "queued") {
+          state.job.status = "working"; state.job.message = "Проверяем расчёты"; persist();
+        } else if (state.job?.status === "working") {
+          state.job.status = "published"; state.job.updated_at = "2026-12-25T19:57:08Z";
+          state.lastPublished = structuredClone(state.job); persist();
+        }
+        return { ok: true, draft: state.draft, version: state.version, job: state.job, lastPublished: state.lastPublished, seenIssues: {} };
       }
       if (action === "save") {
         await new Promise((resolve) => setTimeout(resolve, 80));
@@ -137,10 +142,17 @@ async function run() {
       await page.locator("#mr-person").selectOption("melnikov");
       assert.ok(await adaptation.isChecked());
       assert.equal(await autoSla(), "0₽");
+      const status = page.locator("#mr-publication");
       await publish.click();
+      await status.locator('progress[value="1"]').waitFor({timeout:3000});
+      await status.locator('progress[value="2"]').waitFor({timeout:6000});
       await page.waitForFunction(() => !document.getElementById("mr-xlsx").disabled, undefined, { timeout: 10000 });
+      assert.match(await status.innerText(), /Результаты опубликованы/);
+      assert.match(await status.innerText(), /25.12.2026.*22:57 МСК/);
       await adaptation.uncheck();
       await page.locator('[data-field="quality"]').waitFor();
+      assert.match(await status.innerText(), /Изменения не опубликованы/);
+      assert.match(await status.innerText(), /22:57 МСК/);
       assert.equal(await autoSla(), "2000₽");
       assert.ok(await publish.isDisabled());
       assert.ok(await page.locator("#mr-xlsx").isDisabled());
