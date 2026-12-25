@@ -16,6 +16,9 @@ const purple = ['#C3B2FD', '#524082'];
 const rose = ['#FFB0BA', '#862F43'];
 
 const awards = {
+  think_different: [prism, ['#68F6D4','#006971'], 'M69 51H46v49h47V77 M59 85l15-15 7 6 22-29 M84 47h19v19'],
+  deadline_hero: [shield, ['#FFD284','#B22C20'], 'M79 40 51 77h19l-5 27 29-40H75z M48 49l5 4m43-4-5 4'],
+  ai_innovator: [bezel, ['#E1B7FF','#5931AC'], 'M51 67V51h16m10 0h16v16m0 10v16H77m-10 0H51V77 M72 55Q75 69 89 72 75 75 72 89 69 75 55 72 69 69 72 55Z M51 60h-8m8 24h-8m50-24h8m-8 24h8'],
   legend: [octagon, gold, 'm43 61 16 12 13-24 13 24 16-12-7 33H50z M54 103h36'],
   pro: [octagon, silver, 'M48 61h48v35H48z M60 61V50h24v11 M48 74l24 7 24-7 M72 76v9'],
   growing: [prism, copper, 'M46 96h53 M50 86V75m20 11V64m20 22V51'],
@@ -62,6 +65,7 @@ async function main() {
     fs.mkdirSync(web, { recursive: true });
     fs.mkdirSync(desktop, { recursive: true });
     for (const [id, spec] of Object.entries(awards)) {
+      if (process.argv.length > 3 && !process.argv.slice(3).includes(id)) continue;
       const source = svg(spec);
       await page.setContent(`<style>body{margin:0}svg{display:block;width:80px;height:80px}</style>${source}`);
       const png = await page.screenshot({ omitBackground: true });

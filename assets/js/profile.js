@@ -446,7 +446,10 @@ function robotMenuHtml() {
       if (g.id === "time_keeper" && timeKeeper) return [`итоги ${yearNow} года`];
       return (empAwards.find((a) => a.id === g.id) || {}).months;
     };
-    const book = awardsCatalog.map((g) => bookCard(g, !!earnedIds.has(g.id), monthsOf(g))).join("");
+    const groupCards = annual => awardsCatalog.filter(g => !!g.annual === annual)
+      .map(g => bookCard(g, earnedIds.has(g.id), monthsOf(g))).join("");
+    const book = groupCards(false);
+    const annualBook = groupCards(true);
     const accumulated = empAwards.map((a) => bookCard(a, true, a.months)).join("");
 
     const praises = emp.praise || [];
@@ -523,6 +526,9 @@ function robotMenuHtml() {
       <div class="sub-head" data-reveal><i class="ph ph-book-bookmark"></i> Справочник наград: что нужно сделать</div>
       <p class="tt-hint" style="margin:-6px 0 14px">условие получения, мотивация и месяц, когда награда уже была получена</p>
       <div class="awards-book">${book}</div>
+      <h3 class="sub-head">Ежегодное «Признание»</h3>
+      <p class="tt-hint">Награды вручает руководитель по итогам года.</p>
+      <div class="awards-book">${annualBook || "Обновите страницу для загрузки наград."}</div>
     </section>
 
     ${robotMenuHtml()}`;

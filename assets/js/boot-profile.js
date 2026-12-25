@@ -114,9 +114,20 @@
   function loadProfileWithReminders() {
     var s = document.createElement("script");
     s.src = PREFIX + "assets/js/calendar.js?v=20261216-north-visible";
-    s.onload = function () {
+    s.onload = async function () {
+      if (["awards","lvl","bonus","rules"].includes(window.OTP_SECTION)) {
+        try {
+          const response = await fetch(PREFIX + "assets/data/annual-awards.json?v=20261225", { signal: AbortSignal.timeout(5000) });
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          const annual = await response.json();
+          window.OTP_EMP.awardsCatalog = [...(window.OTP_EMP.awardsCatalog || []).filter(a => !annual.some(b => b.id === a.id)), ...annual];
+        } catch (error) {
+          console.warn("Ежегодное Признание не загрузилось", error);
+          window.OTP_EMP.annualUnavailable = true;
+        }
+      }
       var profile = document.createElement("script");
-      profile.src = PREFIX + "assets/js/profile.js?v=20261224-perks";
+      profile.src = PREFIX + "assets/js/profile.js?v=20261225-annual";
       profile.onload = function () {
         if (["lvl","awards","bonus"].includes(window.OTP_SECTION) || (window.OTP_SECTION==="hours" && window.OTP_EMP.employee.id==="frolov")) {
           script("perks", "20261224-1").catch(() => {

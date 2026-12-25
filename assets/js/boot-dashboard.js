@@ -11,7 +11,7 @@
     if (!names.length) { if (done) done(); return; }
     var name = names.shift();
     var s = document.createElement("script");
-    s.src = PREFIX + "assets/js/" + name + "?v=" + (["shift-details.js", "hr.js", "shift-requests.js"].includes(name) ? "20261221-roles" : name === "main.js" ? "20261222-all-roles" : name === "status-delegate.js" ? "20261223-411" : name === "monthly-results.js" ? "20261224-sales" : name === "publication.js" ? "20261210-msk" : ["live-schedule.js", "publication.js"].includes(name) ? "20261130-publication" : V);
+    s.src = PREFIX + "assets/js/" + name + "?v=" + (["shift-details.js", "hr.js", "shift-requests.js"].includes(name) ? "20261221-roles" : name === "main.js" ? "20261225-annual" : name === "status-delegate.js" ? "20261223-411" : name === "monthly-results.js" ? "20261225-annual" : name === "publication.js" ? "20261210-msk" : ["live-schedule.js", "publication.js"].includes(name) ? "20261130-publication" : V);
     s.onload = function () { loadScripts(names, done); };
     s.onerror = function () { showError("Не удалось загрузить модуль " + name); };
     document.body.appendChild(s);
@@ -36,9 +36,20 @@
       A.protect("admin", true);
       return;
     }
-    A.dataGet().then(function (res) {
+    A.dataGet().then(async function (res) {
         if (res && res.ok && res.payload) {
           window.OTP_DATA = res.payload;
+          if (document.getElementById("monthly-results") || document.getElementById("recognition-board")) {
+            try {
+              const response = await fetch(PREFIX + "assets/data/annual-awards.json?v=20261225", { signal: AbortSignal.timeout(5000) });
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              const annual = await response.json();
+              window.OTP_DATA.awardsCatalog = [...(window.OTP_DATA.awardsCatalog || []).filter(a => !annual.some(b => b.id === a.id)), ...annual];
+            } catch (error) {
+              console.warn("Ежегодное Признание не загрузилось", error);
+              window.OTP_DATA.annualUnavailable = true;
+            }
+          }
           loadScripts(["common.js", "cloud.js", "shift-details.js", "hr.js", "live-schedule.js", "publication.js", "status-delegate.js", "main.js", "monthly-results.js", "shift-requests.js"], function () {
             if (document.getElementById("hr-sec")) {
               var perks = document.createElement("script");

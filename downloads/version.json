@@ -1,16 +1,15 @@
 {
-  "version": "4.1.2",
+  "version": "4.2.0",
   "url": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
   "setup": "https://videoxiter.github.io/9a57a59df2fd/downloads/OTP-Tray-Setup.exe",
-  "setupSha256": "9548a1bb9ed8aa3abb93918531eacec9949975880265c0dbd8b87b7a0dea3ef9",
-  "sha256": "9548a1bb9ed8aa3abb93918531eacec9949975880265c0dbd8b87b7a0dea3ef9",
-  "size": 24967539,
-  "date": "2026-12-24T06:18:13+00:00",
+  "setupSha256": "5ff3a20a40cd6e03b5f4b2a086b03c8a37c376dcbed597a92ea60f08a8271b14",
+  "sha256": "5ff3a20a40cd6e03b5f4b2a086b03c8a37c376dcbed597a92ea60f08a8271b14",
+  "size": 24980881,
+  "date": "2026-12-25T15:30:25+00:00",
   "notes": [
-    "Напоминания на панели задач",
-    "Напоминания открываются свёрнутыми. Нажмите на значок ОТП на панели задач, чтобы открыть напоминание и подтвердить действие.",
-    "Окна ОТП больше не закрепляются поверх других программ."
+    "Ежегодное «Признание»",
+    "В галерее появились новые знаки «Думай иначе», «Дедлайн-герой» и «ИИ-новатор». Их вручает руководитель по итогам года."
   ],
-  "title": "Напоминания на панели задач",
+  "title": "Ежегодное «Признание»",
   "guide": "https://videoxiter.github.io/9a57a59df2fd/downloads/%D0%A3%D0%A1%D0%A2%D0%90%D0%9D%D0%9E%D0%92%D0%9A%D0%90-%D0%9F%D0%A0%D0%98%D0%9B%D0%9E%D0%96%D0%95%D0%9D%D0%98%D0%AF.pdf"
 }

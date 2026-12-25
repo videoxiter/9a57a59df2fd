@@ -491,6 +491,9 @@ PRAISE = {
     # "frolov": [{"month": "Окт 2026", "reason": "за оперативный разбор аварии на площадке"}],
 }
 
+# Ежегодное «Признание» добавляет только руководитель по названию награды.
+with open(os.path.join(ROOT, "assets", "data", "annual-awards.json"), encoding="utf-8") as annual_file:
+    AWARDS_CATALOG.extend(json.load(annual_file))
 CATALOG_BY_ID = {a["id"]: a for a in AWARDS_CATALOG}
 
 def _award_objects(ids):

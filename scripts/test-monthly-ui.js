@@ -18,6 +18,7 @@ const fake = () => {
   let state = JSON.parse(localStorage.getItem("monthly-qa") || "null") || { draft: null, version: 0, job: null };
   const persist = () => localStorage.setItem("monthly-qa", JSON.stringify(state));
   window.OTP_AUTH = {
+    protect() {}, token: () => "qa", dataGet: async () => ({ ok: true, payload: data }),
     staffList: async () => staff,
     monthly: async (action, month, version, input) => {
       if (action === "get") {
@@ -50,7 +51,8 @@ async function run() {
         const url = new URL(route.request().url());
         if (url.hostname !== "otp.test") return route.fulfill({ contentType: "application/json", body: "[]" });
         if (url.pathname === "/assets/js/auth.js") return route.fulfill({ contentType: "text/javascript", body: "/* закрытый тестовый API */" });
-        if (url.pathname === "/assets/js/boot-dashboard.js") return route.fulfill({ contentType: "text/javascript", body: "var s=document.createElement('script');s.src='/assets/js/monthly-results.js';document.body.appendChild(s);" });
+        if (url.pathname.startsWith("/assets/js/") && !["/assets/js/boot-dashboard.js","/assets/js/monthly-results.js"].includes(url.pathname))
+          return route.fulfill({ contentType: "text/javascript", body: " " });
         const file = path.resolve(base, decodeURIComponent(url.pathname.slice(1)));
         if (!file.startsWith(base + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
         return route.fulfill({ path: file });
@@ -117,6 +119,11 @@ async function run() {
       assert.equal(await page.locator('[data-field="weekend_count"]').inputValue(), "3");
       await page.getByText("Звёзды и дополнительные награды руководителя", { exact: true }).click();
       await page.getByText("Что означает каждая награда", { exact: true }).click();
+      assert.equal(await page.locator("#mr-award optgroup").last().getAttribute("label"), "Ежегодное «Признание»");
+      for (const title of ["Думай иначе","Дедлайн-герой","ИИ-новатор"]) {
+        await page.locator("#mr-award").selectOption({label:title});
+        assert.match(await page.locator("#mr-award-description").innerText(), /^За /);
+      }
       await page.locator("#mr-award").selectOption("0");
       assert.match(await page.locator("#mr-award-description").textContent(), /8.0–8.9/);
       await page.locator("#mr-award-add").click();

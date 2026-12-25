@@ -1,0 +1,32 @@
+[
+  {
+    "id": "think_different",
+    "title": "Думай иначе",
+    "desc": "За инициативу, новые решения и внедрение изменений.",
+    "icon": "ph-arrow-up-right",
+    "color": "#2dd4bf",
+    "glyph": "↗️",
+    "manual": true,
+    "annual": true
+  },
+  {
+    "id": "deadline_hero",
+    "title": "Дедлайн-герой",
+    "desc": "За ответственность, мобилизацию ресурсов и защиту компании от рисков в критические сроки.",
+    "icon": "ph-lightning",
+    "color": "#fb923c",
+    "glyph": "⚡",
+    "manual": true,
+    "annual": true
+  },
+  {
+    "id": "ai_innovator",
+    "title": "ИИ-новатор",
+    "desc": "За автоматизацию рутины, внедрение искусственного интеллекта и обучение коллег.",
+    "icon": "ph-sparkle",
+    "color": "#b49aff",
+    "glyph": "✨",
+    "manual": true,
+    "annual": true
+  }
+]

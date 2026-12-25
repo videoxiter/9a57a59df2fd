@@ -126,6 +126,16 @@ class CalculationTest(unittest.TestCase):
         self.assertTrue(all(row[key] is None for key in KEYS))
         self.assertIsNone(updated["current"])
 
+    def test_annual_recognition_requires_manual_assignment(self):
+        titles = ["Думай иначе", "Дедлайн-герой", "ИИ-новатор"]
+        d = fixture()
+        base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}
+        automatic = project(copy.deepcopy(base), d)["employees"]["example"]["awards"]
+        self.assertFalse(any(a.get("annual") for a in automatic))
+        d["people"][0]["awardsText"] = "\n".join(titles)
+        awards = project(base, d)["employees"]["example"]["awards"]
+        self.assertEqual([a["title"] for a in awards if a.get("annual") and a.get("byBoss")], titles)
+
     def test_manual_stars_and_awards_are_not_lost(self):
         d = fixture(); d["people"][0].update(stars_ot=2, stars_reason="Помощь <коллегам>", awardsText="Профи")
         base = {"employees": [{"id": "example", "shortName": "Тест", "fullName": "Тестов Тест Тестович", "slug": "example", "history": [], "status": "active"}]}

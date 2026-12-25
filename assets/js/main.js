@@ -567,6 +567,21 @@
       </div>`;
   }
 
+  if (recBox) {
+    const annual = (D.awardsCatalog || []).filter(a => a.annual);
+    if (annual.length) {
+      const cards = annual.map(a => {
+        const holders = (D.employees || []).filter(e => e.awards?.some(item => item.id === a.id));
+        const names = holders.map(e => `<span class="rec-holder">${String(e.shortName || e.fullName).replaceAll("&","&amp;").replaceAll("<","&lt;")}</span>`).join("");
+        return `<div class="rec-card" style="--rc:${a.color}">
+          <img class="rec-img" src="${SITE_ROOT}assets/img/awards/digital/${a.id}.svg" alt="" loading="lazy">
+          <div class="rec-body"><div class="rec-title">${a.title}</div><div class="rec-desc">${a.desc}</div>
+          <div class="rec-holders">${names || '<span class="rec-none">Пока не вручена</span>'}</div></div></div>`;
+      });
+      recBox.insertAdjacentHTML("beforeend", `<div class="rec-head"><h3>Ежегодное «Признание»</h3></div><div class="rec-list">${cards.join("")}</div>`);
+    }
+  }
+
   /* ---------- график отдела (смены + отпуска) ---------- */
   const dutyBox = $("#duty-board");
   if (dutyBox && D.schedule) {

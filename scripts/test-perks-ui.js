@@ -40,6 +40,10 @@ async function run(){
  const admin=await pageFor("admin",1280);
  const colleague=await pageFor("other",390,"awards");
  assert.equal(await colleague.locator("[data-use]").count(),0);
+ await colleague.getByText("Ежегодное «Признание»",{exact:true}).waitFor();
+ for (const title of ["Думай иначе","Дедлайн-герой","ИИ-новатор"]) {
+   await colleague.getByText(title,{exact:true}).first().waitFor();
+ }
  await colleague.locator(".otp-perks summary").first().click();
  await colleague.locator("article[data-locked]").first().waitFor();
  assert.equal(await emp.locator(".pk-card").count(),9);
