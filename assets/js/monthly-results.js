@@ -160,7 +160,7 @@
     const day = unified ? weekendTotal == null ? null : (Math.round(weekendTotal * 100) - Math.round(night * 100)) / 100 : override("day_override", Number(person.day_count || 0) * Number(person.day_rate ?? draft.shiftRate));
     const weekend = night == null || day == null ? null : (Math.round(night * 100) + Math.round(day * 100)) / 100;
     const kpi = override("kpi_override", person.mode === "none" ? 0 : kpiPay(pct));
-    const sla = override("sla_override", slaPay(number(draft.sla)));
+    const sla = override("sla_override", person.beforeAdaptation ? 0 : slaPay(number(draft.sla)));
     const items = draft.items.filter((x) => x.employee === person.id && x.included !== false);
     const sale = items.filter((x) => x.kind === "sale").reduce((s, x) => s + (number(x.amount) || 0), 0);
     const extra = items.filter((x) => x.kind !== "sale").reduce((s, x) => s + (number(x.amount) || 0), 0);
@@ -327,7 +327,7 @@
         ${roster.some((person) => !draft.people.some((x) => x.id === person.id)) ? `<label>Добавить в месяц<select id="mr-roster"><option value="">Выберите сотрудника</option>${roster.filter((person) => !draft.people.some((x) => x.id === person.id)).map((person) => `<option value="${esc(person.id)}">${esc(person.name)}</option>`).join("")}</select></label>` : ""}
         <div data-scope="person">${input("ФИО для таблицы и СЗ", "name", p.name, 'type="text" maxlength="200"')}
         <div class="mr-grid"><label><input id="mr-adaptation" type="checkbox" ${p.beforeAdaptation ? "checked" : ""}> Специалист проходит обучение и адаптацию</label></div>
-        ${p.beforeAdaptation ? `<p class="staff-hint">В этом месяце оценки и процент KPI не требуются. Смены, SLA и ручные выплаты учитываются как обычно.</p>` : `
+        ${p.beforeAdaptation ? `<p class="staff-hint">В этом месяце оценки и процент KPI не требуются. SLA автоматически не начисляется. Смены и ручные выплаты сохраняются.</p>` : `
         <div class="mr-grid"><label>Оценка KPI<select data-field="mode"><option value="auto" ${p.mode === "auto" ? "selected" : ""}>Пять оценок</option><option value="manual" ${p.mode === "manual" ? "selected" : ""}>Процент вручную</option><option value="none" ${p.mode === "none" ? "selected" : ""}>Без оценки / испытательный срок</option></select></label>
         ${p.mode === "auto" ? keys.map((k, i) => input(labels[i], k, p[k], 'type="number" min="0" max="10" step="1"')).join("") : p.mode === "manual" ? input("KPI, %", "percent", p.percent, 'type="number" min="0" max="1000" step="1"') : input("Причина отсутствия оценки", "noKpiReason", p.noKpiReason || "На испытательном сроке")}
         </div>`}

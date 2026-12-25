@@ -22,6 +22,18 @@ def fixture():
 
 
 class CalculationTest(unittest.TestCase):
+    def test_adaptation_only_suppresses_automatic_sla(self):
+        draft = fixture()
+        draft.update(sla=96, rulesVersion=2, items=[])
+        person = draft["people"][0]
+        person.update(mode="none", weekend_count=0, beforeAdaptation={"mode": "auto"})
+        self.assertEqual(calculate(person, draft)["total"], 0)
+        person["sla_override"] = 350
+        self.assertEqual(calculate(person, draft)["total"], 350)
+        person["sla_override"] = None
+        del person["beforeAdaptation"]
+        self.assertEqual(calculate(person, draft)["total"], 2000)
+
     def test_unified_weekends_ignore_legacy_day_rate(self):
         d = fixture(); d["rulesVersion"] = 2
         p = d["people"][0]; p.update(weekend_count=3, day_rate=3000, night_count=50, day_count=50)

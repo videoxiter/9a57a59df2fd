@@ -74,7 +74,7 @@ def calculate(person: dict, draft: dict) -> dict:
     sla = numeric(draft.get("sla"))
     if sla is None or not 0 <= sla <= 100:
         raise ValueError("Укажите SLA от 0 до 100")
-    sla_pay = Decimal(0 if sla < 80 else 500 if sla < 85 else 1000 if sla < 90 else 1500 if sla < 95 else 2000)
+    sla_pay = Decimal(0 if person.get("beforeAdaptation") or sla < 80 else 500 if sla < 85 else 1000 if sla < 90 else 1500 if sla < 95 else 2000)
     rate = numeric(draft.get("shiftRate"))
     if rate is None or rate < 0:
         raise ValueError("Не указана ставка смены")
