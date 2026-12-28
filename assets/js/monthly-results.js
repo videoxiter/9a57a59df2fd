@@ -327,7 +327,7 @@
     button.disabled = true;
     notify("Готовим данные для 1С за " + period(month));
     try {
-      const { workbook, rowsFor1C } = await import("./one-c.mjs?v=20261228");
+      const { workbook, rowsFor1C } = await import("./one-c.mjs?v=20261228-250");
       const snapshot = await scope.OTP_AUTH.monthly("one_c", month);
       if (snapshot.month !== month || !Number.isInteger(snapshot.version)) throw new Error("Не удалось подтвердить редакцию итогов");
       const rows = rowsFor1C(snapshot, calculation);

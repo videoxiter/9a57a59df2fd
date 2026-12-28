@@ -40,3 +40,34 @@ assert.ok(!xml.includes("<f>"));
 draft.items.push({employee:"missing", amount:45});
 assert.throws(build,/получателя/);
 console.log("Данные для 1С: KPI, доплаты, SLA, исключения и текст проверены");
+
+const extra = (amount, text) => ({employee:"qa", kind:"extra", amount, text});
+person.kpi_reason = "длинное основание ".repeat(20);
+draft.items = [extra(1, "я".repeat(245))];
+assert.equal(build()[2][8].length, 250);
+assert.equal(build()[2][8], "+1 - " + "я".repeat(245));
+draft.items[0].text += "я";
+assert.equal(build()[2][8].length, 250);
+assert.ok(build()[2][8].endsWith("…"));
+assert.ok(build()[1][8].length <= 250);
+
+person.weekend_override = 4000;
+person.sla_override = 500;
+draft.items = [
+  extra(250, "компенсация инструментов"),
+  extra(300, "наставничество и обучение нового специалиста за два месяца"),
+  extra(101.15, "за инициативность, разработку и внедрение решения по оптимизации обработки заявок"),
+  extra(20.20, "автоматизация повторяющихся действий при обработке заявок")
+];
+const combined = build();
+assert.equal(combined[2][7], 5171.35);
+assert.equal(combined[2][8], "+4000 - смены в вых. дни ; 500 - SLA команды (80%) ; 250 - компенсация инструментов ; 300 - наставничество и обучение нового специалиста за два месяца ; 121,35 - оптимизация, внедрение решений, автоматизация");
+assert.ok((await workbook(combined, draft.month).text()).includes(combined[2][8]));
+draft.items = [extra(10,"оптимизация"), extra(20,"автоматизация")];
+assert.ok(build()[2][8].endsWith("10 - оптимизация ; 20 - автоматизация"));
+draft.items.unshift(...Array.from({length:40}, (_,i) => extra(i+1, "разовая выплата " + i)));
+const many = build()[2];
+assert.ok(many[8].length <= 250);
+assert.ok(many[8].includes("500 - SLA команды (80%) ; 30 - оптимизация, автоматизация"));
+assert.equal(many[8].split(" ; ").reduce((s,p) => s + Number(p.split(" - ")[0]), 0), many[7]);
+console.log("Лимит 250, группировка, сумма и текст XLSX проверены");

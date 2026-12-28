@@ -21,6 +21,76 @@ function itemReason(item) {
     .replace(/^оптимизация работы интернет на (\d+) офисах \(смена тарифных планов,.*$/iu, "оптимизация тарифов на $1 офисах");
 }
 
+const commentLimit = 250;
+
+function shorten(text, limit) {
+  if (text.length <= limit) return text;
+  const start = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
+  const words = start.replace(/\s+\S*$/, "");
+  return (words.length >= limit / 2 ? words : start).trimEnd() + "…";
+}
+
+function formatParts(parts) {
+  return parts.map(({value, label}, i) =>
+    (!i && value > 0 ? "+" : "") + String(value / 100).replace(".", ",") + " - " + label
+  ).join(" ; ");
+}
+
+function paymentComment(parts) {
+  const full = formatParts(parts);
+  if (full.length <= commentLimit) return full;
+
+  const compact = [];
+  const topics = new Set();
+  let projects;
+  for (const part of parts) {
+    const {value, label, kind} = part;
+    if (kind === "extra") {
+      const matches = [];
+      if (/оптимизац|оптимизир/iu.test(label)) matches.push("оптимизация");
+      if (/автоматизац|автоматизир/iu.test(label)) matches.push("автоматизация");
+      if (/внедрени|внедрил/iu.test(label)) matches.push("внедрение решений");
+      if (matches.length) {
+        if (!projects) {
+          projects = {value: 0, label: ""};
+          compact.push(projects);
+        }
+        projects.value += value;
+        for (const topic of matches) topics.add(topic);
+        continue;
+      }
+    }
+    compact.push({...part});
+  }
+  if (projects) projects.label = [...topics].join(", ");
+  let result = formatParts(compact);
+  if (result.length <= commentLimit) return result;
+
+  // Сначала сокращаем наиболее длинные основания, оставляя суммы целиком.
+  for (const part of [...compact].sort((a,b) => b.label.length - a.label.length)) {
+    if (part.label.length <= 24) break;
+    if (part === projects) continue;
+    const target = Math.max(24, part.label.length - (result.length - commentLimit));
+    part.label = shorten(part.label, target);
+    result = formatParts(compact);
+    if (result.length <= commentLimit) return result;
+  }
+
+  // Даже при большом числе выплат смены и SLA остаются в начале строки.
+  if (projects) {
+    compact.splice(compact.indexOf(projects), 1);
+    const firstItem = compact.findIndex(part => part.kind);
+    compact.splice(firstItem < 0 ? compact.length : firstItem, 0, projects);
+  }
+  let rest = 0;
+  while (compact.length) {
+    rest += compact.pop().value;
+    result = formatParts([...compact, {value: rest, label: "прочие доплаты"}]);
+    if (result.length <= commentLimit) return result;
+  }
+  throw new Error("Не удалось сократить комментарий для 1С");
+}
+
 export function rowsFor1C(snapshot, calculate) {
   const rows = [headers];
   const people = new Set(snapshot.people.map(p => p.id));
@@ -32,17 +102,16 @@ export function rowsFor1C(snapshot, calculate) {
     if (!c.complete) throw new Error(name + " — неполный расчёт");
     if (cents(c.kpi)) {
       const metrics = c.pct == null ? [null, null, null, null] : [100, c.pct, c.pct / 100, 1];
-      rows.push([name, "KPI (тех.поддержка)", ...metrics, null, c.kpi, p.kpi_reason || ""]);
+      rows.push([name, "KPI (тех.поддержка)", ...metrics, null, c.kpi, shorten(p.kpi_reason || "", commentLimit)]);
     }
     const parts = [];
     let sum = 0;
-    function add(amount, label) {
+    function add(amount, label, kind) {
       const value = cents(amount);
       if (!value) return;
       if (!label) throw new Error(name + " — нет основания доплаты");
       sum += value;
-      const prefix = !parts.length && value > 0 ? "+" : "";
-      parts.push(prefix + String(value / 100).replace(".", ",") + " - " + label);
+      parts.push({value, label, kind});
     }
     if (snapshot.rulesVersion === 2) {
       add(c.weekend, reason(p.weekend_reason) || "смены в вых. дни");
@@ -52,15 +121,15 @@ export function rowsFor1C(snapshot, calculate) {
     }
     add(c.sla, reason(p.sla_reason) || "SLA команды (" + String(snapshot.sla).replace(".", ",") + "%)");
     const own = items.filter(x => x.employee === p.id);
-    for (const x of own.filter(x => x.kind !== "sale" && x.kind !== "tania")) add(Number(x.amount), itemReason(x));
+    for (const x of own.filter(x => x.kind !== "sale" && x.kind !== "tania")) add(Number(x.amount), itemReason(x), x.kind);
     for (const kind of ["sale", "tania"]) {
       const group = own.filter(x => x.kind === kind);
       const standard = group.filter(x => !x.textEdited);
       if (standard.length) add(standard.reduce((s,x) => s + cents(Number(x.amount)), 0) / 100, itemReason(standard[0]));
-      for (const x of group.filter(x => x.textEdited)) add(Number(x.amount), itemReason(x));
+      for (const x of group.filter(x => x.textEdited)) add(Number(x.amount), itemReason(x), x.kind);
     }
     if (sum + cents(c.kpi) !== cents(c.total)) throw new Error(name + " — сумма не совпадает с итогом");
-    if (sum) rows.push([name, extraLabel, null, null, null, null, null, sum / 100, parts.join(" ; ")]);
+    if (sum) rows.push([name, extraLabel, null, null, null, null, null, sum / 100, paymentComment(parts)]);
   }
   if (rows.length === 1) throw new Error("В опубликованных итогах нет ненулевых выплат");
   return rows;
