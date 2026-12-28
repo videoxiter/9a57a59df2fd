@@ -23,11 +23,21 @@ function itemReason(item) {
 
 const commentLimit = 250;
 
-function shorten(text, limit) {
+function shorten(text, limit, fallback) {
   if (text.length <= limit) return text;
-  const start = text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "");
-  const words = start.replace(/\s+\S*$/, "");
-  return (words.length >= limit / 2 ? words : start).trimEnd() + "…";
+  const words = text.slice(0, limit + 1).replace(/\S*$/, "").trimEnd();
+  return words.replace(/[\s,;:—–-]+$/u, "") || fallback;
+}
+
+function briefReason(label) {
+  if (/наставничеств/iu.test(label)) {
+    const person = label.match(/(?:обучение|наставничество)\s+([А-ЯЁ][а-яё-]+)\s+([А-ЯЁ])\.\s*([А-ЯЁ])\./u);
+    return person ? "наставничество " + person[1] + " " + person[2] + "." + person[3] + "." : "наставничество";
+  }
+  if (/стартов[а-яё]*\s+страниц/iu.test(label) && /установк|настройк|внедрени/iu.test(label)) {
+    return "внедрение стартовой страницы";
+  }
+  return label;
 }
 
 function formatParts(parts) {
@@ -46,6 +56,11 @@ function paymentComment(parts) {
   for (const part of parts) {
     const {value, label, kind} = part;
     if (kind === "extra") {
+      const brief = briefReason(label);
+      if (brief !== label) {
+        compact.push({...part, label: brief});
+        continue;
+      }
       const matches = [];
       if (/оптимизац|оптимизир/iu.test(label)) matches.push("оптимизация");
       if (/автоматизац|автоматизир/iu.test(label)) matches.push("автоматизация");
@@ -62,7 +77,13 @@ function paymentComment(parts) {
     }
     compact.push({...part});
   }
-  if (projects) projects.label = [...topics].join(", ");
+  if (projects) {
+    if (topics.has("оптимизация") && topics.has("автоматизация")) {
+      projects.label = "оптимизация и автоматизация";
+    } else {
+      projects.label = [...topics].join(" и ");
+    }
+  }
   let result = formatParts(compact);
   if (result.length <= commentLimit) return result;
 
@@ -71,7 +92,7 @@ function paymentComment(parts) {
     if (part.label.length <= 24) break;
     if (part === projects) continue;
     const target = Math.max(24, part.label.length - (result.length - commentLimit));
-    part.label = shorten(part.label, target);
+    part.label = shorten(part.label, target, "доплата");
     result = formatParts(compact);
     if (result.length <= commentLimit) return result;
   }
@@ -102,7 +123,7 @@ export function rowsFor1C(snapshot, calculate) {
     if (!c.complete) throw new Error(name + " — неполный расчёт");
     if (cents(c.kpi)) {
       const metrics = c.pct == null ? [null, null, null, null] : [100, c.pct, c.pct / 100, 1];
-      rows.push([name, "KPI (тех.поддержка)", ...metrics, null, c.kpi, shorten(p.kpi_reason || "", commentLimit)]);
+      rows.push([name, "KPI (тех.поддержка)", ...metrics, null, c.kpi, shorten(p.kpi_reason || "", commentLimit, "премия KPI")]);
     }
     const parts = [];
     let sum = 0;
