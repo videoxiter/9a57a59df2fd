@@ -36,9 +36,11 @@ const fake = () => {
         return { ok: true, version: state.version };
       }
       if (action === "publish") {
+        state.published = structuredClone(state.draft);
         state.job = { id: "qa", status: "queued", message: "В очереди", draft_version: state.version }; persist();
         return { ok: true, job: state.job };
       }
+      if (action === "one_c") return { ...state.published, version: state.lastPublished.draft_version };
       if (action === "file") return { ok: true, name: "qa." + input.type, data: btoa("QA"), mime: "application/octet-stream" };
       throw new Error("Неожиданное действие теста: " + action);
     },
@@ -56,7 +58,7 @@ async function run() {
         const url = new URL(route.request().url());
         if (url.hostname !== "otp.test") return route.fulfill({ contentType: "application/json", body: "[]" });
         if (url.pathname === "/assets/js/auth.js") return route.fulfill({ contentType: "text/javascript", body: "/* закрытый тестовый API */" });
-        if (url.pathname.startsWith("/assets/js/") && !["/assets/js/boot-dashboard.js","/assets/js/monthly-results.js"].includes(url.pathname))
+        if (url.pathname.startsWith("/assets/js/") && !["/assets/js/boot-dashboard.js","/assets/js/monthly-results.js","/assets/js/one-c.mjs"].includes(url.pathname))
           return route.fulfill({ contentType: "text/javascript", body: " " });
         const file = path.resolve(base, decodeURIComponent(url.pathname.slice(1)));
         if (!file.startsWith(base + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
@@ -143,6 +145,7 @@ async function run() {
       assert.ok(await adaptation.isChecked());
       assert.equal(await autoSla(), "0₽");
       const status = page.locator("#mr-publication");
+      assert.ok(await page.locator("#mr-one-c").isDisabled());
       await publish.click();
       await status.locator('progress[value="1"]').waitFor({timeout:3000});
       await status.locator('progress[value="2"]').waitFor({timeout:6000});
@@ -249,6 +252,9 @@ async function run() {
       await page.waitForFunction(() => !document.getElementById("mr-xlsx").disabled, undefined, { timeout: 10000 });
       const download = page.waitForEvent("download"); await page.locator("#mr-xlsx").click();
       assert.equal((await download).suggestedFilename(), "qa.xlsx");
+      const oneC = page.waitForEvent("download", {timeout: 6000});
+      await page.getByRole("button", {name: "Данные для 1С"}).click();
+      assert.match((await oneC).suggestedFilename(), /^Данные для 1С .*ред.*xlsx$/);
       await field("weekend_override", 123);
       await field("weekend_count", 0);
       assert.equal(await page.locator("#mr-xlsx").isDisabled(), true, "Скачивание изменённого черновика не заблокировано");

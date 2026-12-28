@@ -321,7 +321,31 @@
       ${reasons.length ? `<details><summary>За что начислены звёзды · ${esc(p.name)}</summary>
       ${reasons.map(([n,why]) => `<div>${signed(n)} · ${esc(why)}</div>`).join("")}</details>` : ""}` : ""}</div></div>`;
   }
-  const core = { awardPreview, sellerId, saleBonus, csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
+  async function download1C(month, button, notify) {
+    if (!month) return notify("Выберите месяц", true);
+    if (button.disabled) return;
+    button.disabled = true;
+    notify("Готовим данные для 1С за " + period(month));
+    try {
+      const { workbook, rowsFor1C } = await import("./one-c.mjs?v=20261228");
+      const snapshot = await scope.OTP_AUTH.monthly("one_c", month);
+      if (snapshot.month !== month || !Number.isInteger(snapshot.version)) throw new Error("Не удалось подтвердить редакцию итогов");
+      const rows = rowsFor1C(snapshot, calculation);
+      const url = URL.createObjectURL(workbook(rows, month));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Данные для 1С — " + month + " — ред. " + snapshot.version + ".xlsx";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      notify("Данные для 1С · " + period(month) + " · опубликованная редакция №" + snapshot.version + " · строк " + (rows.length - 1));
+    } catch (error) {
+      notify(error.message || "Не удалось выгрузить данные для 1С", true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  const core = { download1C, awardPreview, sellerId, saleBonus, csv, parseJira, minutes, duration, kpiPay, slaPay, calculation, itemText, taniaText, makeRoster, weekendInfo, syncWeekendCounts, unifyDraft };
   if (typeof module !== "undefined") module.exports = core;
   scope.OTP_MONTHLY = core;
   if (typeof document === "undefined") return;
@@ -506,7 +530,7 @@
         ${errors.length ? `<ul class="mr-error">${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : "<p>Расчёты заполнены. Можно публиковать.</p>"}</section>
         <section class="card"><h3>Общий текст по «Тании»</h3><textarea id="mr-tania-text" rows="12" readonly>${esc(taniaText(draft))}</textarea><button class="btn btn-ghost" id="mr-copy">Копировать текст</button></section>
         <section class="card"><h3>Публикация и файлы</h3><p id="mr-job">${esc(job ? (job.status === "published" ? published ? "Результаты опубликованы" : "Изменения не опубликованы" : job.message || "В очереди") : "Результаты этого месяца ещё не публиковались")}</p>
-        <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
+        <div class="mr-actions"><button class="btn btn-primary" id="mr-xlsx" ${published ? "" : "disabled"}>Скачать итоговую таблицу</button><button class="btn btn-ghost" id="mr-docx" ${published && job.memo_available !== false ? "" : "disabled"}>Скачать СЗ</button><button type="button" class="btn btn-ghost" id="mr-one-c" ${lastPublished ? "" : "disabled"}>Данные для 1С</button>${job?.status === "error" ? '<button class="btn btn-ghost" id="mr-retry">Повторить публикацию</button>' : ""}</div><p id="mr-one-c-state" role="status" class="staff-hint">${lastPublished ? "Для 1С используется опубликованная редакция №" + esc(lastPublished.draft_version) + ". Правки черновика не включаются." : ""}</p><p class="staff-hint">${published && job.memo_available === false ? "В месяце нет ненулевых премий: служебная записка не требуется." : "Файлы доступны после публикации текущего расчёта и обновления кабинетов сотрудников."}</p></section>`;
       wire(personal); renderPending();
       host.querySelectorAll("details").forEach((el) => { if (openDetails.has(el.querySelector("summary")?.textContent)) el.open = true; });
       if (legacyPublished) host.querySelectorAll('[data-field], [data-item-field], #mr-adaptation, #mr-sale, #mr-tania, #mr-add, #mr-up, #mr-down, #mr-remove, #mr-roster, #mr-save, #mr-publish, #mr-weekend-reset, #mr-award, #mr-award-add').forEach((el) => { el.disabled = true; });
@@ -603,6 +627,13 @@
       host.querySelector("#mr-copy").addEventListener("click", async () => {
         try { await navigator.clipboard.writeText(taniaText(draft)); message("Текст по «Тании» скопирован"); }
         catch (_) { const el = host.querySelector("#mr-tania-text"); el.focus(); el.select(); message("Текст выделен. Нажмите Ctrl+C."); }
+      });
+      host.querySelector("#mr-one-c").addEventListener("click", event => {
+        const status = host.querySelector("#mr-one-c-state");
+        download1C(activeMonth, event.currentTarget, (text, bad) => {
+          status.textContent = text;
+          status.classList.toggle("mr-error", !!bad);
+        });
       });
       for (const type of ["xlsx", "docx"]) host.querySelector("#mr-" + type).addEventListener("click", async () => {
         try {
